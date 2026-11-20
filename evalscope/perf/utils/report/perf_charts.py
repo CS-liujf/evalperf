@@ -15,6 +15,7 @@ Design choices:
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 if TYPE_CHECKING:
@@ -29,6 +30,9 @@ RED = '#f87171'
 
 # Hide the modebar and Plotly logo so embedded charts read as clean cards.
 PLOTLY_CONFIG: Dict[str, Any] = {'responsive': True, 'displayModeBar': False, 'displaylogo': False}
+# 3D charts need the mode bar visible: it carries the drag-mode icon buttons
+# (rotate vs pan vs zoom) that have no keyboard/pointer alternative.
+PLOTLY_CONFIG_3D: Dict[str, Any] = {'responsive': True, 'displayModeBar': True, 'displaylogo': False}
 
 _GRID = dict(
     gridcolor='rgba(99,179,237,0.08)',
@@ -81,16 +85,22 @@ def _is_fully_transparent(color: Any) -> bool:
     return False
 
 
+# Request-local serialization keeps existing offline consumers independent.
+FIGURE_JSON: ContextVar[bool] = ContextVar('perf_figure_json', default=False)
+
+
 class ChartBuilder:
     """Generic Plotly chart factory shared by all perf chart builders."""
 
     @staticmethod
-    def to_div(fig, div_id: str = '') -> str:
+    def to_div(fig, div_id: str = '', config: Optional[Dict[str, Any]] = None) -> str:
         """Serialise *fig* to an HTML ``<div>`` string (no full page, no CDN)."""
+        if FIGURE_JSON.get():
+            return fig.to_json()
         kwargs: Dict[str, Any] = dict(
             full_html=False,
             include_plotlyjs=False,
-            config=PLOTLY_CONFIG,
+            config=config or PLOTLY_CONFIG,
         )
         if div_id:
             kwargs['div_id'] = div_id
@@ -227,6 +237,66 @@ class ChartBuilder:
             )
         )
         return cls.to_div(fig, div_id)
+
+    @classmethod
+    def scatter3d(
+        cls,
+        traces: list,
+        x_title: str,
+        y_title: str,
+        z_title: str,
+        div_id: str = '',
+        theme: str = 'dark',
+        y_range: Optional[list] = None,
+        aspectratio: Optional[Dict[str, float]] = None,
+    ) -> str:
+        """Build a 3D ``Scatter3d`` (line+marker) chart and return an HTML div.
+
+        *aspectratio* freezes the axis-length ratios via ``aspectmode:
+        'manual'``: gl3d's ``aspectmode='data'`` derives the ratios from the
+        extents of **visible** traces, so hiding the trace carrying the large
+        values (e.g. TTFT next to TPOT) visually collapses the axis. With the
+        ratios frozen the y axis can safely auto-range to the visible traces,
+        matching how the 2D per-request charts rescale on legend toggles.
+        The 3D mode bar stays visible for its drag-mode buttons (pan etc.).
+        """
+        import plotly.graph_objects as go
+
+        fig = go.Figure()
+        for trace in traces:
+            fig.add_trace(go.Scatter3d(**trace))
+
+        y_axis: Dict[str, Any] = dict(title=y_title, tickfont=dict(size=10))
+        if y_range is not None:
+            y_axis['range'] = y_range
+
+        aspect: Dict[str, Any] = (
+            dict(aspectmode='manual', aspectratio=aspectratio) if aspectratio is not None else dict(aspectmode='data')
+        )
+
+        fig.update_layout(
+            **cls.layout(
+                theme=theme,
+                # Tight margins: 3D scenes auto-center inside the layout box,
+                # so generous margins shrink the drawable height twice over.
+                # Reserve a right band for the legend so the 3D scene and
+                # the legend never overlap: the scene is confined to the
+                # plotting area (margins excluded), and an overlaid legend
+                # would also have its clicks swallowed by the scene drag layer.
+                margin=dict(l=0, r=120, t=20, b=0),
+                # Vertical legend inside the reserved right band.
+                legend=dict(orientation='v', x=1.02, xanchor='left', y=1, yanchor='top'),
+                # Axis ranges differ by orders of magnitude (tokens vs ms),
+                # so scale each axis to its own data span instead of a cube.
+                scene=dict(
+                    xaxis=dict(title=x_title, tickfont=dict(size=10)),
+                    yaxis=y_axis,
+                    zaxis=dict(title=z_title, tickfont=dict(size=10)),
+                    **aspect,
+                ),
+            )
+        )
+        return cls.to_div(fig, div_id, config=PLOTLY_CONFIG_3D)
 
 
 # ---------------------------------------------------------------------------
@@ -720,3 +790,98 @@ def build_percentile_chart(run: 'RunData', is_embedding: bool, theme: str = 'dar
         )
 
     return latency_chart, token_lat_chart
+
+
+def build_request_3d_chart(run: 'RunData', theme: str = 'dark') -> str:
+    """3D line chart: TTFT / TPOT / avg ITL per request across token space.
+
+    Axes (following the multi-turn replay shape):
+
+    * x — history context tokens carried into the request (previous prompt +
+      completion, i.e. the prefix that could be served from cache)
+    * y — the metric value in milliseconds
+    * z — new context tokens added by this request
+
+    Points follow request order (sorted by start_time), so each trace lines
+    out the conversation's growth path through (history, time, new-token)
+    space. Trace colors match the 2D TTFT / TPOT / ITL request chart.
+    """
+    if not run.requests:
+        return ''
+
+    sorted_reqs = sorted(run.requests, key=lambda r: r.start_time)
+    safe = re.sub(r'[^a-zA-Z0-9_]', '_', run.dir_name)
+
+    history: List[int] = []
+    new_tokens: List[int] = []
+    prev_total = 0  # prompt + completion token count of the previous request
+    for r in sorted_reqs:
+        prompt = r.prompt_tokens or 0
+        history.append(min(prev_total, prompt))
+        new_tokens.append(max(prompt - prev_total, 0))
+        prev_total = prompt + (r.completion_tokens or 0)
+
+    ttft_y = [r.first_chunk_latency if r.first_chunk_latency is not None else 0 for r in sorted_reqs]
+    tpot_y = [r.time_per_output_token if r.time_per_output_token is not None else 0 for r in sorted_reqs]
+    itl_y = [
+        (sum(r.inter_token_latencies) / len(r.inter_token_latencies)) if r.inter_token_latencies else 0
+        for r in sorted_reqs
+    ]
+
+    request_idx = list(range(1, len(sorted_reqs) + 1))
+    hovertemplate = 'Request %{customdata}<br>History: %{x} tokens<br>New: %{z} tokens<br>Time: %{y:.1f} ms<extra>%{fullData.name}</extra>'
+    traces = [
+        dict(
+            x=history,
+            y=ttft_y,
+            z=new_tokens,
+            customdata=request_idx,
+            hovertemplate=hovertemplate,
+            mode='lines+markers',
+            name='TTFT',
+            line=dict(color=GREEN, width=2),
+            marker=dict(size=3, color=GREEN),
+        ),
+        dict(
+            x=history,
+            y=tpot_y,
+            z=new_tokens,
+            customdata=request_idx,
+            hovertemplate=hovertemplate,
+            mode='lines+markers',
+            name='TPOT',
+            line=dict(color=YELLOW, width=2),
+            marker=dict(size=3, color=YELLOW),
+        ),
+        dict(
+            x=history,
+            y=itl_y,
+            z=new_tokens,
+            customdata=request_idx,
+            hovertemplate=hovertemplate,
+            mode='lines+markers',
+            name='Avg ITL',
+            line=dict(color=PURPLE, width=2),
+            marker=dict(size=3, color=PURPLE),
+        ),
+    ]
+    # Freeze the axis-length ratios to the full span of all three metrics so
+    # hiding TTFT (orders of magnitude above TPOT / ITL) cannot shrink the
+    # rendered axis length, while the y axis auto-ranges to the visible
+    # traces exactly like the 2D per-request chart does.
+    spans = [
+        (max(history) - min(history)) or 1,
+        (max(ttft_y + tpot_y + itl_y) - min(ttft_y + tpot_y + itl_y)) or 1,
+        (max(new_tokens) - min(new_tokens)) or 1,
+    ]
+    scale = max(spans)
+    aspectratio = dict(x=spans[0] / scale, y=spans[1] / scale, z=spans[2] / scale)
+    return ChartBuilder.scatter3d(
+        traces,
+        x_title='History Tokens',
+        y_title='Time (ms)',
+        z_title='New Tokens',
+        div_id=f'req-3d-{safe}',
+        theme=theme,
+        aspectratio=aspectratio,
+    )

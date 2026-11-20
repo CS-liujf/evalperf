@@ -112,25 +112,25 @@ docs-zh:
 
 .PHONY: web-install
 web-install:
-	cd evalscope/web && npm install
+	cd evalscope/web && pnpm install
 
 .PHONY: web-build
 web-build:
-	cd evalscope/web && npm install && npm run build
+	cd evalscope/web && pnpm install && pnpm run build
 
 .PHONY: web-contracts-check
 web-contracts-check:
-	cd evalscope/web && npm run contracts:check
+	cd evalscope/web && pnpm run contracts:check
 
 .PHONY: web-release-build
 web-release-build:
-	cd evalscope/web && npm ci
+	cd evalscope/web && pnpm install --frozen-lockfile
 	$(MAKE) web-contracts-check
-	cd evalscope/web && npm run build
+	cd evalscope/web && pnpm run build
 
 .PHONY: web-dev
 web-dev:
-	cd evalscope/web && npm install && npm run dev
+	cd evalscope/web && pnpm install && pnpm run dev
 
 # ============================================================================
 # Release Package

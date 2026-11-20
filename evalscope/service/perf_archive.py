@@ -64,6 +64,9 @@ REQUEST_CHARTS = {
 # Per-run percentile chart_type -> index into build_percentile_chart() tuple.
 PERCENTILE_CHARTS = {'percentile_latency': 0, 'percentile_token': 1}
 
+# Per-run 3D chart_type rendered by build_request_3d_chart (not a tab).
+REQUEST_3D_CHART = 'req_3d'
+
 
 class PerfArchiveError(Exception):
     """Domain error carrying an HTTP status for the blueprint to translate."""
@@ -495,9 +498,11 @@ def wrap_chart_html(div: str) -> str:
     )
 
 
-def render_chart(root: str, rel_path: str, chart_type: str, run_name: Optional[str], theme: str) -> str:
+def render_chart(
+    root: str, rel_path: str, chart_type: str, run_name: Optional[str], theme: str, *, figure_json: bool = False
+) -> str:
     """Render one chart (sweep or per-run) as standalone Plotly HTML."""
-    known = set(SWEEP_CHARTS) | set(REQUEST_CHARTS) | set(PERCENTILE_CHARTS)
+    known = set(SWEEP_CHARTS) | set(REQUEST_CHARTS) | set(PERCENTILE_CHARTS) | {REQUEST_3D_CHART}
     if chart_type not in known:
         raise PerfArchiveError(f'Unknown chart_type: {chart_type}', 400)
 
@@ -512,7 +517,7 @@ def render_chart(root: str, rel_path: str, chart_type: str, run_name: Optional[s
     if not runs:
         raise PerfArchiveError(f'No perf runs found under: {rel_path}', 404)
     input_only = Metrics.is_input_only((runs[0].args or {}).get('api', ''))
-    if input_only and chart_type in ('ttft', 'tpot', 'req_ttft_tpot', 'percentile_token'):
+    if input_only and chart_type in ('ttft', 'tpot', 'req_ttft_tpot', 'percentile_token', REQUEST_3D_CHART):
         raise PerfArchiveError('Token-generation timings are not applicable to input-only APIs', 404)
 
     if chart_type in SWEEP_CHARTS:
@@ -526,7 +531,12 @@ def render_chart(root: str, rel_path: str, chart_type: str, run_name: Optional[s
         run = _find_run(runs, run_name)
         if run is None:
             raise PerfArchiveError(f'Run not found: {run_name}', 404)
-        if chart_type in PERCENTILE_CHARTS:
+        if chart_type == REQUEST_3D_CHART:
+            full = RunLoader.load_run(os.path.join(run_dir, run_name), run_name, with_requests=True)
+            if full is None:
+                raise PerfArchiveError(f'Run not found: {run_name}', 404)
+            div = perf_charts.build_request_3d_chart(full, theme=theme)
+        elif chart_type in PERCENTILE_CHARTS:
             charts = perf_charts.build_percentile_chart(run, input_only, theme=theme)
             div = charts[PERCENTILE_CHARTS[chart_type]]
         else:
@@ -540,7 +550,7 @@ def render_chart(root: str, rel_path: str, chart_type: str, run_name: Optional[s
         if not div:
             raise PerfArchiveError('Chart not available for this run', 404)
 
-    return wrap_chart_html(div)
+    return div if figure_json else wrap_chart_html(div)
 
 
 def render_compare_chart(root: str, rel_paths: List[str], chart_type: str, theme: str) -> str:

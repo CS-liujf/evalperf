@@ -28,7 +28,6 @@ from .utils.handler import (
 )
 from .utils.local_server import start_app
 from .utils.log_utils import init_visualizer
-from .utils.report.generate_report import gen_perf_html_report
 from .utils.rich_display import print_summary
 
 logger = get_logger()
@@ -197,15 +196,6 @@ def run_perf_benchmark(args):
     # Start benchmark
     with tracker_ctx:
         results = run_multi_benchmark(args, output_path=output_path)
-
-    # Generate HTML report
-
-    try:
-        report_path = gen_perf_html_report(output_path, results, args)
-        if report_path:
-            logger.info(f'HTML report generated: {report_path}')
-    except Exception as e:
-        logger.warning(f'Failed to generate HTML report: {e}')
 
     return results
 

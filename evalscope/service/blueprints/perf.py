@@ -18,6 +18,7 @@ from evalscope.service.api_models import (
     ListPerfRunsResponse,
     LogResponse,
     PerfDetailResponse,
+    PerfFigureResponse,
     PerfRequestsResponse,
     PerfRunsListResponse,
     ProgressResponse,
@@ -364,6 +365,31 @@ def get_perf_detail():
         return jsonify({'error': str(e)}), 500
 
 
+@bp_perf.route('/figure', methods=['GET'])
+def get_perf_figure():
+    """Return a validated Plotly figure for native client-side rendering."""
+    from evalscope.perf.utils.report.perf_charts import FIGURE_JSON
+
+    rel_path = request.args.get('path')
+    if not rel_path:
+        return jsonify({'error': 'path is required'}), 400
+    token = FIGURE_JSON.set(True)
+    try:
+        figure = perf_archive.render_chart(
+            _root_path(), rel_path, request.args.get('chart_type', 'latency'),
+            request.args.get('run'), 'light' if request.args.get('theme') == 'light' else 'dark',
+            figure_json=True,
+        )
+        return json_response(PerfFigureResponse, json.loads(figure))
+    except PerfArchiveError as exc:
+        return jsonify({'error': exc.message}), exc.status
+    except Exception as exc:
+        logger.exception(f'Failed to build perf figure: {exc}')
+        return jsonify({'error': str(exc)}), 500
+    finally:
+        FIGURE_JSON.reset(token)
+
+
 @bp_perf.route('/chart', methods=['GET'])
 def get_perf_chart():
     """Render a single chart as standalone Plotly HTML for a perf run.
@@ -373,7 +399,8 @@ def get_perf_chart():
         path       (str): run directory path relative to root
         chart_type (str): sweep (latency|ttft|tpot|rps|throughput|success) or
                           per-run (percentile_latency|percentile_token|
-                          req_latency|req_ttft_tpot|req_tokens|req_success)
+                          req_latency|req_ttft_tpot|req_tokens|req_success|
+                          req_3d)
         run        (str): required for per-run chart types; the run sub-dir name
         theme      (str): 'dark' (default) or 'light'
     """

@@ -1,2 +1,5 @@
 # AgentHarm fixtures are literal observations; preserve their original bytes and whitespace.
 evalscope/third_party/agentharm/*_tools/content/* -text -whitespace
+
+# The Vue dashboard is a full rewrite: keep our side on upstream merges.
+evalscope/web/** merge=ours
