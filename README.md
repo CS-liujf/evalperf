@@ -1,3 +1,8 @@
+> **VEval** is a derivative of [EvalScope](https://github.com/modelscope/evalscope)
+> (Apache-2.0): the web dashboard is rewritten with **Vue 3** and the project is
+> restructured as a strict frontend/backend separation. The `upstream-main`
+> branch tracks the original project; see [NOTICE](NOTICE) for details.
+
 <p align="center">
     <br>
     <img src="docs/en/_static/images/evalscope_logo.png"/>

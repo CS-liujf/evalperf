@@ -1,0 +1,13 @@
+VEval
+Copyright 2026 The VEval Authors
+
+This product is based on EvalScope (https://github.com/modelscope/evalscope),
+Copyright The EvalScope Authors, licensed under the Apache License, Version 2.0.
+
+Significant modifications from the original work:
+- The web dashboard is rewritten from scratch with Vue 3 + TypeScript +
+  Naive UI ("VEval"); the original React SPA is removed entirely.
+- The project is restructured as a strict frontend/backend separation:
+  charts are delivered as Plotly figure JSON (/api/v1/perf/figure) and
+  rendered client-side with plotly.js, without HTML iframes.
+- Static per-run HTML report generation has been removed.
