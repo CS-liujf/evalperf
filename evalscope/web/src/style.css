@@ -1,0 +1,21 @@
+/* Global app shell only — page-level styles live in each SFC's scoped style. */
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; }
+body { margin: 0; }
+a { color: inherit; text-decoration: none; }
+.app-shell { height: 100%; background: #f4f5f7; color: #202124; --muted: #686e79; }
+.app-shell.dark { background: #101014; color: #eeeeef; --muted: #a5a7af; }
+.app-header { height: 64px; padding: 0 32px; display: flex; align-items: center; justify-content: space-between; background: #ffffff; z-index: 10; }
+.dark .app-header { background: #18181c; }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 21px; font-weight: 700; letter-spacing: -.5px; }
+.brand-icon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: #208564; color: white; font-size: 20px; }
+.brand-divider { height: 18px; margin: 0; background-color: #8884; }
+.app-body { position: absolute; top: 64px; left: 0; right: 0; bottom: 0; overflow-y: auto; }
+.page-container { max-width: 1600px; padding: 32px; margin: auto; min-height: calc(100% - 100px); }
+.app-footer { padding: 20px 32px; font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+/* Shared text utilities (also used inside data-table column render functions,
+   where scoped page styles do not apply). */
+.muted, .table-caption { color: var(--muted); font-size: 12px; }
+.table-caption { margin-top: 5px; font-size: 10px; overflow-wrap: anywhere; }
+.model-name { font-weight: 600; }
+@media (max-width: 600px) { .app-header { padding: 0 16px; } .page-container { padding: 22px 12px; } .app-footer { padding: 20px 12px; } .app-footer span { display: none; } }

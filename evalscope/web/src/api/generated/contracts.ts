@@ -66,6 +66,7 @@ export interface WebApiContracts {
   metric_semantics: MetricSemantics;
   percentile_stats: PercentileStats;
   perf_detail_response: PerfDetailResponse;
+  perf_figure_response: PerfFigureResponse;
   perf_metrics: PerfMetrics;
   perf_requests_response: PerfRequestsResponse;
   perf_run_item: PerfRunItem;
@@ -538,6 +539,17 @@ export interface PerfSummaryRow {
   };
   values: {
     [k: string]: number | null;
+  };
+}
+/**
+ * Plotly figure data rendered by the Vue client, without HTML or scripts.
+ */
+export interface PerfFigureResponse {
+  data: {
+    [k: string]: any;
+  }[];
+  layout: {
+    [k: string]: any;
   };
 }
 export interface PerfRequestsResponse {

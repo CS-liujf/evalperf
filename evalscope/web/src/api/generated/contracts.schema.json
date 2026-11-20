@@ -1496,6 +1496,28 @@
       ],
       "type": "object"
     },
+    "PerfFigureResponse": {
+      "additionalProperties": false,
+      "description": "Plotly figure data rendered by the Vue client, without HTML or scripts.",
+      "properties": {
+        "data": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "layout": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "required": [
+        "data",
+        "layout"
+      ],
+      "type": "object"
+    },
     "PerfMetrics": {
       "additionalProperties": false,
       "properties": {
@@ -3126,6 +3148,9 @@
     "perf_detail_response": {
       "$ref": "#/$defs/PerfDetailResponse"
     },
+    "perf_figure_response": {
+      "$ref": "#/$defs/PerfFigureResponse"
+    },
     "perf_metrics": {
       "$ref": "#/$defs/PerfMetrics"
     },
@@ -3205,6 +3230,7 @@
     "perf_run_summary",
     "list_perf_runs_response",
     "perf_detail_response",
+    "perf_figure_response",
     "perf_run_item",
     "perf_runs_list_response",
     "perf_requests_response",

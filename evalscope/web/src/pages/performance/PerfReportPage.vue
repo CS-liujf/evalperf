@@ -1,0 +1,274 @@
+<script lang="ts" setup>
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { NAlert, NButton, NCard, NDescriptions, NDescriptionsItem, NDivider, NEmpty, NFlex, NPagination, NSelect, NSpin, NStatistic, NTabPane, NTabs } from 'naive-ui'
+import { api, format } from '../../api/client'
+import { rootPath } from '../../state'
+import type { PerfDetailResponse, PerfRunsListResponse, PerfRunItem, PerfRequestsResponse } from '../../api/generated/contracts'
+import DataGrid from '../../components/DataGrid.vue'
+import PerfChart from '../../components/PerfChart.vue'
+import { resolveProvider } from '../../domain/perf/providerResolution'
+const route = useRoute()
+const router = useRouter()
+const root = computed(() => typeof route.query.root_path === 'string' ? route.query.root_path : rootPath.value)
+const path = computed(() => typeof route.query.path === 'string' ? route.query.path : '')
+const detail = ref<PerfDetailResponse>()
+const runs = ref<PerfRunItem[]>([])
+const selected = ref('')
+const tab = ref('runs')
+const error = ref('')
+const requestError = ref('')
+const loading = ref(false)
+const loadingRequests = ref(false)
+const requests = ref<PerfRequestsResponse>()
+const status = ref('all')
+const page = ref(1)
+const pageSize = ref(50)
+let detailController: AbortController | undefined
+let requestController: AbortController | undefined
+const run = computed(() => runs.value.find(r => r.dir_name === selected.value))
+// Identity fields shown in the header descriptions block.
+const IDENTITY_KEYS = ['Model Name', 'Provider', 'Protocol', 'Endpoint', 'API URL', 'API Host']
+const identity = computed(() => resolveProvider(detail.value ?? {}))
+const endpoint = computed(() => readEndpoint(detail.value?.basic_info))
+// Overview card shows the remaining basic_info entries only (no duplication with the header).
+const overviewBasicInfo = computed(() => Object.entries(detail.value?.basic_info || {}).filter(([key]) => !IDENTITY_KEYS.includes(key)))
+const inputOnly = computed(() => detail.value?.is_embedding || ['systemone', 'autotrust'].includes(detail.value?.api_type || ''))
+const percentileColumns = computed(() => (run.value?.percentile_columns || []).filter(c => !inputOnly.value || !/TTFT|TPOT|ITL/i.test(c)))
+const percentileRows = computed(() => (run.value?.percentile_rows || []).map(row => Object.fromEntries((run.value?.percentile_columns || []).map((c, i) => [c, row[i]]))))
+// Rename the backend's '#' column to 'Index' for display and export.
+const requestColumns = computed(() => (requests.value?.columns || []).map(c => (c === '#' ? 'Index' : c)).filter(c => !inputOnly.value || !/TTFT|TPOT|ITL/i.test(c)))
+const summaryTable = ref<{ exportCsv: () => void } | null>(null)
+function exportSummary() {
+  summaryTable.value?.exportCsv()
+}
+const requestsTable = ref<{ exportCsv: () => void } | null>(null)
+function exportRequests() {
+  requestsTable.value?.exportCsv()
+}
+const requestRows = computed(() => (requests.value?.rows || []).map(row => ({ ...row, Index: row['#'] })))
+const summaryColumns = computed(() => detail.value?.summary_columns.map(c => c.label) || [])
+const summaryRows = computed(() => detail.value?.summary_rows.map(row => Object.fromEntries(detail.value!.summary_columns.map(c => [c.label, row.values[c.key]]))) || [])
+const requestCharts = computed(() => inputOnly.value ? [{ id: 'req_latency', title: 'Latency vs Request Index' }, { id: 'req_tokens', title: 'Tokens vs Request Index' }] : [{ id: 'req_latency', title: 'Latency vs Request Index' }, { id: 'req_ttft_tpot', title: 'Time vs Request Index' }, { id: 'req_tokens', title: 'Tokens vs Request Index' }, { id: 'req_3d', title: 'Time vs Context Tokens · 3D' }])
+const sweepCharts = computed(() => [{ id: 'latency', title: 'Latency' }, { id: 'rps', title: 'Request throughput' }, { id: 'throughput', title: 'Token throughput' }, { id: 'success', title: 'Success rate' }, ...(!inputOnly.value ? [{ id: 'ttft', title: 'TTFT' }, { id: 'tpot', title: 'TPOT' }] : [])])
+async function load() {
+  detailController?.abort(); requestController?.abort()
+  const current = new AbortController(); detailController = current
+  loading.value = true; error.value = ''; detail.value = undefined; runs.value = []; selected.value = ''; requests.value = undefined
+  if (!path.value) { error.value = 'URL 缺少 path 参数'; loading.value = false; return }
+  try {
+    const [d, r] = await Promise.all([api<PerfDetailResponse>('/api/v1/perf/detail', { root_path: root.value, path: path.value }, current.signal), api<PerfRunsListResponse>('/api/v1/perf/runs', { root_path: root.value, path: path.value }, current.signal)])
+    if (current.signal.aborted) return
+    detail.value = d; runs.value = r.runs; tab.value = d.num_runs > 1 ? 'overview' : 'runs'; selected.value = r.runs[0]?.dir_name || ''
+  } catch (e) { if (!current.signal.aborted) error.value = e instanceof Error ? e.message : String(e) }
+  finally { if (!current.signal.aborted) loading.value = false }
+}
+async function loadRequests() {
+  requestController?.abort()
+  if (!selected.value) return
+  const current = new AbortController(); requestController = current
+  loadingRequests.value = true; requestError.value = ''
+  try { requests.value = await api<PerfRequestsResponse>('/api/v1/perf/requests', { root_path: root.value, path: path.value, run: selected.value, status: status.value === 'all' ? undefined : status.value, page: page.value, page_size: pageSize.value }, current.signal) }
+  catch (e) { if (!current.signal.aborted) { requests.value = undefined; requestError.value = e instanceof Error ? e.message : String(e) } }
+  finally { if (!current.signal.aborted) loadingRequests.value = false }
+}
+watch(() => [root.value, path.value], () => { void load() }, { immediate: true })
+watch(selected, () => { page.value = 1; status.value = 'all'; requests.value = undefined; void loadRequests() })
+watch([page, status, pageSize], () => { void loadRequests() })
+function changeStatus(value: string) { page.value = 1; status.value = value }
+function changeSize(value: number) { page.value = 1; pageSize.value = value }
+function readEndpoint(info?: Record<string, string> | null): string {
+  return info?.['Endpoint']?.trim() || info?.['API Host']?.trim() || '—'
+}
+function back() { router.push({ path: '/performance', query: { root_path: root.value } }) }
+onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
+</script>
+<template>
+  <n-button text class="back-link" @click="back">← Performance reports</n-button>
+  <n-alert v-if="error" type="error" title="加载失败">{{ error }} <n-button @click="load">重试</n-button></n-alert>
+  <n-spin :show="loading">
+    <div v-if="detail">
+      <n-card :bordered="false" class="section report-header-card">
+        <div class="page-heading">
+          <div>
+            <h1>{{ detail?.alias || detail?.model || '性能报告' }}</h1>
+            <p class="muted report-path">{{ path }}</p>
+          </div><n-button :loading="loading" @click="load">刷新报告</n-button>
+        </div>
+        <n-descriptions label-placement="left" size="small" bordered :column="4">
+          <n-descriptions-item label="Model Name">{{ detail.model || '—' }}</n-descriptions-item>
+          <n-descriptions-item label="Provider">{{ identity.provider }}</n-descriptions-item>
+          <n-descriptions-item label="Protocol">{{ identity.protocol }}</n-descriptions-item>
+          <n-descriptions-item label="Endpoint">{{ endpoint }}</n-descriptions-item>
+          <n-descriptions-item label="Dataset">{{ detail.dataset }}</n-descriptions-item>
+          <n-descriptions-item label="API">{{ detail.api_type }}</n-descriptions-item>
+          <n-descriptions-item label="Runs">{{ detail.num_runs }}</n-descriptions-item>
+          <n-descriptions-item label="Requests">{{ format(detail.total_requests, 0) }}</n-descriptions-item>
+        </n-descriptions>
+      </n-card>
+      <n-tabs v-model:value="tab" type="line" animated>
+        <n-tab-pane name="overview" tab="Overview" display-directive="if">
+          <n-card v-if="overviewBasicInfo.length" title="Basic information" :bordered="false"
+            class="section"><n-descriptions label-placement="left" bordered :column="3"><n-descriptions-item
+                v-for="[key, value] in overviewBasicInfo" :key="key" :label="key">{{ value
+                }}</n-descriptions-item></n-descriptions></n-card>
+          <n-card title="Summary" :bordered="false" class="section"><template #header-extra><n-button size="small"
+                quaternary type="info" @click="exportSummary">下载 CSV</n-button></template><data-grid
+              :exportable="false" ref="summaryTable" name="summary" :columns="summaryColumns"
+              :rows="summaryRows" /></n-card>
+          <n-card v-if="detail.configuration" title="Configuration" :bordered="false" class="section"><n-descriptions
+              label-placement="left" size="small" bordered :column="4"><n-descriptions-item
+                v-for="(value, key) in detail.configuration" :key="key" :label="String(key)">{{ value
+              }}</n-descriptions-item></n-descriptions></n-card>
+          <n-card v-if="detail.recommendations.length" title="Recommendations" :bordered="false">
+            <ul>
+              <li v-for="item in detail.recommendations" :key="item">{{ item }}</li>
+            </ul>
+          </n-card>
+        </n-tab-pane>
+        <n-tab-pane v-if="detail.num_runs > 1" name="charts" tab="Charts" display-directive="if">
+          <div class="charts-grid"><perf-chart v-for="chart in sweepCharts" :key="chart.id" :root="root" :path="path"
+              :chart="chart.id" :title="chart.title" :columns="summaryColumns" :rows="summaryRows" /></div>
+        </n-tab-pane>
+        <n-tab-pane name="runs" tab="Runs" display-directive="if">
+          <n-card :bordered="false" class="section">
+            <n-flex justify="space-between" align="center" :size="32" :wrap="true"><n-select v-model:value="selected"
+                :options="runs.map(r => ({ label: r.name, value: r.dir_name }))"
+                style="min-width: 220px; max-width: 440px" /><n-flex v-if="run" align="center" :size="100" :wrap="true"
+                class="run-stats"><n-statistic label="Concurrency">{{ run.parallel === -1 ? 'INF' : run.parallel
+                }}</n-statistic><n-statistic label="Number of requests" :value="run.total_requests" /><n-statistic
+                label="Request rate">{{ run.rate === null || run.rate === -1 ? 'Closed loop' : `${run.rate} req/s`
+                }}</n-statistic></n-flex></n-flex>
+          </n-card>
+          <template v-if="run">
+            <n-card title="Percentiles" :bordered="false" class="section"><data-grid :columns="percentileColumns"
+                :rows="percentileRows" />
+              <div v-if="percentileRows.length" class="charts-grid inner-section"><perf-chart :root="root" :path="path"
+                  :run="selected" chart="percentile_latency" title="Latency percentiles" :columns="percentileColumns"
+                  :rows="percentileRows" /><perf-chart v-if="!inputOnly" :root="root" :path="path" :run="selected"
+                  chart="percentile_token" title="TTFT / TPOT / ITL percentiles" :columns="percentileColumns"
+                  :rows="percentileRows" /></div>
+            </n-card>
+            <n-card title="Requests" :bordered="false">
+              <template v-if="run.has_requests">
+                <div class="charts-grid section"><perf-chart v-for="chart in requestCharts" :key="chart.id" :root="root"
+                    :path="path" :run="selected" :chart="chart.id" :title="chart.title" :columns="requestColumns"
+                    :rows="requestRows" /></div>
+                <n-divider />
+                <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="section"><n-select :value="status" @update:value="changeStatus" style="width:180px"
+                    :options="[{ label: 'All requests', value: 'all' }, { label: 'Success', value: 'success' }, { label: 'Failed', value: 'failed' }]" /><span
+                    class="muted">{{ requests?.total || 0 }} matching requests · Charts show the complete run</span><n-button size="small"
+                    quaternary type="info" @click="exportRequests">下载 CSV</n-button>
+                </n-flex>
+                <n-alert v-if="requestError" type="error" class="section">{{ requestError }} <n-button
+                    @click="loadRequests">重试</n-button></n-alert>
+                <data-grid ref="requestsTable" :exportable="false" name="requests" :columns="requestColumns" :rows="requestRows"
+                    :loading="loadingRequests" />
+                <n-pagination class="pagination" v-model:page="page" :page-size="pageSize"
+                  :item-count="requests?.total || 0" show-size-picker :page-sizes="[25, 50, 100, 200]"
+                  @update:page-size="changeSize" />
+              </template><n-empty v-else description="此 run 没有请求数据库" />
+            </n-card>
+          </template><n-empty v-else description="没有可用的 run" />
+        </n-tab-pane>
+      </n-tabs>
+    </div>
+    <div v-else class="loading-placeholder" />
+  </n-spin>
+</template>
+<style scoped>
+.page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 18px;
+}
+
+h1 {
+  margin: 8px 0;
+  font-size: 30px;
+  letter-spacing: -.7px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+p {
+  margin: 6px 0;
+}
+
+.eyebrow {
+  color: var(--muted);
+  letter-spacing: 2px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.report-path {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-family: v-mono, ui-monospace, Consolas, monospace;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.toolbar>.n-input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.toolbar-actions {
+  margin-left: auto;
+}
+
+.run-stats :deep(.n-statistic__value) { font-variant-numeric: tabular-nums; }
+.section {
+  margin-bottom: 20px;
+}
+
+.inner-section {
+  margin-top: 22px;
+}
+
+.charts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+.pagination {
+  margin-top: 18px;
+  justify-content: flex-end;
+}
+
+.back-link {
+  margin-bottom: 20px;
+  font-size: 16px;
+}
+
+.loading-placeholder {
+  min-height: 250px;
+}
+
+@media (max-width: 1000px) {
+  .charts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  h1 {
+    font-size: 24px;
+  }
+
+  .page-heading {
+    align-items: flex-start;
+  }
+}
+</style>
