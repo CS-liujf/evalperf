@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NAlert, NButton, NCard, NDescriptions, NDescriptionsItem, NDivider, NEmpty, NFlex, NPagination, NSelect, NSpin, NStatistic, NTabPane, NTabs } from 'naive-ui'
+import { NAlert, NButton, NCard, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem, NEmpty, NFlex, NPagination, NSelect, NSpin, NStatistic, NTabPane, NTabs } from 'naive-ui'
 import { api, format } from '../../api/client'
 import { rootPath } from '../../state'
 import type { PerfDetailResponse, PerfRunsListResponse, PerfRunItem, PerfRequestsResponse } from '../../api/generated/contracts'
@@ -141,32 +141,43 @@ onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
                 }}</n-statistic></n-flex></n-flex>
           </n-card>
           <template v-if="run">
-            <n-card title="Percentiles" :bordered="false" class="section"><data-grid :columns="percentileColumns"
-                :rows="percentileRows" />
-              <div v-if="percentileRows.length" class="charts-grid inner-section"><perf-chart :root="root" :path="path"
-                  :run="selected" chart="percentile_latency" title="Latency percentiles" :columns="percentileColumns"
-                  :rows="percentileRows" /><perf-chart v-if="!inputOnly" :root="root" :path="path" :run="selected"
-                  chart="percentile_token" title="TTFT / TPOT / ITL percentiles" :columns="percentileColumns"
-                  :rows="percentileRows" /></div>
+            <n-card title="Percentiles" :bordered="false" class="section">
+              <n-collapse v-if="percentileRows.length" :default-expanded-names="['percentile_charts', 'percentile_table']">
+                <n-collapse-item name="percentile_charts" title="Charts">
+                  <div class="charts-grid"><perf-chart :root="root" :path="path" :run="selected"
+                      chart="percentile_latency" title="Latency percentiles" :columns="percentileColumns"
+                      :rows="percentileRows" /><perf-chart v-if="!inputOnly" :root="root" :path="path" :run="selected"
+                      chart="percentile_token" title="TTFT / TPOT / ITL percentiles" :columns="percentileColumns"
+                      :rows="percentileRows" /></div>
+                </n-collapse-item>
+                <n-collapse-item name="percentile_table" title="Table">
+                  <data-grid name="percentiles" :columns="percentileColumns" :rows="percentileRows" />
+                </n-collapse-item>
+              </n-collapse>
             </n-card>
             <n-card title="Requests" :bordered="false">
               <template v-if="run.has_requests">
-                <div class="charts-grid section"><perf-chart v-for="chart in requestCharts" :key="chart.id" :root="root"
-                    :path="path" :run="selected" :chart="chart.id" :title="chart.title" :columns="requestColumns"
-                    :rows="requestRows" /></div>
-                <n-divider />
-                <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="section"><n-select :value="status" @update:value="changeStatus" style="width:180px"
-                    :options="[{ label: 'All requests', value: 'all' }, { label: 'Success', value: 'success' }, { label: 'Failed', value: 'failed' }]" /><span
-                    class="muted">{{ requests?.total || 0 }} matching requests · Charts show the complete run</span><n-button size="small"
-                    quaternary type="info" @click="exportRequests">下载 CSV</n-button>
-                </n-flex>
-                <n-alert v-if="requestError" type="error" class="section">{{ requestError }} <n-button
-                    @click="loadRequests">重试</n-button></n-alert>
-                <data-grid ref="requestsTable" :exportable="false" name="requests" :columns="requestColumns" :rows="requestRows"
-                    :loading="loadingRequests" />
-                <n-pagination class="pagination" v-model:page="page" :page-size="pageSize"
-                  :item-count="requests?.total || 0" show-size-picker :page-sizes="[25, 50, 100, 200]"
-                  @update:page-size="changeSize" />
+                <n-collapse :default-expanded-names="['request_charts', 'requests_table']">
+                  <n-collapse-item name="request_charts" title="Charts">
+                    <div class="charts-grid"><perf-chart v-for="chart in requestCharts" :key="chart.id" :root="root"
+                        :path="path" :run="selected" :chart="chart.id" :title="chart.title" :columns="requestColumns"
+                        :rows="requestRows" /></div>
+                  </n-collapse-item>
+                  <n-collapse-item name="requests_table" title="Table">
+                    <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="section"><n-select :value="status" @update:value="changeStatus" style="width:180px"
+                        :options="[{ label: 'All requests', value: 'all' }, { label: 'Success', value: 'success' }, { label: 'Failed', value: 'failed' }]" /><span
+                        class="muted">{{ requests?.total || 0 }} matching requests · Charts show the complete run</span><n-button size="small"
+                        quaternary type="info" @click="exportRequests">下载 CSV</n-button>
+                    </n-flex>
+                    <n-alert v-if="requestError" type="error" class="section">{{ requestError }} <n-button
+                        @click="loadRequests">重试</n-button></n-alert>
+                    <data-grid ref="requestsTable" :exportable="false" name="requests" :columns="requestColumns"
+                      :rows="requestRows" :loading="loadingRequests" />
+                    <n-pagination class="pagination" v-model:page="page" :page-size="pageSize"
+                      :item-count="requests?.total || 0" show-size-picker :page-sizes="[25, 50, 100, 200]"
+                      @update:page-size="changeSize" />
+                  </n-collapse-item>
+                </n-collapse>
               </template><n-empty v-else description="此 run 没有请求数据库" />
             </n-card>
           </template><n-empty v-else description="没有可用的 run" />
