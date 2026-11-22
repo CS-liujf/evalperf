@@ -78,6 +78,10 @@ const rowProps = (row: PerfRunSummary) => ({
   onClick: (event: MouseEvent) => {
     const target = event.target as HTMLElement
     if (target.closest('.n-checkbox, button, a')) return
+    // A click that ends a drag-selection must not navigate: the user is
+    // copying cell text, not opening the report.
+    const selection = window.getSelection()
+    if (selection && !selection.isCollapsed) return
     open(row)
   },
 })
