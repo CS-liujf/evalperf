@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@vicons/ionicons-v5':
+        specifier: ^0.0.4
+        version: 0.0.4(typescript@6.0.3)
       naive-ui:
         specifier: ^2.45.3
         version: 2.45.3(vue@3.5.45(typescript@6.0.3))
@@ -536,6 +539,9 @@ packages:
 
   '@types/plotly.js@3.0.15':
     resolution: {integrity: sha512-ftBxk2fB7BxxeMpT0IVEb/3HKpYTXO5nCdR5mGEz6gHpLd6GGRFxvDVoG1gpD/gBAgoN36KIyRflxCnOfWlskQ==}
+
+  '@vicons/ionicons-v5@0.0.4':
+    resolution: {integrity: sha512-jW/WTChokfYEjpPtdTmEN1npQvWwxrBl4gf/UwwiUhPq04JUrliAKoQPeZxVvoMBFRZvLP0mdIEqIpinqy84gA==}
 
   '@vitejs/plugin-vue-jsx@5.1.6':
     resolution: {integrity: sha512-YXvi4as2clxt6DFw5+a0tTA97ntiQXm/raR8ofNj3aNwwdlVGTiG2gp7EvfZW17P50acL/9bP0ccF4XnqNmlgA==}
@@ -1614,6 +1620,12 @@ snapshots:
       undici-types: 7.24.6
 
   '@types/plotly.js@3.0.15': {}
+
+  '@vicons/ionicons-v5@0.0.4(typescript@6.0.3)':
+    dependencies:
+      vue: 3.5.45(typescript@6.0.3)
+    transitivePeerDependencies:
+      - typescript
 
   '@vitejs/plugin-vue-jsx@5.1.6(vite@8.3.8(@types/node@24.19.2)(jiti@2.7.0)(tsx@4.20.6))(vue@3.5.45(typescript@6.0.3))':
     dependencies:

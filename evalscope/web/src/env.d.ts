@@ -3,3 +3,14 @@ declare module 'plotly.js-dist-min' {
   import * as Plotly from 'plotly.js'
   export = Plotly
 }
+// @vicons/ionicons-v5 ships no type declarations; the icons we import are Vue components.
+declare module '@vicons/ionicons-v5' {
+  import type { Component } from 'vue'
+  export const Book: Component
+  export const DocumentText: Component
+  export const Flask: Component
+  export const Speedometer: Component
+  export const StatsChart: Component
+  export const Sunny: Component
+  export const Moon: Component
+}

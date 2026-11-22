@@ -1,19 +1,21 @@
 <script lang="ts" setup>
 import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NConfigProvider, NMessageProvider, NDialogProvider, NGlobalStyle, NButton, NDivider, NFlex, NLayout, NLayoutHeader, darkTheme } from 'naive-ui'
+import { NConfigProvider, NMessageProvider, NDialogProvider, NGlobalStyle, NButton, NDivider, NFlex, NIcon, NLayout, NLayoutHeader, darkTheme } from 'naive-ui'
+import { Book, DocumentText, Flask, Moon, Speedometer, StatsChart, Sunny } from '@vicons/ionicons-v5'
+import type { Component } from 'vue'
 import { dark, rootPath, toggleTheme } from './state'
 import { api } from './api/client'
 import type { ConfigResponse } from './api/generated/contracts'
 const route = useRoute()
 const router = useRouter()
 // Same five sections as the original dashboard; only Performance is implemented so far.
-const navItems = [
-  { to: '/dashboard', label: 'Dashboard' },
-  { to: '/reports', label: 'Evaluations' },
-  { to: '/performance', label: 'Performance' },
-  { to: '/tasks', label: 'Tasks' },
-  { to: '/benchmarks', label: 'Benchmarks' },
+const navItems: Array<{ to: string; label: string; icon: Component }> = [
+  { to: '/dashboard', label: 'Dashboard', icon: StatsChart },
+  { to: '/reports', label: 'Evaluations', icon: DocumentText },
+  { to: '/performance', label: 'Performance', icon: Speedometer },
+  { to: '/tasks', label: 'Tasks', icon: Flask },
+  { to: '/benchmarks', label: 'Benchmarks', icon: Book },
 ]
 // Naive UI theme fonts: v-sans (Fira Sans) globally, v-mono (Fira Code) for
 // monospace slots. Self-hosted webfonts loaded in main.ts via vfonts.
@@ -35,14 +37,23 @@ onMounted(async () => { try { const config = await api<ConfigResponse>('/api/v1/
               <router-link class="brand" to="/performance"><span class="brand-icon">V</span> VEval</router-link>
               <n-divider vertical class="brand-divider" />
               <n-flex align="center" :size="4" :wrap="false">
-                <n-button v-for="item in navItems" :key="item.to" quaternary
-                  :type="route.path === item.to ? 'primary' : 'default'" @click="router.push(item.to)">{{ item.label
-                  }}</n-button>
+                <n-button v-for="item in navItems" :key="item.to" round :quaternary="route.path !== item.to"
+                  :secondary="route.path === item.to" :type="route.path === item.to ? 'info' : 'default'"
+                  @click="router.push(item.to)">
+                  <template #icon>
+                    <n-icon :component="item.icon" />
+                  </template>
+                  {{ item.label }}
+                </n-button>
               </n-flex>
             </n-flex>
             <n-button quaternary size="small" @click="toggleTheme"
-              :aria-label="dark ? 'Switch to light theme' : 'Switch to dark theme'">{{ dark ? '☀ Light' : '☾ Dark'
-              }}</n-button>
+              :aria-label="dark ? 'Switch to light theme' : 'Switch to dark theme'">
+              <template #icon>
+                <n-icon :component="dark ? Sunny : Moon" />
+              </template>
+              {{ dark ? 'Light' : 'Dark' }}
+            </n-button>
           </n-layout-header>
           <main class="app-body">
             <div class="page-container"><router-view /></div>

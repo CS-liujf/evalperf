@@ -13,6 +13,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@vicons/ionicons-v5": "^0.0.4",
     "naive-ui": "^2.45.3",
     "plotly.js-dist-min": "^4.3.0",
     "vfonts": "^0.0.3",
