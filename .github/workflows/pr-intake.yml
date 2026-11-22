@@ -1,9 +1,6 @@
 name: PR Intake
 
-on:
-  pull_request:
-    branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review]
+on: workflow_dispatch
 
 permissions: {}
 

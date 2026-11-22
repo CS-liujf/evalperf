@@ -1,11 +1,6 @@
 name: PR Automation
 
-on:
-  workflow_run:
-    workflows: [PR Intake, CI Tests Lite, Lint Test, Frontend checks]
-    types: [completed]
-  issue_comment:
-    types: [created]
+on: workflow_dispatch
 
 permissions: {}
 

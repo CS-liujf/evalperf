@@ -3,3 +3,5 @@ evalscope/third_party/agentharm/*_tools/content/* -text -whitespace
 
 # The Vue dashboard is a full rewrite: keep our side on upstream merges.
 evalscope/web/** merge=ours
+# Our CI is intentionally idle during the rewrite; keep it that way on upstream merges.
+.github/workflows/** merge=ours

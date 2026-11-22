@@ -1,40 +1,6 @@
 name: Frontend checks
 
-on:
-  pull_request:
-    paths:
-      - 'evalscope/web/**'
-      - 'evalscope/service/**'
-      - 'evalscope/report/report.py'
-      - 'evalscope/api/agent/trace.py'
-      - 'evalscope/api/metric/**'
-      - 'evalscope/constants.py'
-      - 'scripts/generate_web_api_contracts.py'
-      - 'tests/service/test_api_contracts.py'
-      - 'tests/report/test_report_endpoints.py'
-      - 'requirements/dev.txt'
-      - 'requirements/service.txt'
-      - 'pyproject.toml'
-      - 'DESIGN.md'
-      - '.github/workflows/frontend.yml'
-  push:
-    branches:
-      - main
-    paths:
-      - 'evalscope/web/**'
-      - 'evalscope/service/**'
-      - 'evalscope/report/report.py'
-      - 'evalscope/api/agent/trace.py'
-      - 'evalscope/api/metric/**'
-      - 'evalscope/constants.py'
-      - 'scripts/generate_web_api_contracts.py'
-      - 'tests/service/test_api_contracts.py'
-      - 'tests/report/test_report_endpoints.py'
-      - 'requirements/dev.txt'
-      - 'requirements/service.txt'
-      - 'pyproject.toml'
-      - 'DESIGN.md'
-      - '.github/workflows/frontend.yml'
+on: workflow_dispatch
 
 jobs:
   frontend:

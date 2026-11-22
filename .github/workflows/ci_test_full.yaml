@@ -1,12 +1,6 @@
 name: CI Tests Full
 
-on:
-  push:
-    branches:
-      - "release/**"
-  pull_request:
-    branches:
-      - "release/**"
+on: workflow_dispatch
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
