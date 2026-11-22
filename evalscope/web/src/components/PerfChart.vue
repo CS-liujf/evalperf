@@ -67,7 +67,7 @@ onMounted(() => { void render(); observer = new ResizeObserver(() => { if (el.va
 onBeforeUnmount(() => { disposed = true; controller?.abort(); observer?.disconnect(); if (el.value && plotly) plotly.purge(el.value) })
 </script>
 <template>
-  <n-card size="small" :title="title" :bordered="true" class="chart-card"><template #header-extra><n-switch v-model:value="table" size="medium" :rail-style="railStyle"><template #checked>表格</template><template #unchecked>图表</template></n-switch></template>
+  <n-card size="small" :title="title" :bordered="true" class="chart-card"><template #header-extra><n-switch v-model:value="table" size="medium" :rail-style="railStyle"><template #checked>Table</template><template #unchecked>Chart</template></n-switch></template>
     <n-alert v-if="error" type="error">{{ error }} <n-button size="tiny" @click="render">重试</n-button></n-alert>
     <n-spin :show="busy"><div v-show="!table" ref="el" class="plotly-host" :class="{'plotly-3d':is3d}" /></n-spin>
     <data-grid v-if="table" :name="title" :columns="columns" :rows="rows" />

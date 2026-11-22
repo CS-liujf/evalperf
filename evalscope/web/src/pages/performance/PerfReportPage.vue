@@ -93,7 +93,7 @@ onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
           <div>
             <h1>{{ detail?.alias || detail?.model || '性能报告' }}</h1>
             <p class="muted report-path">{{ path }}</p>
-          </div><n-button :loading="loading" @click="load">刷新报告</n-button>
+          </div><n-button :loading="loading" @click="load">Refresh</n-button>
         </div>
         <n-descriptions label-placement="left" size="small" bordered :column="4">
           <n-descriptions-item label="Model Name">{{ detail.model || '—' }}</n-descriptions-item>
@@ -113,7 +113,7 @@ onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
                 v-for="[key, value] in overviewBasicInfo" :key="key" :label="key">{{ value
                 }}</n-descriptions-item></n-descriptions></n-card>
           <n-card title="Summary" :bordered="false" class="section"><template #header-extra><n-button size="small"
-                quaternary type="info" @click="exportSummary">下载 CSV</n-button></template><data-grid
+                quaternary type="info" @click="exportSummary">Download CSV</n-button></template><data-grid
               :exportable="false" ref="summaryTable" name="summary" :columns="summaryColumns"
               :rows="summaryRows" /></n-card>
           <n-card v-if="detail.configuration" title="Configuration" :bordered="false" class="section"><n-descriptions
@@ -167,7 +167,7 @@ onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
                     <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="section"><n-select :value="status" @update:value="changeStatus" style="width:180px"
                         :options="[{ label: 'All requests', value: 'all' }, { label: 'Success', value: 'success' }, { label: 'Failed', value: 'failed' }]" /><span
                         class="muted">{{ requests?.total || 0 }} matching requests · Charts show the complete run</span><n-button size="small"
-                        quaternary type="info" @click="exportRequests">下载 CSV</n-button>
+                        quaternary type="info" @click="exportRequests">Download CSV</n-button>
                     </n-flex>
                     <n-alert v-if="requestError" type="error" class="section">{{ requestError }} <n-button
                         @click="loadRequests">重试</n-button></n-alert>

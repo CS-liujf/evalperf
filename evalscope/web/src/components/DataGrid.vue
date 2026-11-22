@@ -13,7 +13,7 @@ defineExpose({ exportCsv })
 </script>
 <template>
   <div class="grid-wrap">
-    <div class="grid-toolbar"><n-button v-if="exportable" size="tiny" quaternary type="info" @click="exportCsv">下载 CSV</n-button></div>
+    <div class="grid-toolbar"><n-button v-if="exportable" size="tiny" quaternary type="info" @click="exportCsv">Download CSV</n-button></div>
     <n-data-table ref="table" :columns="tableColumns" :data="rows" :loading="loading" :bordered="false" :single-line="false" :scroll-x="Math.max(500, columns.length * 115)" size="small" :pagination="rows.length > 15 ? { pageSize: 15 } : false" />
   </div>
 </template>
