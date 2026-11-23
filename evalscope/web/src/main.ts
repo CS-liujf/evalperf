@@ -11,7 +11,7 @@ const router = createRouter({
     { path: '/performance', component: () => import('./pages/performance/PerformancePage.vue') },
     { path: '/perf-report', component: () => import('./pages/performance/PerfReportPage.vue') },
     { path: '/reports', component: () => import('./pages/PlaceholderPage.vue'), meta: { title: 'Evaluations' } },
-    { path: '/tasks', component: () => import('./pages/PlaceholderPage.vue'), meta: { title: 'Tasks' } },
+    { path: '/tasks', component: () => import('./pages/tasks/TasksPage.vue') },
     { path: '/benchmarks', component: () => import('./pages/benchmarks/BenchmarksPage.vue') },
     { path: '/:pathMatch(.*)*', component: () => import('./pages/PlaceholderPage.vue') },
   ],
