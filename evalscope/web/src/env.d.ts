@@ -13,4 +13,5 @@ declare module '@vicons/ionicons-v5' {
   export const StatsChart: Component
   export const Sunny: Component
   export const Moon: Component
+  export const Pricetags: Component
 }

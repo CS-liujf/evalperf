@@ -2,7 +2,7 @@
 import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NConfigProvider, NMessageProvider, NDialogProvider, NGlobalStyle, NButton, NDivider, NFlex, NIcon, NLayout, NLayoutHeader, darkTheme } from 'naive-ui'
-import { Book, DocumentText, Flask, Moon, Speedometer, StatsChart, Sunny } from '@vicons/ionicons-v5'
+import { Book, DocumentText, Flask, Moon, Speedometer, Sunny } from '@vicons/ionicons-v5'
 import type { Component } from 'vue'
 import { dark, rootPath, toggleTheme } from './state'
 import { api } from './api/client'
@@ -11,7 +11,6 @@ const route = useRoute()
 const router = useRouter()
 // Same five sections as the original dashboard; only Performance is implemented so far.
 const navItems: Array<{ to: string; label: string; icon: Component }> = [
-  { to: '/dashboard', label: 'Dashboard', icon: StatsChart },
   { to: '/reports', label: 'Evaluations', icon: DocumentText },
   { to: '/performance', label: 'Performance', icon: Speedometer },
   { to: '/tasks', label: 'Tasks', icon: Flask },

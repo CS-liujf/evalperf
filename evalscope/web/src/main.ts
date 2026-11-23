@@ -10,10 +10,9 @@ const router = createRouter({
     { path: '/', redirect: '/performance' },
     { path: '/performance', component: () => import('./pages/performance/PerformancePage.vue') },
     { path: '/perf-report', component: () => import('./pages/performance/PerfReportPage.vue') },
-    { path: '/dashboard', component: () => import('./pages/PlaceholderPage.vue'), meta: { title: 'Dashboard' } },
     { path: '/reports', component: () => import('./pages/PlaceholderPage.vue'), meta: { title: 'Evaluations' } },
     { path: '/tasks', component: () => import('./pages/PlaceholderPage.vue'), meta: { title: 'Tasks' } },
-    { path: '/benchmarks', component: () => import('./pages/PlaceholderPage.vue'), meta: { title: 'Benchmarks' } },
+    { path: '/benchmarks', component: () => import('./pages/benchmarks/BenchmarksPage.vue') },
     { path: '/:pathMatch(.*)*', component: () => import('./pages/PlaceholderPage.vue') },
   ],
 })
