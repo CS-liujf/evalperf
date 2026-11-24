@@ -55,7 +55,7 @@ async function load() {
   detailController?.abort(); requestController?.abort()
   const current = new AbortController(); detailController = current
   loading.value = true; error.value = ''; detail.value = undefined; runs.value = []; selected.value = ''; requests.value = undefined
-  if (!path.value) { error.value = 'URL 缺少 path 参数'; loading.value = false; return }
+  if (!path.value) { error.value = 'The URL is missing the path parameter'; loading.value = false; return }
   try {
     const [d, r] = await Promise.all([api<PerfDetailResponse>('/api/v1/perf/detail', { root_path: root.value, path: path.value }, current.signal), api<PerfRunsListResponse>('/api/v1/perf/runs', { root_path: root.value, path: path.value }, current.signal)])
     if (current.signal.aborted) return
@@ -85,13 +85,13 @@ onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
 </script>
 <template>
   <n-button text class="back-link" @click="back">← Performance reports</n-button>
-  <n-alert v-if="error" type="error" title="加载失败">{{ error }} <n-button @click="load">重试</n-button></n-alert>
+  <n-alert v-if="error" type="error" title="Failed to load report">{{ error }} <n-button @click="load">Retry</n-button></n-alert>
   <n-spin :show="loading">
     <div v-if="detail">
       <n-card :bordered="false" class="section report-header-card">
         <div class="page-heading">
           <div>
-            <h1>{{ detail?.alias || detail?.model || '性能报告' }}</h1>
+            <h1>{{ detail?.alias || detail?.model || 'Performance report' }}</h1>
             <p class="muted report-path">{{ path }}</p>
           </div><n-button :loading="loading" @click="load">Refresh</n-button>
         </div>
@@ -170,7 +170,7 @@ onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
                         quaternary type="info" @click="exportRequests">Download CSV</n-button>
                     </n-flex>
                     <n-alert v-if="requestError" type="error" class="section">{{ requestError }} <n-button
-                        @click="loadRequests">重试</n-button></n-alert>
+                        @click="loadRequests">Retry</n-button></n-alert>
                     <data-grid ref="requestsTable" :exportable="false" name="requests" :columns="requestColumns"
                       :rows="requestRows" :loading="loadingRequests" />
                     <n-pagination class="pagination" v-model:page="page" :page-size="pageSize"
@@ -178,9 +178,9 @@ onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
                       @update:page-size="changeSize" />
                   </n-collapse-item>
                 </n-collapse>
-              </template><n-empty v-else description="此 run 没有请求数据库" />
+              </template><n-empty v-else description="This run has no request database" />
             </n-card>
-          </template><n-empty v-else description="没有可用的 run" />
+          </template><n-empty v-else description="No run is available" />
         </n-tab-pane>
       </n-tabs>
     </div>

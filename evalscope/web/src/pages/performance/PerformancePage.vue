@@ -1,7 +1,7 @@
 <script lang="tsx" setup>
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NAlert, NButton, NCard, NDataTable, NDivider, NEmpty, NFlex, NInput, NSelect, NSpace, NStatistic, NTag, useDialog, useMessage, type DataTableColumns } from 'naive-ui'
+import { NAlert, NButton, NCard, NDataTable, NDivider, NEmpty, NFlex, NInput, NSpace, NStatistic, NTag, useDialog, useMessage, type DataTableColumns } from 'naive-ui'
 import { api, format } from '../../api/client'
 import { rootPath } from '../../state'
 import type { ListPerfRunsResponse, PerfRunSummary } from '../../api/generated/contracts'
@@ -12,7 +12,6 @@ const message = useMessage()
 if (typeof route.query.root_path === 'string') rootPath.value = route.query.root_path
 const draftRoot = ref(rootPath.value)
 const search = ref('')
-const sort = ref('timestamp')
 const runs = ref<PerfRunSummary[]>([])
 const checked = ref<Array<string | number>>([])
 const loading = ref(false)
@@ -20,7 +19,7 @@ const error = ref('')
 let controller: AbortController | undefined
 const filtered = computed(() => {
   const q = search.value.toLowerCase().trim()
-  return runs.value.filter(run => !q || [run.model, run.alias, run.path, run.dataset, run.api_type, run.api_host, run.provider, run.protocol].some(v => v?.toLowerCase().includes(q))).sort((a,b) => sort.value === 'rps' ? b.best_rps-a.best_rps : sort.value === 'latency' ? a.best_latency-b.best_latency : b.timestamp.localeCompare(a.timestamp))
+  return runs.value.filter(run => !q || [run.model, run.alias, run.path, run.dataset, run.api_type, run.api_host, run.provider, run.protocol].some(v => v?.toLowerCase().includes(q)))
 })
 const totalRequests = computed(() => runs.value.reduce((n, r) => n + r.total_requests, 0))
 function open(run: PerfRunSummary) { router.push({ path: '/perf-report', query: { path: run.path, root_path: rootPath.value } }) }
@@ -42,7 +41,7 @@ const columns: DataTableColumns<PerfRunSummary> = [
   {
     title: 'API',
     key: 'api_type',
-    width: 130,
+    width: 80,
     align: 'center',
     render: row => (
       <NTag size="small" bordered={false}>
@@ -53,13 +52,14 @@ const columns: DataTableColumns<PerfRunSummary> = [
   { title: 'Endpoint', key: 'api_host', minWidth: 165, align: 'center', ellipsis: { tooltip: true }, render: row => row.api_host || '—' },
   { title: 'Requests', key: 'total_requests', width: 110, align: 'center', render: row => format(row.total_requests, 0) },
   { title: 'Success', key: 'success_rate', width: 105, align: 'center', render: row => `${format(row.success_rate, 1)}%` },
-  { title: 'Best RPS', key: 'best_rps', width: 110, align: 'center', render: row => format(row.best_rps, 3) },
-  { title: 'Latency (s)', key: 'best_latency', width: 115, align: 'center', render: row => format(row.best_latency, 3) },
+  { title: 'Best RPS', key: 'best_rps', width: 110, align: 'center', sorter: (a: PerfRunSummary, b: PerfRunSummary) => a.best_rps - b.best_rps, render: row => format(row.best_rps, 3) },
+  { title: 'Latency (s)', key: 'best_latency', width: 115, align: 'center', sorter: (a: PerfRunSummary, b: PerfRunSummary) => a.best_latency - b.best_latency, render: row => format(row.best_latency, 3) },
   {
     title: 'Created',
     key: 'timestamp',
     minWidth: 165,
     align: 'center',
+    sorter: (a: PerfRunSummary, b: PerfRunSummary) => a.timestamp.localeCompare(b.timestamp),
     render: row => {
       const [date = '—', time = ''] = (row.timestamp || '').split('T')
       return (
@@ -106,10 +106,10 @@ function scan() {
   else rootPath.value = next
 }
 function remove() {
-  dialog.warning({ title: '删除性能报告', content: `将永久删除选中的 ${checked.value.length} 个报告目录及其中的数据。此操作不可撤销。`, positiveText: '确认删除', negativeText: '取消', onPositiveClick: async () => {
+  dialog.warning({ title: 'Delete performance reports', content: `Permanently delete ${checked.value.length} selected report(s) and their data. This cannot be undone.`, positiveText: 'Delete', negativeText: 'Cancel', onPositiveClick: async () => {
     let count = 0
-    try { for (const path of [...checked.value]) { await api('/api/v1/perf/run', { root_path: rootPath.value, path }, undefined, 'DELETE'); count++ } message.success(`已删除 ${count} 个报告`) }
-    catch (e) { message.error(`已删除 ${count} 个报告，其余未完成：${e instanceof Error ? e.message : e}`) }
+    try { for (const path of [...checked.value]) { await api('/api/v1/perf/run', { root_path: rootPath.value, path }, undefined, 'DELETE'); count++ } message.success(`Deleted ${count} report(s)`) }
+    catch (e) { message.error(`Deleted ${count} report(s); the rest were not deleted: ${e instanceof Error ? e.message : e}`) }
     finally { await load() }
   } })
 }
@@ -119,22 +119,22 @@ onBeforeUnmount(() => controller?.abort())
 </script>
 <template>
   <n-flex vertical :size="20">
-    <div class="page-heading"><div><h1>Performance</h1><p class="muted">浏览性能测试记录，检查延迟、吞吐量和逐请求表现。</p></div></div>
+    <div class="page-heading"><div><h1>Performance</h1><p class="muted">Browse performance test runs and inspect latency, throughput and per-request behaviour.</p></div></div>
     <n-card title="Overview" :bordered="false">
       <n-flex justify="space-between" align="center" :size="80" :wrap="true">
         <n-flex vertical :size="10" class="scan-group">
-          <div><label class="field-label" for="output-root">Outputs directory</label><n-input id="output-root" v-model:value="draftRoot" placeholder="服务端 outputs 目录" @keyup.enter="scan" /></div>
-          <n-flex justify="start"><n-button type="info" :loading="loading" @click="scan">扫描目录</n-button></n-flex>
+          <div><label class="field-label" for="output-root">Outputs directory</label><n-input id="output-root" v-model:value="draftRoot" placeholder="Outputs directory on the server" @keyup.enter="scan" /></div>
+          <n-flex justify="start"><n-button type="info" :loading="loading" @click="scan">Scan directory</n-button></n-flex>
         </n-flex>
         <n-flex align="center" :size="28" :wrap="true" class="stats-row">
           <n-statistic label="Reports" :value="runs.length" /><n-divider vertical /><n-statistic label="Total requests" :value="format(totalRequests, 0)" /><n-divider vertical /><n-statistic label="Models" :value="new Set(runs.map(r => r.model)).size" />
         </n-flex>
       </n-flex>
     </n-card>
-    <n-alert v-if="error" type="error" title="无法加载报告">{{ error }} <n-button size="small" @click="load">重试</n-button></n-alert>
+    <n-alert v-if="error" type="error" title="Failed to load reports">{{ error }} <n-button size="small" @click="load">Retry</n-button></n-alert>
     <n-card title="Performance reports" :bordered="false">
-      <div class="toolbar section"><n-input v-model:value="search" clearable placeholder="搜索模型、数据集、Endpoint…" style="max-width: 420px" /><n-select v-model:value="sort" style="width: 180px" :options="[{label:'最新测试优先',value:'timestamp'},{label:'最高 RPS 优先',value:'rps'},{label:'最低延迟优先',value:'latency'}]" /><n-space class="toolbar-actions"><n-button type="error" secondary :disabled="!checked.length" @click="remove">删除 {{ checked.length || '' }}</n-button></n-space></div>
-      <n-data-table v-model:checked-row-keys="checked" :row-key="(r: PerfRunSummary) => r.path" :columns="columns" :data="filtered" :loading="loading" :bordered="false" :scroll-x="1420" :pagination="{pageSize: 20}" :row-props="rowProps"><template #empty><n-empty description="此目录没有性能报告，或没有匹配的搜索结果。" /></template></n-data-table>
+      <div class="toolbar section"><n-input v-model:value="search" clearable placeholder="Search model or dataset…" style="max-width: 420px" /><n-space class="toolbar-actions"><n-button type="error" secondary :disabled="!checked.length" @click="remove">Delete {{ checked.length || '' }}</n-button></n-space></div>
+      <n-data-table v-model:checked-row-keys="checked" :row-key="(r: PerfRunSummary) => r.path" :columns="columns" :data="filtered" :loading="loading" :bordered="false" :pagination="{pageSize: 20}" :row-props="rowProps"><template #empty><n-empty description="No performance reports in this directory, or none match the search." /></template></n-data-table>
     </n-card>
   </n-flex>
 </template>
