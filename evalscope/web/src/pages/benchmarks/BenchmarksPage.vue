@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { NAlert, NButton, NCard, NDivider, NEmpty, NFlex, NGi, NGrid, NIcon, NInput, NModal, NPagination, NSpin, NStatistic, NTag } from 'naive-ui'
+import { NAlert, NButton, NCard, NDivider, NEmpty, NFlex, NGi, NGrid, NIcon, NInput, NModal, NPagination, NSkeleton, NStatistic, NTag } from 'naive-ui'
 import { Pricetags } from '@vicons/ionicons-v5'
 import Vditor from 'vditor'
 import 'vditor/dist/index.css'
@@ -36,6 +36,10 @@ const CATEGORY_BADGE: Record<Category, { label: string; type: 'info' | 'warning'
   aigc: { label: 'AIGC', type: 'success' },
 }
 const PAGE_SIZE = 24
+// Placeholder cards shown while the catalogue loads (one full page).
+const SKELETON_CARDS = 8
+// Tag placeholders shown in the filter row while the catalogue loads.
+const TAG_SKELETONS = 18
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'all', label: 'All' },
   { key: 'llm', label: 'Text' },
@@ -201,20 +205,46 @@ void load()
           </n-flex>
           <n-input v-model:value="search" clearable placeholder="Search name, description or tags…" class="search-input" />
         </n-flex>
-        <n-flex v-if="allTags.length" vertical :size="4" :wrap="false">
+        <!-- The hint is static and always shown; only the tag list depends on the catalogue. -->
+        <n-flex vertical :size="4" :wrap="false">
           <n-flex align="center" :size="4" :wrap="false" class="filter-hint">
             <n-icon :component="Pricetags" :size="14" />
             <span>Filter by tag</span>
           </n-flex>
-          <n-flex align="center" :size="6" :wrap="true">
+          <n-flex v-if="loading" align="center" :size="6" :wrap="true">
+            <!-- Rectangular placeholders sized like the small checkable tags. -->
+            <n-skeleton v-for="n in TAG_SKELETONS" :key="n" :width="56 + ((n * 23) % 50)" :height="24" :border-radius="12" :sharp="false" />
+          </n-flex>
+          <n-flex v-else align="center" :size="6" :wrap="true">
             <n-tag v-for="tag in allTags" :key="tag" checkable round size="small" :checked="selectedTags.includes(tag)"
               @update:checked="() => toggleTag(tag)">{{ tag }}</n-tag>
           </n-flex>
         </n-flex>
       </n-flex>
     </n-card>
-    <n-spin :show="loading">
-      <n-empty v-if="!loading && !paged.length" description="没有匹配的基准。" class="empty-state" />
+    <n-grid v-if="loading" cols="1 s:2 l:3 xl:4" responsive="screen" :x-gap="16" :y-gap="16">
+      <n-gi v-for="n in SKELETON_CARDS" :key="n">
+        <n-card size="small" class="bench-card">
+          <template #header>
+            <n-flex align="center" justify="space-between" :size="8">
+              <n-skeleton text style="width: 55%" />
+              <n-skeleton :width="38" :height="16" :border-radius="3" />
+            </n-flex>
+          </template>
+          <n-flex vertical :size="10">
+            <n-skeleton text :repeat="3" />
+          </n-flex>
+          <template #footer>
+            <n-flex align="center" justify="space-between" :size="8">
+              <n-skeleton text style="width: 30%" />
+              <n-skeleton text style="width: 25%" />
+            </n-flex>
+          </template>
+        </n-card>
+      </n-gi>
+    </n-grid>
+    <div v-else>
+      <n-empty v-if="!paged.length" description="没有匹配的基准。" class="empty-state" />
       <n-grid v-else cols="1 s:2 l:3 xl:4" responsive="screen" :x-gap="16" :y-gap="16">
         <n-gi v-for="item in paged" :key="item.name">
           <n-card size="small" hoverable class="bench-card" @click="detail = item">
@@ -240,7 +270,7 @@ void load()
           </n-card>
         </n-gi>
       </n-grid>
-    </n-spin>
+    </div>
     <n-flex v-if="pageCount > 1" justify="center">
       <n-pagination v-model:page="page" :page-count="pageCount" />
     </n-flex>
