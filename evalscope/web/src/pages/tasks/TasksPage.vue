@@ -2,7 +2,7 @@
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowUndo, Refresh } from '@vicons/ionicons-v5'
 import { useRoute } from 'vue-router'
-import { NAlert, NButton, NCard, NCheckbox, NEmpty, NFlex, NForm, NFormItem, NGrid, NGi, NIcon, NInput, NModal, NSelect, NTag, useDialog, useMessage } from 'naive-ui'
+import { NAlert, NButton, NCard, NCheckbox, NEmpty, NFlex, NForm, NFormItem, NGrid, NGi, NIcon, NInput, NModal, NSelect, NSwitch, NTag, useDialog, useMessage } from 'naive-ui'
 import type { ActiveTaskInfo, EvalInvokeResponse } from '../../api/generated/contracts'
 import TaskConfigForm from './TaskConfigForm.vue'
 import TaskMonitor from './TaskMonitor.vue'
@@ -73,6 +73,14 @@ const submissions = new Set<AbortController>()
 let disposed = false
 let suppressCredentialClear = false
 const busy = computed(() => submitting.value.eval || submitting.value.perf)
+// Each card has an edit switch. A form is read-only when its switch is off;
+// the library controls (load / import / delete) follow the same switch because
+// they rewrite the form. Starting a task stays available either way, and a
+// form is always locked while its own task is being submitted.
+const editing = ref<{ connection: boolean; eval: boolean; perf: boolean }>({ connection: true, eval: true, perf: true })
+const connectionLocked = computed(() => !editing.value.connection || busy.value)
+const evalLocked = computed(() => !editing.value.eval || submitting.value.eval)
+const perfLocked = computed(() => !editing.value.perf || submitting.value.perf)
 
 function readLibrary<T>(key: string): T[] {
   try {
@@ -384,16 +392,18 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); activeController?.
       <n-flex v-else vertical :size="12"><n-card v-for="task in active" :key="task.task_id" size="small"><n-flex align="center" justify="space-between"><n-flex vertical :size="4"><strong>{{ task.alias || task.model || task.task_id }}</strong><span class="muted">{{ task.task_id }} · {{ task.endpoint || 'Local' }}</span></n-flex><n-flex align="center"><n-tag :bordered="false" type="info">{{ task.kind }} · {{ task.status }}</n-tag><span>{{ task.percent === null ? '—' : `${Math.round(task.percent || 0)}%` }}</span><n-button size="small" @click="inspect(task)">Monitor</n-button></n-flex></n-flex></n-card></n-flex>
     </n-card>
     <n-card title="Model connection" :bordered="false">
-      <template #header-extra><n-button dashed @click="resetConnection"><template #icon><n-icon :component="ArrowUndo" /></template>Reset</n-button></template>
+      <template #header-extra>
+        <n-flex align="center" :size="8"><span class="muted switch-label">Edit</span><n-switch v-model:value="editing.connection" size="small" /></n-flex>
+      </template>
       <n-flex vertical :size="16">
         <n-flex align="center" :size="12" :wrap="true">
-          <n-select :value="selectedConnection" :options="savedConnections.map(c => ({ label: c.name, value: c.id }))" placeholder="Load a saved connection" clearable class="library-select" @update:value="value => value && loadConnection(value)" />
-          <n-button quaternary type="info" @click="connectionFileInput?.click()">Import JSON</n-button>
-          <n-button type="error" secondary :disabled="!selectedConnection" @click="deleteConnection">Delete</n-button>
+          <n-select :value="selectedConnection" :options="savedConnections.map(c => ({ label: c.name, value: c.id }))" placeholder="Load a saved connection" clearable :disabled="connectionLocked" class="library-select" @update:value="value => value && loadConnection(value)" />
+          <n-button quaternary type="info" :disabled="connectionLocked" @click="connectionFileInput?.click()">Import JSON</n-button>
+          <n-button type="error" secondary :disabled="!selectedConnection || connectionLocked" @click="deleteConnection">Delete</n-button>
           <input ref="connectionFileInput" type="file" accept=".json,application/json" hidden @change="importConnections" />
         </n-flex>
         <n-card size="small">
-          <n-form label-placement="top" :disabled="busy">
+          <n-form label-placement="top" :disabled="connectionLocked">
             <n-grid cols="1 m:2" responsive="screen" :x-gap="20">
             <n-gi><n-form-item label="Model name"><n-input v-model:value="connection.model" placeholder="Model ID or local model path" /></n-form-item></n-gi>
             <n-gi><n-form-item label="Alias (optional)"><n-input v-model:value="connection.alias" placeholder="Display name for this run" /></n-form-item></n-gi>
@@ -403,7 +413,10 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); activeController?.
             <n-gi><n-form-item label="Credential storage"><n-checkbox v-model:checked="rememberKey">Remember API key on this browser</n-checkbox></n-form-item></n-gi>
           </n-grid>
           </n-form>
-          <n-flex :size="12" class="form-actions"><n-button @click="saveConnection">Save</n-button><n-button quaternary type="info" @click="exportConnections">Export JSON</n-button></n-flex>
+          <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
+            <n-flex :size="12"><n-button @click="saveConnection">Save</n-button><n-button quaternary type="info" @click="exportConnections">Export JSON</n-button></n-flex>
+            <n-button dashed :disabled="connectionLocked" @click="resetConnection"><template #icon><n-icon :component="ArrowUndo" /></template>Reset</n-button>
+          </n-flex>
         </n-card>
         <n-alert v-if="rememberKey" type="warning">API keys saved here are stored unencrypted in this browser. JSON exports always omit keys.</n-alert>
       </n-flex>
@@ -412,34 +425,44 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); activeController?.
       <div class="config-columns">
           <n-flex vertical :size="20">
             <n-card title="Evaluation configuration" size="small">
-              <template #header-extra><n-button dashed size="small" @click="resetDraft('eval')"><template #icon><n-icon :component="ArrowUndo" /></template>Reset</n-button></template>
+              <template #header-extra>
+                <n-flex align="center" :size="8"><span class="muted switch-label">Edit</span><n-switch v-model:value="editing.eval" size="small" /></n-flex>
+              </template>
               <n-flex vertical :size="16">
             <n-flex align="center" :size="12" :wrap="true">
-              <n-select :value="selectedConfig.eval" :options="configs.eval.map(e => ({ label: e.name, value: e.id }))" placeholder="Load a saved evaluation configuration" clearable class="library-select" @update:value="value => value && loadConfig('eval', value)" />
-              <n-button quaternary type="info" @click="evalFileInput?.click()">Import JSON</n-button>
-              <n-button type="error" secondary :disabled="!selectedConfig.eval" @click="deleteConfig('eval')">Delete</n-button>
+              <n-select :value="selectedConfig.eval" :options="configs.eval.map(e => ({ label: e.name, value: e.id }))" placeholder="Load a saved evaluation configuration" clearable :disabled="evalLocked" class="library-select" @update:value="value => value && loadConfig('eval', value)" />
+              <n-button quaternary type="info" :disabled="evalLocked" @click="evalFileInput?.click()">Import JSON</n-button>
+              <n-button type="error" secondary :disabled="!selectedConfig.eval || evalLocked" @click="deleteConfig('eval')">Delete</n-button>
               <input ref="evalFileInput" type="file" accept=".json,application/json" hidden @change="importConfig('eval', $event)" />
             </n-flex>
-                <task-config-form kind="eval" v-model="evaluation" :disabled="submitting.eval" />
+                <task-config-form kind="eval" v-model="evaluation" :disabled="evalLocked" />
                 <n-alert v-if="validationError.eval" type="error">{{ validationError.eval }}</n-alert>
-                <n-flex :size="12"><n-button type="info" :loading="submitting.eval" :disabled="submitting.eval" @click="start('eval')">Start task</n-button><n-button @click="previewPayload('eval')">Preview payload</n-button><n-button @click="saveConfig('eval')">Save</n-button><n-button quaternary type="info" @click="exportConfig('eval')">Export JSON</n-button></n-flex>
+                <n-flex justify="space-between" align="center" :size="12" :wrap="true">
+                  <n-flex :size="12"><n-button type="info" :loading="submitting.eval" :disabled="submitting.eval" @click="start('eval')">Start task</n-button><n-button @click="previewPayload('eval')">Preview payload</n-button><n-button @click="saveConfig('eval')">Save</n-button><n-button quaternary type="info" @click="exportConfig('eval')">Export JSON</n-button></n-flex>
+                  <n-button dashed :disabled="evalLocked" @click="resetDraft('eval')"><template #icon><n-icon :component="ArrowUndo" /></template>Reset</n-button>
+                </n-flex>
               </n-flex>
             </n-card>
             <task-monitor v-if="tasks.eval" :key="tasks.eval" :task-id="tasks.eval" kind="eval" :result="results.eval" :pending="submitting.eval" />
           </n-flex>
           <n-flex vertical :size="20">
             <n-card title="Performance configuration" size="small">
-              <template #header-extra><n-button dashed size="small" @click="resetDraft('perf')"><template #icon><n-icon :component="ArrowUndo" /></template>Reset</n-button></template>
+              <template #header-extra>
+                <n-flex align="center" :size="8"><span class="muted switch-label">Edit</span><n-switch v-model:value="editing.perf" size="small" /></n-flex>
+              </template>
               <n-flex vertical :size="16">
             <n-flex align="center" :size="12" :wrap="true">
-              <n-select :value="selectedConfig.perf" :options="configs.perf.map(e => ({ label: e.name, value: e.id }))" placeholder="Load a saved performance configuration" clearable class="library-select" @update:value="value => value && loadConfig('perf', value)" />
-              <n-button quaternary type="info" @click="fileInput?.click()">Import JSON</n-button>
-              <n-button type="error" secondary :disabled="!selectedConfig.perf" @click="deleteConfig('perf')">Delete</n-button>
+              <n-select :value="selectedConfig.perf" :options="configs.perf.map(e => ({ label: e.name, value: e.id }))" placeholder="Load a saved performance configuration" clearable :disabled="perfLocked" class="library-select" @update:value="value => value && loadConfig('perf', value)" />
+              <n-button quaternary type="info" :disabled="perfLocked" @click="fileInput?.click()">Import JSON</n-button>
+              <n-button type="error" secondary :disabled="!selectedConfig.perf || perfLocked" @click="deleteConfig('perf')">Delete</n-button>
               <input ref="fileInput" type="file" accept=".json,application/json" hidden @change="importConfig('perf', $event)" />
             </n-flex>
-                <task-config-form kind="perf" v-model="performance" :disabled="submitting.perf" />
+                <task-config-form kind="perf" v-model="performance" :disabled="perfLocked" />
                 <n-alert v-if="validationError.perf" type="error">{{ validationError.perf }}</n-alert>
-                <n-flex :size="12"><n-button type="info" :loading="submitting.perf" :disabled="submitting.perf" @click="start('perf')">Start task</n-button><n-button @click="previewPayload('perf')">Preview payload</n-button><n-button @click="saveConfig('perf')">Save</n-button><n-button quaternary type="info" @click="exportConfig('perf')">Export JSON</n-button></n-flex>
+                <n-flex justify="space-between" align="center" :size="12" :wrap="true">
+                  <n-flex :size="12"><n-button type="info" :loading="submitting.perf" :disabled="submitting.perf" @click="start('perf')">Start task</n-button><n-button @click="previewPayload('perf')">Preview payload</n-button><n-button @click="saveConfig('perf')">Save</n-button><n-button quaternary type="info" @click="exportConfig('perf')">Export JSON</n-button></n-flex>
+                  <n-button dashed :disabled="perfLocked" @click="resetDraft('perf')"><template #icon><n-icon :component="ArrowUndo" /></template>Reset</n-button>
+                </n-flex>
               </n-flex>
             </n-card>
             <task-monitor v-if="tasks.perf" :key="tasks.perf" :task-id="tasks.perf" kind="perf" :result="results.perf" :pending="submitting.perf" />
@@ -456,6 +479,7 @@ p { margin: 6px 0; }
 .library-select { flex: 1; min-width: 220px; }
 .library-name { flex: 1; min-width: 180px; }
 .form-actions { margin-top: 16px; }
+.switch-label { font-size: 12px; }
 .payload-preview { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 v-mono, monospace; }
 @media (max-width: 1000px) { .config-columns { grid-template-columns: 1fr; } }
 </style>
