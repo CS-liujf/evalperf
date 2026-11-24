@@ -2,16 +2,13 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NAlert, NButton, NCard, NDescriptions, NDescriptionsItem, NDivider, NEmpty, NFlex, NPagination, NSelect, NSpin, NStatistic, NTabPane, NTabs, type DataTableColumns } from 'naive-ui'
-import Vditor from 'vditor'
 import type { AnalysisResponse, ChatMessage, DataFrameResponse, PredictionsResponse, PredictionRow, ReportData, ReportMetric } from '../../api/generated/contracts'
 import { api } from '../../api/client'
 import { rootPath, dark } from '../../state'
 import { formatScore, metricKey, metricLabel } from '../../domain/report/metricFormat'
 import { loadReport, reportPath, type ReportRef } from './reportApi'
+import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
 import DataGrid from '../../components/DataGrid.vue'
-
-type PreviewFn = (element: HTMLElement, markdown: string, options?: Record<string, unknown>) => void
-const renderMarkdown = (Vditor as unknown as { preview: PreviewFn }).preview
 const route = useRoute()
 const router = useRouter()
 const root = computed(() => typeof route.query.root_path === 'string' ? route.query.root_path : rootPath.value)
@@ -91,21 +88,13 @@ async function load() {
 
 async function renderAnalysis() {
   if (!analysisEl.value || !analysis.value) return
-  renderMarkdown(analysisEl.value, analysis.value, {
-    cdn: '/vditor', lang: 'en_US', mode: 'light',
-    theme: { current: dark.value ? 'dark' : 'light' },
-    hljs: { lineNumber: false, style: dark.value ? 'github-dark' : 'github' },
-  })
+  void renderMarkdown(analysisEl.value, analysis.value, { cdn: '/vditor', theme: dark.value ? 'dark' : 'light' })
 }
 async function renderDescription() {
   const text = activeReport.value?.dataset_description
   await nextTick()
   if (!descriptionEl.value || !text) return
-  renderMarkdown(descriptionEl.value, text, {
-    cdn: '/vditor', lang: 'en_US', mode: 'light',
-    theme: { current: dark.value ? 'dark' : 'light' },
-    hljs: { lineNumber: false, style: dark.value ? 'github-dark' : 'github' },
-  })
+  void renderMarkdown(descriptionEl.value, text, { cdn: '/vditor', theme: dark.value ? 'dark' : 'light' })
 }
 async function loadDetails() {
   // Subset table + analysis text depend on the selected dataset only.

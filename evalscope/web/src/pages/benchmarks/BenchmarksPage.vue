@@ -1,15 +1,10 @@
 <script lang="ts" setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
 import { NAlert, NButton, NCard, NDivider, NEmpty, NFlex, NGi, NGrid, NIcon, NInput, NModal, NPagination, NSkeleton, NStatistic, NTag } from 'naive-ui'
 import { Pricetags } from '@vicons/ionicons-v5'
-import Vditor from 'vditor'
-import 'vditor/dist/index.css'
 import { api, format } from '../../api/client'
 import { dark } from '../../state'
-
-// vditor ships no typing for its static preview renderer.
-type PreviewFn = (element: HTMLElement, markdown: string, options?: Record<string, unknown>) => void
-const renderMarkdown = (Vditor as unknown as { preview: PreviewFn }).preview
+import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
 import type { BenchmarksResponse } from '../../api/generated/contracts'
 
 type Category = 'llm' | 'vlm' | 'agent' | 'aigc'
@@ -139,28 +134,30 @@ const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / P
 const safePage = computed(() => Math.min(page.value, pageCount.value))
 const paged = computed(() => filtered.value.slice((safePage.value - 1) * PAGE_SIZE, safePage.value * PAGE_SIZE))
 
-const vditorEl = ref<HTMLDivElement>()
-function waitForElement(attempt = 0): Promise<HTMLDivElement | null> {
-  if (vditorEl.value) return Promise.resolve(vditorEl.value)
-  // The modal body mounts asynchronously (teleport + transition); poll briefly
-  // until the container exists instead of silently skipping the render.
-  if (attempt >= 20) return Promise.resolve(null)
-  return new Promise(resolve => setTimeout(() => resolve(waitForElement(attempt + 1)), 25))
+// The markdown container lives inside the modal, which Naive UI mounts lazily:
+// on the first open its DOM does not exist yet (and only appears after the
+// enter transition starts), on later opens it is kept and merely hidden. A
+// template ref read right after `show` turns true is therefore null the first
+// time, which used to be papered over by polling and made the first open stall.
+// A function ref solves it: Vue invokes it as soon as the element is mounted.
+let vditorHost: HTMLElement | null = null
+function bindVditorHost(el: Element | ComponentPublicInstance | null) {
+  vditorHost = el instanceof HTMLElement ? el : null
+  if (vditorHost && detail.value) void renderInto(vditorHost, detail.value)
 }
-async function renderDetail() {
-  const el = await waitForElement()
-  if (!detail.value || !el) return
+function renderInto(el: HTMLElement, item: BenchmarkItem) {
   // Demote every heading two levels (h2 -> h4 ...): benchmark descriptions open
   // with section-level H2s that would otherwise rival the modal title.
-  const demoted = detail.value.fullDescription.replace(/^(#{1,4}) /gm, '##$1 ')
-  renderMarkdown(el, demoted, {
-    cdn: '/vditor',
-    lang: 'en_US',
-    mode: 'light',
-    theme: { current: dark.value ? 'dark' : 'light' },
-    hljs: { lineNumber: false, style: dark.value ? 'github-dark' : 'github' },
-  })
+  const demoted = item.fullDescription.replace(/^(#{1,4}) /gm, '##$1 ')
+  return renderMarkdown(el, demoted, { cdn: '/vditor', theme: dark.value ? 'dark' : 'light' })
 }
+function renderDetail() {
+  // Runs when the modal opens or the theme changes; on first open the host is
+  // usually not mounted yet, in which case bindVditorHost renders instead.
+  if (vditorHost && detail.value) void renderInto(vditorHost, detail.value)
+}
+// Importing the renderer warms vditor's engine (Lute, highlight.js, KaTeX) as
+// soon as this page's code loads, so the first detail modal does not stall.
 watch(detailBool, shown => { if (shown) void renderDetail() })
 watch(dark, () => { if (detailBool.value) void renderDetail() })
 
@@ -296,7 +293,7 @@ void load()
           </n-button>
         </n-flex>
         <n-divider class="meta-divider" />
-        <div ref="vditorEl" class="vditor-body" />
+        <div :ref="bindVditorHost" class="vditor-body" />
       </n-flex>
     </n-modal>
   </n-flex>
