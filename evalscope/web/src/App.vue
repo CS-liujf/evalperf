@@ -1,10 +1,11 @@
 <script lang="ts" setup>
-import { onMounted } from 'vue'
+import { watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NConfigProvider, NMessageProvider, NDialogProvider, NGlobalStyle, NButton, NDivider, NFlex, NIcon, NLayout, NLayoutHeader, darkTheme } from 'naive-ui'
 import { Book, DocumentText, Flask, Moon, Speedometer, Sunny } from '@vicons/ionicons-v5'
 import type { Component } from 'vue'
 import { dark, rootPath, toggleTheme } from './state'
+import { lightTheme } from 'naive-ui'
 import { api } from './api/client'
 import type { ConfigResponse } from './api/generated/contracts'
 const route = useRoute()
@@ -24,7 +25,31 @@ const themeOverrides = {
     fontFamilyMono: 'v-mono, ui-monospace, Consolas, monospace',
   },
 }
-onMounted(async () => { try { const config = await api<ConfigResponse>('/api/v1/config'); if (config.outputs_root && rootPath.value === './outputs') rootPath.value = config.outputs_root } catch { /* The pages expose API errors with retry controls. */ } })
+// Naive UI scopes its CSS variables to each component's own root, so plain CSS
+// (e.g. styles for content rendered by a third party, like markdown code
+// blocks) cannot reach them. Re-export the scrollbar tokens from the active
+// theme as custom properties on <html>: the values still come from Naive UI
+// (nothing is copied by hand) and follow light/dark switches automatically.
+// They go on the document element rather than on a component, because modal
+// content is teleported to <body> and would not inherit from a nested element.
+watchEffect(() => {
+  const theme = (dark.value ? darkTheme : lightTheme).common
+  // Keys are typed against the theme's own token names, so a renamed token in
+  // a future naive-ui version fails type-checking here instead of silently
+  // resolving to `undefined`.
+  type Common = typeof theme
+  const overrides = themeOverrides.common as Partial<Record<keyof Common, unknown>>
+  const tokens: Array<[keyof Common, string]> = [
+    ['scrollbarColor', '--n-scrollbar-color'],
+    ['scrollbarColorHover', '--n-scrollbar-color-hover'],
+    ['scrollbarWidth', '--n-scrollbar-size'],
+    ['scrollbarHeight', '--n-scrollbar-size-y'],
+    ['scrollbarBorderRadius', '--n-scrollbar-radius'],
+  ]
+  for (const [token, name] of tokens) {
+    document.documentElement.style.setProperty(name, String(overrides[token] ?? theme[token]))
+  }
+})
 </script>
 <template>
   <n-config-provider :theme="dark ? darkTheme : null" :theme-overrides="themeOverrides">
