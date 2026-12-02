@@ -1,3 +1,5 @@
+import type { PerfDatasetEntry } from '../../api/generated/contracts'
+
 export type TaskKind = 'eval' | 'perf'
 
 /** Numeric controls use strings; an empty string means use the backend default. */
@@ -40,6 +42,8 @@ export interface PerfDraft {
   multiTurn: boolean
   minTurns: string
   maxTurns: string
+  /** Request body fields merged into every request, as JSON text. */
+  extraArgs: string
 }
 
 /** Return a fresh evaluation form without connection or runtime state. */
@@ -57,7 +61,7 @@ export function createPerfDraft(): PerfDraft {
   return {
     parallel: '1', number: '10', rate: '', maxTokens: '512', minTokens: '', dataset: '',
     datasetPath: '', datasetArgs: '', maxPromptLen: '', minPromptLen: '', tokenizerPath: '',
-    stream: true, multiTurn: false, minTurns: '1', maxTurns: '',
+    stream: true, multiTurn: false, minTurns: '1', maxTurns: '', extraArgs: '',
   }
 }
 
@@ -163,7 +167,23 @@ function evalPayload(draft: EvalDraft): JsonObject {
   return Object.assign(payload, extra)
 }
 
-function perfPayload(draft: PerfDraft): JsonObject {
+/** Whether a dataset cannot build its requests without a tokenizer path. */
+export function needsTokenizer(dataset: string, datasets: PerfDatasetEntry[]): boolean {
+  const name = dataset.trim()
+  // The server states this per dataset. A saved form can still be submitted without the
+  // catalogue, so fall back to the dataset families that have always needed a tokenizer.
+  return datasets.find(entry => entry.name === name)?.requires_tokenizer ?? /^(random|trie)/.test(name)
+}
+
+/** Which fields of the "Dataset path and options" section the selected dataset can use. */
+export function datasetFields(dataset: string, datasets: PerfDatasetEntry[]): { path: 'required' | 'optional' | 'unused'; args: boolean } {
+  // The server states this per dataset. Without its catalogue nothing is hidden, so whatever
+  // the form holds is still sent.
+  const listed = datasets.find(entry => entry.name === dataset.trim())
+  return { path: listed?.dataset_path_usage ?? 'optional', args: listed?.accepts_dataset_args ?? true }
+}
+
+function perfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[]): JsonObject {
   const parallel = positiveList(draft.parallel, 'Parallelism')
   const number = positiveList(draft.number, 'Request count')
   if (parallel.length !== number.length) throw new Error('Parallelism and request count lists must have the same length.')
@@ -187,13 +207,17 @@ function perfPayload(draft: PerfDraft): JsonObject {
   if (Number(payload.min_prompt_length ?? 0) > Number(payload.max_prompt_length ?? 131072)) {
     throw new Error('Min prompt length cannot exceed max prompt length.')
   }
-  for (const [field, key] of [['dataset', 'dataset'], ['datasetPath', 'dataset_path'], ['tokenizerPath', 'tokenizer_path']] as const) {
+  for (const [field, key] of [['dataset', 'dataset'], ['tokenizerPath', 'tokenizer_path']] as const) {
     if (draft[field].trim()) payload[key] = draft[field].trim()
   }
-  if (draft.datasetArgs.trim()) payload.dataset_args = objectJson(draft.datasetArgs, 'Performance dataset arguments')
+  if (draft.extraArgs.trim()) payload.extra_args = objectJson(draft.extraArgs, 'Extra request arguments')
   const dataset = draft.dataset.trim()
-  if (dataset.startsWith('random') && !draft.tokenizerPath.trim()) {
-    throw new Error('Random datasets require a tokenizer path.')
+  // A dataset that cannot use a field must not be sent a value left in it by an earlier choice.
+  const fields = datasetFields(dataset, datasets)
+  if (fields.path !== 'unused' && draft.datasetPath.trim()) payload.dataset_path = draft.datasetPath.trim()
+  if (fields.args && draft.datasetArgs.trim()) payload.dataset_args = objectJson(draft.datasetArgs, 'Performance dataset arguments')
+  if (needsTokenizer(dataset, datasets) && !draft.tokenizerPath.trim()) {
+    throw new Error(`${dataset} requires a tokenizer path.`)
   }
   if (dataset.endsWith('_multi_turn') && !draft.multiTurn) throw new Error('Enable multi-turn mode for a multi-turn dataset.')
   if (draft.multiTurn) {
@@ -208,9 +232,9 @@ function perfPayload(draft: PerfDraft): JsonObject {
 }
 
 /** Validate all active fields, throwing the first descriptive error. */
-export function validateDraft(kind: TaskKind, draft: EvalDraft | PerfDraft): void {
+export function validateDraft(kind: TaskKind, draft: EvalDraft | PerfDraft, perfDatasets: PerfDatasetEntry[] = []): void {
   if (kind === 'eval') evalPayload(draft as EvalDraft)
-  else perfPayload(draft as PerfDraft)
+  else perfPayload(draft as PerfDraft, perfDatasets)
 }
 
 /** Validate and build task options; the caller adds model connection fields. */
@@ -219,6 +243,6 @@ export function buildEvalPayload(draft: EvalDraft): JsonObject {
 }
 
 /** Validate and build performance options; the caller adds model connection fields. */
-export function buildPerfPayload(draft: PerfDraft): JsonObject {
-  return perfPayload(draft)
+export function buildPerfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[] = []): JsonObject {
+  return perfPayload(draft, datasets)
 }

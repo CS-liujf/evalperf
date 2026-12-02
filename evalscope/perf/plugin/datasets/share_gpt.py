@@ -42,6 +42,9 @@ class ShareGPTDatasetPluginBase(DatasetPluginBase):
     # Subclasses must set this
     FILE_NAME: str = None
 
+    # A path replaces the dataset downloaded from the hub; it is not needed otherwise.
+    dataset_path_usage = 'optional'
+
     args_schema = TextDatasetArgs
     dataset_source = DatasetSource(
         dataset_id='swift/sharegpt',

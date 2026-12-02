@@ -127,6 +127,7 @@ class WorkloadTraceDatasetPlugin(DatasetPluginBase):
 
     provides_arrival_schedule = True
     requires_model = False
+    dataset_path_usage = 'required'
     args_schema = WorkloadTraceArgs
 
     def __init__(self, query_parameters: Arguments):

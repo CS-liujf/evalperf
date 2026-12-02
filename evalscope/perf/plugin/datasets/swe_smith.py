@@ -275,6 +275,9 @@ class SweSmithDatasetPlugin(DatasetPluginBase):
     * Top-level ``--num-workers`` – multiprocessing pool size
     """
 
+    # A path selects the pre-built mode; without one the dataset is constructed live.
+    dataset_path_usage = 'optional'
+
     args_schema = MultiTurnDatasetArgs
     dataset_source = DatasetSource(
         dataset_id='SWE-bench/SWE-smith-trajectories',

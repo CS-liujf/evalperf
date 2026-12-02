@@ -15,6 +15,8 @@ class OpenqaDatasetPlugin(DatasetPluginBase):
     Datasets: https://www.modelscope.cn/datasets/AI-ModelScope/HC3-Chinese/resolve/master/open_qa.jsonl
     """
 
+    dataset_path_usage = 'optional'
+
     args_schema = TextDatasetArgs
     dataset_source = DatasetSource(
         dataset_id='AI-ModelScope/HC3-Chinese',

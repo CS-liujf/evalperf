@@ -33,6 +33,8 @@ class RerankDatasetPlugin(DatasetPluginBase):
     }
     """
 
+    dataset_path_usage = 'required'
+
     def __init__(self, query_parameters: Arguments):
         super().__init__(query_parameters)
         self.pairs = []
@@ -109,6 +111,8 @@ class RandomRerankDatasetPlugin(DatasetPluginBase):
     Generates random token sequences for stress testing.
     Requires a tokenizer to be provided via --tokenizer-path.
     """
+
+    requires_tokenizer = True
 
     def __init__(self, query_parameters: Arguments):
         super().__init__(query_parameters)

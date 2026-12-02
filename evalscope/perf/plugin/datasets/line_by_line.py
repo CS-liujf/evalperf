@@ -41,6 +41,8 @@ class LineByLineDatasetPlugin(DatasetPluginBase):
     format 1; a JSON line raises an error when those arguments are set.
     """
 
+    dataset_path_usage = 'required'
+
     args_schema = TextDatasetArgs
 
     def __init__(self, query_parameters: Arguments):

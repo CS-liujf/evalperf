@@ -101,6 +101,7 @@ def create_app(outputs: str = None):
                     'GET  /api/v1/eval/report': 'Get HTML evaluation report',
                     'POST /api/v1/eval/resume/invoke': 'Resume a previous evaluation (blocking)',
                     'POST /api/v1/perf/invoke': 'Run performance benchmark task (blocking)',
+                    'GET  /api/v1/perf/datasets': 'List datasets the performance benchmark can run',
                     'GET  /api/v1/perf/log': 'Get performance benchmark log',
                     'GET  /api/v1/perf/progress': 'Get real-time performance benchmark progress',
                     'GET  /api/v1/perf/report': 'Get HTML performance benchmark report',
@@ -158,6 +159,7 @@ def run_service(host: str = '0.0.0.0', port: int = 9000, debug: bool = False, ou
     logger.info('  GET  /api/v1/eval/report             - Get HTML evaluation report')
     logger.info('  POST /api/v1/eval/resume/invoke      - Resume a previous evaluation (blocking)')
     logger.info('  POST /api/v1/perf/invoke             - Run performance benchmark task (blocking)')
+    logger.info('  GET  /api/v1/perf/datasets           - List datasets the performance benchmark can run')
     logger.info('  GET  /api/v1/perf/log                - Get performance benchmark log')
     logger.info('  GET  /api/v1/perf/progress           - Get real-time performance benchmark progress')
     logger.info('  GET  /api/v1/perf/report             - Get HTML performance benchmark report')

@@ -1039,6 +1039,25 @@
       ],
       "type": "object"
     },
+    "ListPerfDatasetsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "datasets": {
+          "items": {
+            "$ref": "#/$defs/PerfDatasetEntry"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "datasets",
+        "total"
+      ],
+      "type": "object"
+    },
     "ListPerfRunsResponse": {
       "additionalProperties": false,
       "properties": {
@@ -1389,6 +1408,36 @@
       "required": [
         "requests_with_metrics",
         "total_requests"
+      ],
+      "type": "object"
+    },
+    "PerfDatasetEntry": {
+      "additionalProperties": false,
+      "description": "One dataset plugin the performance benchmark can run.",
+      "properties": {
+        "accepts_dataset_args": {
+          "type": "boolean"
+        },
+        "dataset_path_usage": {
+          "enum": [
+            "required",
+            "optional",
+            "unused"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "requires_tokenizer": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "requires_tokenizer",
+        "dataset_path_usage",
+        "accepts_dataset_args"
       ],
       "type": "object"
     },
@@ -3118,6 +3167,9 @@
     "list_active_tasks_response": {
       "$ref": "#/$defs/ListActiveTasksResponse"
     },
+    "list_perf_datasets_response": {
+      "$ref": "#/$defs/ListPerfDatasetsResponse"
+    },
     "list_perf_runs_response": {
       "$ref": "#/$defs/ListPerfRunsResponse"
     },
@@ -3144,6 +3196,9 @@
     },
     "percentile_stats": {
       "$ref": "#/$defs/PercentileStats"
+    },
+    "perf_dataset_entry": {
+      "$ref": "#/$defs/PerfDatasetEntry"
     },
     "perf_detail_response": {
       "$ref": "#/$defs/PerfDetailResponse"
@@ -3235,6 +3290,8 @@
     "perf_runs_list_response",
     "perf_requests_response",
     "delete_perf_run_response",
+    "perf_dataset_entry",
+    "list_perf_datasets_response",
     "active_task_info",
     "list_active_tasks_response",
     "metric_identity",

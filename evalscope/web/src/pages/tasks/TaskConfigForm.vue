@@ -3,17 +3,24 @@ import { computed } from 'vue'
 import {
   NCollapse, NCollapseItem, NFlex, NForm, NFormItem, NGi, NGrid, NInput, NInputNumber, NSelect, NSwitch,
 } from 'naive-ui'
-import type { EvalDraft, PerfDraft, TaskKind } from './taskConfig'
+import type { PerfDatasetEntry } from '../../api/generated/contracts'
+import { datasetFields, needsTokenizer, type EvalDraft, type PerfDraft, type TaskKind } from './taskConfig'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   kind: TaskKind
   modelValue: EvalDraft | PerfDraft
+  /** Datasets the server can run, loaded from its plugin registry. */
+  perfDatasets?: PerfDatasetEntry[]
   disabled?: boolean
-}>()
+}>(), { perfDatasets: () => [] })
 const emit = defineEmits<{ 'update:modelValue': [value: EvalDraft | PerfDraft] }>()
 
 const evaluation = computed(() => props.kind === 'eval' ? props.modelValue as EvalDraft : undefined)
 const performance = computed(() => props.kind === 'perf' ? props.modelValue as PerfDraft : undefined)
+const datasetOptions = computed(() => props.perfDatasets.map(entry => ({ label: entry.name, value: entry.name })))
+const tokenizerRequired = computed(() => !!performance.value && needsTokenizer(performance.value.dataset, props.perfDatasets))
+// What the selected dataset can use inside the "Dataset path and options" section.
+const datasetSection = computed(() => performance.value ? datasetFields(performance.value.dataset, props.perfDatasets) : { path: 'optional' as const, args: true })
 
 function updateEval(patch: Partial<EvalDraft>): void {
   if (!props.disabled && evaluation.value) emit('update:modelValue', { ...evaluation.value, ...patch })
@@ -39,11 +46,12 @@ const evalSampling = [
   { key: 'reasoningTokens', label: 'Reasoning tokens', step: 1 },
 ] as const
 
-const perfLengths = [
-  { key: 'maxTokens', label: 'Max output tokens', placeholder: '2048' },
-  { key: 'minTokens', label: 'Min output tokens', placeholder: 'Backend default' },
+// Two rows of two: the prompt limits, then the output limits.
+const perfLimits = [
   { key: 'maxPromptLen', label: 'Max prompt tokens', placeholder: '131072' },
   { key: 'minPromptLen', label: 'Min prompt tokens', placeholder: 'Backend default' },
+  { key: 'maxTokens', label: 'Max output tokens', placeholder: '2048' },
+  { key: 'minTokens', label: 'Min output tokens', placeholder: 'Backend default' },
 ] as const
 
 const sandboxEngines = [
@@ -194,14 +202,14 @@ const sandboxEngines = [
         <NGrid cols="1 600:2" responsive="screen" :x-gap="12">
           <NGi>
             <NFormItem label="Dataset">
-              <NInput
-                :value="performance.dataset" :placeholder="performance.multiTurn ? 'e.g. random_multi_turn' : 'openqa (default)'"
-                @update:value="updatePerf({ dataset: $event })"
+              <NSelect
+                :value="performance.dataset || null" :options="datasetOptions" filterable clearable
+                placeholder="openqa (default)" @update:value="updatePerf({ dataset: $event ?? '' })"
               />
             </NFormItem>
           </NGi>
           <NGi>
-            <NFormItem label="Tokenizer path">
+            <NFormItem label="Tokenizer path" :required="tokenizerRequired">
               <NInput
                 :value="performance.tokenizerPath" placeholder="Model ID or server-side path"
                 @update:value="updatePerf({ tokenizerPath: $event })"
@@ -209,6 +217,9 @@ const sandboxEngines = [
             </NFormItem>
           </NGi>
         </NGrid>
+        <NFormItem label="Stream responses" :show-feedback="false">
+          <NSwitch :value="performance.stream" @update:value="updatePerf({ stream: $event })" />
+        </NFormItem>
         <NCollapse :default-expanded-names="['trace']">
           <NCollapseItem title="Multi-turn conversations" name="trace">
             <NFormItem label="Enable multi-turn mode">
@@ -228,14 +239,18 @@ const sandboxEngines = [
               </NGi>
             </NGrid>
           </NCollapseItem>
-          <NCollapseItem title="Dataset path and options" name="perf-dataset">
-            <NFormItem label="Dataset path">
+          <NCollapseItem
+            v-if="datasetSection.path !== 'unused' || datasetSection.args"
+            :title="datasetSection.path === 'unused' ? 'Dataset arguments' : 'Dataset path and options'" name="perf-dataset"
+          >
+            <NFormItem v-if="datasetSection.path !== 'unused'" label="Dataset path" :required="datasetSection.path === 'required'">
               <NInput
-                :value="performance.datasetPath" placeholder="Dataset ID or server-side file path"
+                :value="performance.datasetPath"
+                :placeholder="datasetSection.path === 'required' ? 'Required: dataset ID or server-side path' : 'Optional: the built-in dataset is used when empty'"
                 @update:value="updatePerf({ datasetPath: $event })"
               />
             </NFormItem>
-            <NFormItem label="Dataset arguments (JSON)">
+            <NFormItem v-if="datasetSection.args" label="Dataset arguments (JSON)">
               <NInput
                 class="json-input" type="textarea" :value="performance.datasetArgs" :rows="3"
                 placeholder="{}" @update:value="updatePerf({ datasetArgs: $event })"
@@ -243,8 +258,8 @@ const sandboxEngines = [
             </NFormItem>
           </NCollapseItem>
           <NCollapseItem title="Prompt and output limits" name="perf-limits">
-            <NGrid cols="1 600:2" responsive="screen" :x-gap="12">
-              <NGi v-for="field in perfLengths" :key="field.key">
+            <NGrid cols="2" :x-gap="12">
+              <NGi v-for="field in perfLimits" :key="field.key">
                 <NFormItem :label="field.label">
                   <NInputNumber
                     :value="readNumber(performance[field.key])" :placeholder="field.placeholder"
@@ -252,12 +267,16 @@ const sandboxEngines = [
                   />
                 </NFormItem>
               </NGi>
-              <NGi>
-                <NFormItem label="Stream responses">
-                  <NSwitch :value="performance.stream" @update:value="updatePerf({ stream: $event })" />
-                </NFormItem>
-              </NGi>
             </NGrid>
+          </NCollapseItem>
+          <NCollapseItem title="Extra request arguments" name="perf-extra-args">
+            <NFormItem label="Extra request arguments (JSON)">
+              <NInput
+                class="json-input" type="textarea" :value="performance.extraArgs" :rows="3"
+                placeholder='{"ignore_eos": true}' @update:value="updatePerf({ extraArgs: $event })"
+              />
+              <template #feedback>Merged into every request body. The accepted fields depend on the inference server.</template>
+            </NFormItem>
           </NCollapseItem>
         </NCollapse>
       </NFlex>

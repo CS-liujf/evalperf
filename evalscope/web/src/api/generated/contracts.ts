@@ -56,6 +56,7 @@ export interface WebApiContracts {
   judge_attempt: JudgeAttempt;
   judge_summary: JudgeSummary;
   list_active_tasks_response: ListActiveTasksResponse;
+  list_perf_datasets_response: ListPerfDatasetsResponse;
   list_perf_runs_response: ListPerfRunsResponse;
   list_reports_grouped_response: ListReportsGroupedResponse;
   list_reports_response: ListReportsResponse;
@@ -65,6 +66,7 @@ export interface WebApiContracts {
   metric_identity: MetricIdentity;
   metric_semantics: MetricSemantics;
   percentile_stats: PercentileStats;
+  perf_dataset_entry: PerfDatasetEntry;
   perf_detail_response: PerfDetailResponse;
   perf_figure_response: PerfFigureResponse;
   perf_metrics: PerfMetrics;
@@ -299,6 +301,19 @@ export interface JudgeSummary {
 export interface ListActiveTasksResponse {
   tasks: ActiveTaskInfo[];
   total: number;
+}
+export interface ListPerfDatasetsResponse {
+  datasets: PerfDatasetEntry[];
+  total: number;
+}
+/**
+ * One dataset plugin the performance benchmark can run.
+ */
+export interface PerfDatasetEntry {
+  accepts_dataset_args: boolean;
+  dataset_path_usage: "required" | "optional" | "unused";
+  name: string;
+  requires_tokenizer: boolean;
 }
 export interface ListPerfRunsResponse {
   metric_semantics?: {

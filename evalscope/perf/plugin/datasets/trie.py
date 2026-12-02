@@ -66,6 +66,8 @@ class TrieReplayBase(RandomDatasetPlugin):
 
     FILE_NAME: str = ''  # subclasses must override
     dataset_source = DatasetSource(dataset_id='evalscope/trie-workloads')
+    # A path replaces the trace file downloaded from the hub; it is not needed otherwise.
+    dataset_path_usage = 'optional'
 
     def __init__(self, query_parameters: Arguments):
         super().__init__(query_parameters)

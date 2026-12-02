@@ -2,7 +2,7 @@ import json
 import os
 from abc import abstractmethod
 from dataclasses import dataclass
-from typing import Any, ClassVar, Dict, Iterator, List, Optional, Tuple, Type, Union
+from typing import Any, ClassVar, Dict, Iterator, List, Literal, Optional, Tuple, Type, Union
 
 from evalscope.api.dataset.hub import DatasetSource, download_dataset_file, load_dataset_from_hub
 from evalscope.constants import HubType
@@ -58,6 +58,13 @@ class DatasetPluginBase:
 
     requires_model: bool = True
     """False if the dataset carries model info in each request body, making ``--model`` optional."""
+
+    requires_tokenizer: bool = False
+    """True if the dataset cannot build its requests without ``--tokenizer-path``."""
+
+    dataset_path_usage: ClassVar[Literal['required', 'optional', 'unused']] = 'unused'
+    """How the plugin uses ``--dataset-path``: it has no data without it (``required``), the path
+    replaces its built-in data (``optional``), or it never reads it (``unused``)."""
 
     dataset_source: ClassVar[Optional[DatasetSource]] = None
     """Hub-aware source declaration for the plugin's built-in dataset."""

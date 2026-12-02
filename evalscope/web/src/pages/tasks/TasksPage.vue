@@ -1,13 +1,17 @@
 <script lang="ts" setup>
-import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowUndo, Refresh } from '@vicons/ionicons-v5'
 import { useRoute } from 'vue-router'
 import { NAlert, NButton, NCard, NCheckbox, NEmpty, NFlex, NForm, NFormItem, NIcon, NInput, NModal, NSelect, NSwitch, NTabPane, NTabs, NTag, useDialog, useMessage } from 'naive-ui'
 import { api } from '../../api/client'
-import type { ActiveTaskInfo, LogResponse } from '../../api/generated/contracts'
+import type { ActiveTaskInfo, ListPerfDatasetsResponse, LogResponse, PerfDatasetEntry } from '../../api/generated/contracts'
 import TaskConfigForm from './TaskConfigForm.vue'
 import { createEvalDraft, createPerfDraft, buildEvalPayload, buildPerfPayload, validateDraft, type TaskKind, type EvalDraft, type PerfDraft } from './taskConfig'
 import { activeTasks, submitTask, TaskHttpError } from './taskApi'
+// Imported for its warm-up: the markdown engine starts loading as soon as the Tasks page does,
+// so a payload preview opens already highlighted. It is the pipeline the benchmark pages use.
+import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
+import { dark } from '../../state'
 
 interface Connection { model: string; url: string; apiKey: string; alias: string }
 interface SavedConnection { id: string; name: string; value: Connection; rememberKey: boolean }
@@ -49,6 +53,8 @@ const performance = ref<PerfDraft>(createPerfDraft())
 const rememberKey = ref(false)
 const storageError = ref('')
 const validationError = ref<Record<TaskKind, string>>({ eval: '', perf: '' })
+// Dataset choices for the performance form, read from the server's plugin registry.
+const perfDatasets = ref<PerfDatasetEntry[]>([])
 const active = ref<ActiveTaskInfo[]>([])
 const activeError = ref('')
 // Logs are shown inline in the Active tasks card: one expanded task at a time.
@@ -61,6 +67,7 @@ const evalFileInput = ref<HTMLInputElement>()
 const connectionFileInput = ref<HTMLInputElement>()
 const preview = ref(false)
 const payloadText = ref('')
+const payloadEl = ref<HTMLElement>()
 
 // Connection library state (stored inside the Model connection card).
 const savedConnections = ref<SavedConnection[]>([])
@@ -200,6 +207,10 @@ if (typeof route.query.model === 'string') connection.value.model = route.query.
 if (typeof route.query.dataset === 'string') evaluation.value.datasets = route.query.dataset
 watch([connection, evaluation, performance, rememberKey], persistWorkspace, { deep: true })
 
+async function loadDatasets() {
+  try { perfDatasets.value = (await api<ListPerfDatasetsResponse>('/api/v1/perf/datasets')).datasets }
+  catch (e) { message.error(`Could not load the dataset list from the server: ${e instanceof Error ? e.message : String(e)}`) }
+}
 function makePayload(kind: TaskKind): Record<string, unknown> {
   if (!connection.value.model.trim()) throw new Error('Model name is required')
   {
@@ -207,8 +218,8 @@ function makePayload(kind: TaskKind): Record<string, unknown> {
     try { url = new URL(connection.value.url.trim()) } catch { throw new Error('Enter a valid HTTP(S) endpoint URL') }
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Use an HTTP(S) URL without embedded credentials')
   }
-  validateDraft(kind, kind === 'eval' ? evaluation.value : performance.value)
-  const data = kind === 'eval' ? buildEvalPayload(evaluation.value) : buildPerfPayload(performance.value)
+  validateDraft(kind, kind === 'eval' ? evaluation.value : performance.value, perfDatasets.value)
+  const data = kind === 'eval' ? buildEvalPayload(evaluation.value) : buildPerfPayload(performance.value, perfDatasets.value)
   data.model = connection.value.model.trim()
   // The target is always an existing OpenAI-compatible service.
   if (kind === 'perf') data.api = 'openai'
@@ -218,9 +229,18 @@ function makePayload(kind: TaskKind): Record<string, unknown> {
   return data
 }
 function previewPayload(kind: TaskKind) {
-  try { const data = makePayload(kind); if (data.api_key) data.api_key = '********'; payloadText.value = JSON.stringify(data, null, 2); preview.value = true; validationError.value[kind] = '' }
+  try { const data = makePayload(kind); if (data.api_key) data.api_key = '********'; payloadText.value = JSON.stringify(data, null, 2); preview.value = true; validationError.value[kind] = ''; renderPayload() }
   catch (e) { validationError.value[kind] = e instanceof Error ? e.message : String(e) }
 }
+// The payload is shown as a highlighted JSON code block. The modal mounts its content when it
+// opens, so the render waits one tick for the element to exist.
+function renderPayload(): void {
+  const markdown = `\`\`\`json\n${payloadText.value}\n\`\`\``
+  void nextTick()
+    .then(() => payloadEl.value && renderMarkdown(payloadEl.value, markdown, { cdn: '/vditor', theme: dark.value ? 'dark' : 'light' }))
+    .catch(error => console.warn('[vditor] payload preview failed:', error))
+}
+watch(dark, () => { if (preview.value) renderPayload() })
 function start(kind: TaskKind) {
   let data: Record<string, unknown>
   try { data = makePayload(kind); validationError.value[kind] = '' } catch (e) { validationError.value[kind] = e instanceof Error ? e.message : String(e); return }
@@ -430,7 +450,7 @@ function resetDraft(kind: TaskKind) {
 function resetConnection() {
   dialog.warning({ title: 'Reset model connection?', content: 'Clear the connection fields. Saved connection entries are kept.', positiveText: 'Reset', negativeText: 'Cancel', onPositiveClick: () => { assignConnection(defaults()); rememberKey.value = false; selectedConnection.value = null } })
 }
-onMounted(() => { void refreshActive() })
+onMounted(() => { void loadDatasets(); void refreshActive() })
 onBeforeUnmount(() => { disposed = true; clearTimeout(timer); activeController?.abort(); logController?.abort(); submissions.forEach(c => c.abort()) })
 </script>
 <template>
@@ -531,7 +551,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); activeController?.
               <input ref="fileInput" type="file" accept=".json,application/json" hidden @change="importConfig('perf', $event)" />
             </n-flex>
             <n-card size="small">
-              <task-config-form kind="perf" v-model="performance" :disabled="perfLocked" />
+              <task-config-form kind="perf" v-model="performance" :perf-datasets="perfDatasets" :disabled="perfLocked" />
               <n-alert v-if="validationError.perf" type="error">{{ validationError.perf }}</n-alert>
               <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
                 <n-flex :size="12"><n-button type="info" :loading="submitting.perf" :disabled="submitting.perf" @click="start('perf')">Start task</n-button><n-button @click="previewPayload('perf')">Preview payload</n-button><n-button @click="saveConfig('perf')">Save</n-button><n-button quaternary type="info" @click="exportConfig('perf')">Export JSON</n-button></n-flex>
@@ -544,7 +564,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); activeController?.
     </n-card>
     </n-flex>
   </n-flex>
-  <n-modal v-model:show="preview" preset="card" title="Request payload (API key masked)" :style="{ width: '800px', maxWidth: '94vw' }"><pre class="payload-preview">{{ payloadText }}</pre></n-modal>
+  <n-modal v-model:show="preview" preset="card" title="Request payload (API key masked)" :style="{ width: '800px', maxWidth: '94vw' }"><div ref="payloadEl" class="payload-preview" /></n-modal>
 </template>
 <style scoped>
 h1 { margin: 8px 0; font-size: 30px; letter-spacing: -.7px; }
@@ -560,7 +580,10 @@ p { margin: 6px 0; }
 .form-actions { margin-top: 16px; }
 .switch-label { font-size: 12px; }
 .task-log { margin: 0; max-height: 360px; overflow: auto; padding: 12px; border-radius: 6px; background: rgba(128, 128, 128, 0.12); font: 12px/1.6 v-mono, ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.payload-preview { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 v-mono, monospace; }
+.payload-preview :deep(.vditor-reset) { font-size: 14px; padding: 0; }
+.payload-preview :deep(.vditor-reset > :first-child) { margin-top: 0; }
+/* A payload is read line by line, so long values wrap instead of scrolling sideways. */
+.payload-preview :deep(.vditor-reset pre > code) { font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Below this width the columns stack instead of sharing the row. */
 @media (max-width: 1000px) { .main-col { flex-basis: 100%; } }
 </style>

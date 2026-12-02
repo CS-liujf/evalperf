@@ -18,7 +18,9 @@ from .common import (
 from .eval import BenchmarkEntry, BenchmarksResponse, EvalInvokeResponse
 from .perf import (
     DeletePerfRunResponse,
+    ListPerfDatasetsResponse,
     ListPerfRunsResponse,
+    PerfDatasetEntry,
     PerfDetailResponse,
     PerfFigureResponse,
     PerfRequestsResponse,
@@ -88,6 +90,8 @@ class WebApiContracts(BaseModel):
     perf_runs_list_response: PerfRunsListResponse
     perf_requests_response: PerfRequestsResponse
     delete_perf_run_response: DeletePerfRunResponse
+    perf_dataset_entry: PerfDatasetEntry
+    list_perf_datasets_response: ListPerfDatasetsResponse
     active_task_info: ActiveTaskInfo
     list_active_tasks_response: ListActiveTasksResponse
     metric_identity: MetricIdentity
@@ -110,11 +114,13 @@ __all__ = [
     'DeleteReportResponse',
     'EvalInvokeResponse',
     'ListActiveTasksResponse',
+    'ListPerfDatasetsResponse',
     'ListPerfRunsResponse',
     'ListReportsGroupedResponse',
     'ListReportsResponse',
     'LoadReportResponse',
     'LogResponse',
+    'PerfDatasetEntry',
     'PerfDetailResponse',
     'PerfFigureResponse',
     'PerfRequestsResponse',

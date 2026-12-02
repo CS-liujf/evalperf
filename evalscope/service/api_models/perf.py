@@ -1,5 +1,5 @@
 import math
-from typing import Annotated, Any, Dict, List, Optional, Union
+from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 from pydantic import AfterValidator, Field
 
@@ -105,6 +105,20 @@ class PerfRequestsResponse(ApiResponseModel):
 class DeletePerfRunResponse(ApiResponseModel):
     success: bool
     path: str
+
+
+class PerfDatasetEntry(ApiResponseModel):
+    """One dataset plugin the performance benchmark can run."""
+
+    name: str
+    requires_tokenizer: bool
+    dataset_path_usage: Literal['required', 'optional', 'unused']
+    accepts_dataset_args: bool
+
+
+class ListPerfDatasetsResponse(ApiResponseModel):
+    datasets: List[PerfDatasetEntry]
+    total: int
 
 
 class PerfFigureResponse(ApiResponseModel):

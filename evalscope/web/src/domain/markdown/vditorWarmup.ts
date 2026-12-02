@@ -3,6 +3,7 @@ import Vditor from 'vditor'
 // rather than in a page: a route that renders without visiting that page first
 // would otherwise get unstyled output.
 import 'vditor/dist/index.css'
+import { dark } from '../../state'
 
 type PreviewFn = (element: HTMLElement, markdown: string, options?: Record<string, unknown>) => Promise<void> | void
 const preview = (Vditor as unknown as { preview: PreviewFn }).preview
@@ -14,6 +15,25 @@ export interface RenderOptions {
 
 /** Any further options are forwarded to vditor's `preview` unchanged. */
 export type RenderExtras = Record<string, unknown>
+
+/**
+ * The options every render of this app passes to vditor's `preview`.
+ *
+ * vditor fetches a language pack for `lang` (and waits for it before highlighting), a
+ * stylesheet for `theme.current` and another for `hljs.style`, so the warm-up must run with
+ * exactly these options: with vditor's defaults it would load a different language pack and
+ * stylesheets, and the first real render would still have to fetch its own.
+ */
+function renderOptions(options: RenderOptions & RenderExtras): Record<string, unknown> {
+  const { theme, ...rest } = options
+  return {
+    lang: 'en_US',
+    mode: 'light',
+    hljs: { lineNumber: false, style: theme === 'dark' ? 'github-dark' : 'github' },
+    theme: { current: theme === 'dark' ? 'dark' : 'light' },
+    ...rest,
+  }
+}
 
 /** vditor's runtime assets live under `${cdn}/dist/...` (it appends /dist itself). */
 const assetUrl = (cdn: string, path: string) => `${cdn}/dist/${path}`
@@ -58,16 +78,16 @@ export function warmUpVditor(options: RenderOptions = {}): Promise<void> {
       document.head.appendChild(script)
     })
     // `preview` returns a promise that settles once the whole chain is done, so
-    // awaiting it here also loads and initialises highlight.js (core + third
-    // languages + style) and KaTeX through vditor's own loader. The sample
-    // contains a fenced code block and a formula on purpose: vditor only loads
-    // highlight.js when the document has `pre > code`, and KaTeX only when it
-    // has math.
+    // awaiting it here also drives highlight.js (core + third languages + style)
+    // and KaTeX through vditor's own loader. The sample contains a fenced code
+    // block and a formula on purpose: vditor only loads highlight.js when the
+    // document has `pre > code`, and KaTeX only when it has math. The options are
+    // those of a real render, in the theme the app currently shows.
     const host = document.createElement('div')
     host.style.display = 'none'
     document.body.appendChild(host)
     try {
-      await preview(host, 'warmup\n\n```js\nconst ready = true\n```\n\n$$\nx^2\n$$', { cdn })
+      await preview(host, 'warmup\n\n```js\nconst ready = true\n```\n\n$$\nx^2\n$$', renderOptions({ cdn, theme: dark.value ? 'dark' : 'light' }))
     } finally {
       host.remove()
     }
@@ -95,20 +115,13 @@ export async function renderMarkdown(element: HTMLElement, markdown: string, opt
   renderSeq.set(element, seq)
   await warmUpVditor(options)
   if (renderSeq.get(element) !== seq) return
-  const { theme, ...rest } = options
   // Render into a detached element, and only move it into place once it has
   // finished and is still the latest request. vditor keeps appending to its
   // target while its promise is pending (highlighting, math), so rendering
   // straight into the live element would let an older, slower render overwrite
   // a newer one. A superseded render never touches the live element at all.
   const staged = document.createElement('div')
-  await preview(staged, markdown, {
-    lang: 'en_US',
-    mode: 'light',
-    hljs: { lineNumber: false, style: theme === 'dark' ? 'github-dark' : 'github' },
-    theme: { current: theme === 'dark' ? 'dark' : 'light' },
-    ...rest,
-  })
+  await preview(staged, markdown, renderOptions(options))
   if (renderSeq.get(element) !== seq) return
   element.replaceChildren(staged)
 }

@@ -13,6 +13,8 @@ logger = get_logger()
 class CustomDatasetPlugin(DatasetPluginBase):
     """Read dataset and return prompt."""
 
+    dataset_path_usage = 'required'
+
     def __init__(self, query_parameters: Arguments):
         super().__init__(query_parameters)
 
@@ -44,6 +46,8 @@ class CustomMultiTurnDatasetPlugin(DatasetPluginBase):
 
     ``--max-turns`` optionally truncates long conversations to at most N turns.
     """
+
+    dataset_path_usage = 'required'
 
     def __init__(self, query_parameters: Arguments):
         super().__init__(query_parameters)

@@ -8,6 +8,7 @@ from tabulate import tabulate
 from evalscope.metrics.semantics import resolve_perf_semantics
 from evalscope.perf.arguments import Arguments as PerfArguments
 from evalscope.perf.plugin.api.base import ApiPluginBase
+from evalscope.perf.plugin.datasets.dataset_args import BaseDatasetArgs
 from evalscope.perf.plugin.registry import ApiRegistry, DatasetRegistry
 from evalscope.perf.sla.sla_run import SLAResult, format_sla_tables
 from evalscope.perf.utils.benchmark_util import Metrics
@@ -15,6 +16,7 @@ from evalscope.perf.utils.rich_display import EmbeddingResultAnalyzer, LLMResult
 from evalscope.service.api_models import (
     DeletePerfRunResponse,
     EvalInvokeResponse,
+    ListPerfDatasetsResponse,
     ListPerfRunsResponse,
     LogResponse,
     PerfDetailResponse,
@@ -316,6 +318,26 @@ def get_performance_progress():
 # ------------------------------------------------------------------
 
 
+@bp_perf.route('/datasets', methods=['GET'])
+def list_perf_datasets():
+    """List the datasets the performance benchmark can run.
+
+    The names come straight from the dataset plugin registry, so a dataset added
+    to evalscope is offered by the Web UI without any change to the UI itself.
+    """
+    datasets = [
+        {
+            'name': name,
+            'requires_tokenizer': bool(plugin.requires_tokenizer),
+            'dataset_path_usage': plugin.dataset_path_usage,
+            'accepts_dataset_args': plugin.args_schema is not BaseDatasetArgs,
+        }
+        for name in sorted(DatasetRegistry.all_classes())
+        for plugin in (DatasetRegistry.get_class(name),)
+    ]
+    return json_response(ListPerfDatasetsResponse, {'datasets': datasets, 'total': len(datasets)})
+
+
 @bp_perf.route('/list', methods=['GET'])
 def list_perf_runs():
     """List historical performance-benchmark runs discovered under the output root.
@@ -376,8 +398,11 @@ def get_perf_figure():
     token = FIGURE_JSON.set(True)
     try:
         figure = perf_archive.render_chart(
-            _root_path(), rel_path, request.args.get('chart_type', 'latency'),
-            request.args.get('run'), 'light' if request.args.get('theme') == 'light' else 'dark',
+            _root_path(),
+            rel_path,
+            request.args.get('chart_type', 'latency'),
+            request.args.get('run'),
+            'light' if request.args.get('theme') == 'light' else 'dark',
             figure_json=True,
         )
         return json_response(PerfFigureResponse, json.loads(figure))
