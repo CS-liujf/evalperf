@@ -93,7 +93,7 @@ onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
           <div>
             <h1>{{ detail?.alias || detail?.model || 'Performance report' }}</h1>
             <p class="muted report-path">{{ path }}</p>
-          </div><n-button :loading="loading" @click="load">Refresh</n-button>
+          </div>
         </div>
         <n-descriptions label-placement="left" size="small" bordered :column="4">
           <n-descriptions-item label="Model Name">{{ detail.model || '—' }}</n-descriptions-item>
