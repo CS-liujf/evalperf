@@ -161,14 +161,35 @@ class RunLoader:
             inter_token_latencies=[v * 1000 for v in itl],
             time_per_output_token=(tpot * 1000) if tpot is not None else None,
             success=bool(d.get('success', 0)),
+            # None when the server did not report it; never defaulted to 0.
+            cached_tokens=d.get('cached_tokens'),
         )
 
     # Columns selected for a per-request record (shared by full + paged reads).
-    _RESULT_COLUMNS = (
+    # `cached_tokens` is NOT listed here unconditionally: databases written before
+    # that column existed do not have it, and reading must never fail on them.
+    # Use `_result_columns(cursor)` instead.
+    _RESULT_COLUMNS_BASE = (
         'SELECT start_time, completed_time, latency, first_chunk_latency, '
         'prompt_tokens, completion_tokens, inter_token_latencies, '
-        'time_per_output_token, success FROM result'
+        'time_per_output_token, success'
     )
+    _CACHED_TOKENS_COLUMN = 'cached_tokens'
+
+    @staticmethod
+    def _result_columns(cursor: sqlite3.Cursor) -> str:
+        """Return the per-request SELECT list that is valid for this database.
+
+        ``cached_tokens`` is only selected when the ``result`` table actually has
+        that column. Runs recorded before the column existed are opened read-only
+        by the dashboard, so they are migrated on write (see ``create_result_table``)
+        but not here; on such databases every record simply reports ``None``.
+        """
+        columns = {row[1] for row in cursor.execute('PRAGMA table_info(result)')}
+        select = RunLoader._RESULT_COLUMNS_BASE
+        if RunLoader._CACHED_TOKENS_COLUMN in columns:
+            select += f', {RunLoader._CACHED_TOKENS_COLUMN}'
+        return f'{select} FROM result'
 
     @staticmethod
     def _load_db(run_dir: str) -> List[RequestRecord]:
@@ -181,7 +202,7 @@ class RunLoader:
             with sqlite3.connect(db_path) as conn:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.cursor()
-                cursor.execute(RunLoader._RESULT_COLUMNS)
+                cursor.execute(RunLoader._result_columns(cursor))
                 for row in cursor.fetchall():
                     records.append(RunLoader._row_to_record(dict(row)))
         except Exception as exc:
@@ -216,6 +237,34 @@ class RunLoader:
         except Exception as exc:
             logger.warning(f'Failed to count DB {db_path}: {exc}')
             return 0
+
+    @staticmethod
+    def has_cached_tokens(run_dir: str) -> bool:
+        """Return whether any request of this run carries a server-reported cached-token count.
+
+        False for databases without the ``cached_tokens`` column and for runs
+        where the server never reported it. The dashboard uses this to decide
+        whether to show the cache column at all, so it is evaluated for the
+        whole run rather than per page (otherwise the column would appear and
+        disappear while paging).
+        """
+        db_path = os.path.join(run_dir, 'benchmark_data.db')
+        if not os.path.exists(db_path):
+            return False
+        try:
+            with sqlite3.connect(db_path) as conn:
+                cursor = conn.cursor()
+                columns = {row[1] for row in cursor.execute('PRAGMA table_info(result)')}
+                if RunLoader._CACHED_TOKENS_COLUMN not in columns:
+                    return False
+                cursor.execute(
+                    f'SELECT EXISTS(SELECT 1 FROM result WHERE {RunLoader._CACHED_TOKENS_COLUMN} IS NOT NULL)'
+                )
+                row = cursor.fetchone()
+                return bool(row and row[0])
+        except Exception as exc:
+            logger.warning(f'Failed to check cached tokens in DB {db_path}: {exc}')
+            return False
 
     @staticmethod
     def count_request_samples(run_dir: str) -> Optional[dict]:
@@ -273,7 +322,7 @@ class RunLoader:
                 count_row = cursor.fetchone()
                 total = int(count_row[0]) if count_row else 0
                 cursor.execute(
-                    f'{RunLoader._RESULT_COLUMNS}{where} ORDER BY rowid LIMIT ? OFFSET ?',
+                    f'{RunLoader._result_columns(cursor)}{where} ORDER BY rowid LIMIT ? OFFSET ?',
                     (limit, offset),
                 )
                 for row in cursor.fetchall():

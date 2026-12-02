@@ -459,6 +459,13 @@ class RequestRecord(BaseModel):
     inter_token_latencies: List[float] = Field(default_factory=list)
     time_per_output_token: Optional[float] = None
     success: bool = False
+    cached_tokens: Optional[int] = None
+    """Prompt tokens the server reported as served from its KV cache.
+
+    ``None`` means the server did not report it (not a cache miss): runs made
+    before this was stored, or against a server started without
+    ``--enable-prompt-tokens-details``.
+    """
 
 
 # ---------------------------------------------------------------------------

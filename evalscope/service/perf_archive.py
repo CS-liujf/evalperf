@@ -447,23 +447,38 @@ def query_request_page(
     records, total = RunLoader.query_requests(sub_dir, status=status, offset=offset, limit=page_size)
     # Unfiltered row count drives has_db; avoid an extra query when unfiltered.
     db_total = RunLoader.count_requests(sub_dir) if status else total
+    # The cache column is shown only when the run has cached-token data. Decided for
+    # the whole run, not per page, so the table's columns stay stable while paging.
+    show_cache = RunLoader.has_cached_tokens(sub_dir)
+
+    columns = ['#', 'Latency(s)', 'TTFT(ms)', 'TPOT(ms)', 'Prompt']
+    if show_cache:
+        columns.append('Cache hit')
+    columns += ['Completion', 'Success']
 
     rows = []
     for i, r in enumerate(records):
-        rows.append(
-            {
-                '#': offset + i + 1,
-                'Latency(s)': round(r.latency, 3),
-                'TTFT(ms)': round(r.first_chunk_latency, 1) if r.first_chunk_latency is not None else None,
-                'TPOT(ms)': round(r.time_per_output_token, 1) if r.time_per_output_token is not None else None,
-                'Prompt': r.prompt_tokens,
-                'Completion': r.completion_tokens,
-                'Success': 'OK' if r.success else 'FAIL',
-            }
-        )
+        row = {
+            '#': offset + i + 1,
+            'Latency(s)': round(r.latency, 3),
+            'TTFT(ms)': round(r.first_chunk_latency, 1) if r.first_chunk_latency is not None else None,
+            'TPOT(ms)': round(r.time_per_output_token, 1) if r.time_per_output_token is not None else None,
+            'Prompt': r.prompt_tokens,
+        }
+        if show_cache:
+            # "cached (rate)". A server that reported nothing for this request
+            # yields None rather than a misleading 0%.
+            if r.cached_tokens is None or not r.prompt_tokens:
+                row['Cache hit'] = None
+            else:
+                rate = r.cached_tokens / r.prompt_tokens * 100.0
+                row['Cache hit'] = f'{r.cached_tokens} ({rate:.1f}%)'
+        row['Completion'] = r.completion_tokens
+        row['Success'] = 'OK' if r.success else 'FAIL'
+        rows.append(row)
 
     return {
-        'columns': ['#', 'Latency(s)', 'TTFT(ms)', 'TPOT(ms)', 'Prompt', 'Completion', 'Success'],
+        'columns': columns,
         'rows': rows,
         'total': total,
         'page': page,
