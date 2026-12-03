@@ -407,11 +407,13 @@ function loadConfig(kind: TaskKind, id: string) {
 function deleteConfig(kind: TaskKind) {
   const id = selectedConfig.value[kind]
   if (!id) return
-  dialog.warning({ title: 'Delete configuration?', content: 'Only the saved browser configuration is deleted. Server-side reports are unaffected.', positiveText: 'Delete', negativeText: 'Cancel', onPositiveClick: () => {
-    if (kind === 'eval') configs.value.eval = configs.value.eval.filter(e => e.id !== id); else configs.value.perf = configs.value.perf.filter(e => e.id !== id)
-    writeLibrary(CONFIGS_KEY, configs.value)
-    selectedConfig.value[kind] = null
-  } })
+  dialog.warning({
+    title: 'Delete configuration?', content: 'Only the saved browser configuration is deleted. Server-side reports are unaffected.', positiveText: 'Delete', negativeText: 'Cancel', onPositiveClick: () => {
+      if (kind === 'eval') configs.value.eval = configs.value.eval.filter(e => e.id !== id); else configs.value.perf = configs.value.perf.filter(e => e.id !== id)
+      writeLibrary(CONFIGS_KEY, configs.value)
+      selectedConfig.value[kind] = null
+    }
+  })
 }
 function exportConfig(kind: TaskKind) {
   // One kind only: the exported file carries this form plus its own saved entries.
@@ -428,16 +430,18 @@ async function importConfig(kind: TaskKind, event: Event) {
     if (data.version !== 1 || data.kind !== kind) throw new Error(`This file is not a ${kind} configuration`)
     const current = normalizeDraft(kind === 'eval' ? createEvalDraft() : createPerfDraft(), data.current)
     const saved = Array.isArray(data.saved) ? data.saved.map(e => normalizeConfig(kind, e)) : []
-    dialog.info({ title: 'Import configuration?', content: `Replace this form and merge ${saved.length} saved ${kind} configurations?`, positiveText: 'Import', negativeText: 'Cancel', onPositiveClick: () => {
-      setDraft(kind, current)
-      const merged = new Map(entriesOf(kind).map(e => [e.id, e]))
-      saved.forEach(e => merged.set(e.id, e))
-      const next = [...merged.values()]
-      if (kind === 'eval') configs.value.eval = next as EvalConfig[]; else configs.value.perf = next as PerfConfig[]
-      writeLibrary(CONFIGS_KEY, configs.value)
-      selectedConfig.value[kind] = null
-      message.success('Configuration imported')
-    } })
+    dialog.info({
+      title: 'Import configuration?', content: `Replace this form and merge ${saved.length} saved ${kind} configurations?`, positiveText: 'Import', negativeText: 'Cancel', onPositiveClick: () => {
+        setDraft(kind, current)
+        const merged = new Map(entriesOf(kind).map(e => [e.id, e]))
+        saved.forEach(e => merged.set(e.id, e))
+        const next = [...merged.values()]
+        if (kind === 'eval') configs.value.eval = next as EvalConfig[]; else configs.value.perf = next as PerfConfig[]
+        writeLibrary(CONFIGS_KEY, configs.value)
+        selectedConfig.value[kind] = null
+        message.success('Configuration imported')
+      }
+    })
   } catch (e) { message.error(e instanceof Error ? e.message : String(e)) }
 }
 function exportConnections() {
@@ -479,145 +483,271 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); activeController?.
 </script>
 <template>
   <n-flex vertical :size="20">
-    <div><h1>Tasks</h1><p class="muted">Configure model connections, launch evaluations or performance tests, and monitor progress.</p></div>
+    <div>
+      <h1>Tasks</h1>
+      <p class="muted">Configure model connections, launch evaluations or performance tests, and monitor progress.</p>
+    </div>
     <n-alert v-if="storageError" type="warning">{{ storageError }}</n-alert>
     <n-card title="Active tasks" :bordered="false">
-      <template #header-extra><n-button dashed type="info" @click="refreshActive"><template #icon><n-icon :component="Refresh" /></template>Refresh</n-button></template>
+      <template #header-extra><n-button dashed type="info" @click="refreshActive"><template #icon><n-icon
+              :component="Refresh" /></template>Refresh</n-button></template>
       <n-alert v-if="activeError" type="warning">{{ activeError }}</n-alert>
       <n-empty v-else-if="!active.length" description="No active tasks" size="small" />
       <n-flex v-else vertical :size="12">
         <n-card v-for="task in active" :key="task.task_id" size="small">
           <n-flex align="center" justify="space-between">
             <n-flex align="center" :size="20" :wrap="true">
-              <n-flex vertical :size="4" class="task-summary"><strong>{{ task.alias || task.model || task.task_id }}</strong><span class="muted">{{ task.task_id }} · {{ task.endpoint || 'Local' }}</span></n-flex>
-              <n-tag :bordered="false" round size="small" :type="statusType(task.status)">{{ task.kind }} · {{ task.status }}</n-tag>
+              <n-flex vertical :size="4" class="task-summary"><strong>{{ task.alias || task.model || task.task_id
+                  }}</strong><span class="muted">{{ task.task_id }} · {{ task.endpoint || 'Local' }}</span></n-flex>
+              <n-tag :bordered="false" round size="small" :type="statusType(task.status)">{{ task.kind }} · {{
+                task.status
+                }}</n-tag>
             </n-flex>
-            <n-button size="small" quaternary type="info" @click="inspect(task)"><template #icon><n-icon :component="expandedTask === task.task_id ? ChevronUp : ChevronDown" /></template>{{ expandedTask === task.task_id ? 'Hide log' : 'Show log' }}</n-button>
+            <n-button size="small" quaternary type="info" @click="inspect(task)"><template #icon><n-icon
+                  :component="expandedTask === task.task_id ? ChevronUp : ChevronDown" /></template>{{
+                    expandedTask === task.task_id ? 'Hide log' : 'Show log' }}</n-button>
           </n-flex>
           <!-- Inline log panel, one task expanded at a time. -->
-          <pre v-if="expandedTask === task.task_id" class="task-log">{{ taskLogs[task.task_id] || 'Loading log…' }}</pre>
+          <pre v-if="expandedTask === task.task_id"
+            class="task-log">{{ taskLogs[task.task_id] || 'Loading log…' }}</pre>
         </n-card>
       </n-flex>
     </n-card>
     <n-flex :size="20" :wrap="true" align="flex-start" class="main-row">
-    <n-card title="Model connection" :bordered="false" class="main-col">
-      <template #header-extra>
-        <n-flex align="center" :size="8"><span class="muted switch-label">Edit</span><n-switch v-model:value="editing.connection" size="small" /></n-flex>
-      </template>
-      <n-flex vertical :size="16">
-        <n-flex align="center" :size="12" :wrap="true">
-          <n-select :value="selectedConnection" :options="savedConnections.map(c => ({ label: c.name, value: c.id }))" placeholder="Load a saved connection" clearable :disabled="connectionLocked" class="library-select" @update:value="value => value && loadConnection(value)" />
-          <n-button quaternary type="info" :disabled="connectionLocked" @click="connectionFileInput?.click()">Import JSON</n-button>
-          <n-button type="error" secondary :disabled="!selectedConnection || connectionLocked" @click="deleteConnection">Delete</n-button>
-          <input ref="connectionFileInput" type="file" accept=".json,application/json" hidden @change="importConnections" />
-        </n-flex>
-        <n-card size="small">
-          <n-form label-placement="top" :disabled="connectionLocked">
+      <n-card title="Model connection" :bordered="false" class="main-col">
+        <template #header-extra>
+          <n-flex align="center" :size="8"><span class="muted switch-label">Edit</span><n-switch
+              v-model:value="editing.connection" size="small" /></n-flex>
+        </template>
+        <n-flex vertical :size="16">
+          <n-flex align="center" :size="12" :wrap="true">
+            <n-select :value="selectedConnection" :options="savedConnections.map(c => ({ label: c.name, value: c.id }))"
+              placeholder="Load a saved connection" clearable :disabled="connectionLocked" class="library-select"
+              @update:value="value => value && loadConnection(value)" />
+            <n-button quaternary type="info" :disabled="connectionLocked" @click="connectionFileInput?.click()">Import
+              JSON</n-button>
+            <n-button type="error" secondary :disabled="!selectedConnection || connectionLocked"
+              @click="deleteConnection">Delete</n-button>
+            <input ref="connectionFileInput" type="file" accept=".json,application/json" hidden
+              @change="importConnections" />
+          </n-flex>
+          <n-card size="small">
+            <n-form label-placement="top" :disabled="connectionLocked">
 
-            <!-- The target is always an existing OpenAI-compatible service, so the
+              <!-- The target is always an existing OpenAI-compatible service, so the
                  form only asks where it is and how to authenticate. -->
-            <!-- NGrid can only make equal columns (it wraps `cols` in `repeat(n, 1fr)`),
+              <!-- NGrid can only make equal columns (it wraps `cols` in `repeat(n, 1fr)`),
                  so the unequal row uses NFlex with proportional children. -->
-            <div class="form-row">
-              <n-form-item label="Model name"><n-input v-model:value="connection.model" placeholder="Model ID or local model path" /></n-form-item>
-            </div>
-            <div class="form-row">
-              <n-form-item label="Endpoint URL"><n-input v-model:value="connection.url" placeholder="http://127.0.0.1:8000/v1/chat/completions" /></n-form-item>
-            </div>
-            <n-flex :size="20" :wrap="false" class="form-row">
-              <div class="col-wide"><n-form-item label="API key"><n-input v-model:value="connection.apiKey" type="password" show-password-on="click" autocomplete="off" placeholder="Optional" /></n-form-item></div>
-              <div class="col-narrow"><n-form-item label="Credential storage"><n-checkbox v-model:checked="rememberKey">Remember API key on this browser</n-checkbox></n-form-item></div>
-            </n-flex>
-          </n-form>
-          <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
-            <n-flex :size="12"><n-button @click="saveConnection">Save</n-button><n-button quaternary type="info" @click="exportConnections">Export JSON</n-button></n-flex>
-            <n-button dashed :disabled="connectionLocked" @click="resetConnection"><template #icon><n-icon :component="ArrowUndo" /></template>Reset</n-button>
-          </n-flex>
-        </n-card>
-        <n-alert v-if="rememberKey" type="warning">API keys saved here are stored unencrypted in this browser. JSON exports always omit keys.</n-alert>
-      </n-flex>
-    </n-card>
-    <n-card title="Configuration" :bordered="false" class="main-col">
-      <template #header-extra>
-        <!-- One edit switch per tab; it acts on the configuration currently shown. -->
-        <n-flex align="center" :size="8"><span class="muted switch-label">Edit</span><n-switch :value="editing[configTab]" size="small" @update:value="(value: boolean) => (editing[configTab] = value)" /></n-flex>
-      </template>
-      <n-tabs v-model:value="configTab" type="segment" animated>
-        <n-tab-pane name="eval" tab="Evaluation">
-          <n-flex vertical :size="16">
-            <n-flex align="center" :size="12" :wrap="true">
-              <n-select :value="selectedConfig.eval" :options="configs.eval.map(e => ({ label: e.name, value: e.id }))" placeholder="Load a saved evaluation configuration" clearable :disabled="evalLocked" class="library-select" @update:value="value => value && loadConfig('eval', value)" />
-              <n-button quaternary type="info" :disabled="evalLocked" @click="evalFileInput?.click()">Import JSON</n-button>
-              <n-button type="error" secondary :disabled="!selectedConfig.eval || evalLocked" @click="deleteConfig('eval')">Delete</n-button>
-              <input ref="evalFileInput" type="file" accept=".json,application/json" hidden @change="importConfig('eval', $event)" />
-            </n-flex>
-            <n-card size="small">
-              <task-config-form kind="eval" v-model="evaluation" :disabled="evalLocked" />
-              <n-alert v-if="validationError.eval" type="error">{{ validationError.eval }}</n-alert>
-              <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
-                <n-flex :size="12">
-                  <n-popconfirm placement="bottom" :style="{ maxWidth: '360px', overflowWrap: 'anywhere' }" :show="confirmStart === 'eval'" positive-text="Start task" negative-text="Cancel" @update:show="value => { if (!value) confirmStart = null }" @positive-click="confirm('eval')">
-                    <template #trigger><n-button type="info" :loading="submitting.eval" :disabled="submitting.eval" @click="start('eval')">Start task</n-button></template>
-                    <span>Start evaluation task? This will send requests to <strong>{{ connection.url }}</strong> using <strong>{{ connection.model }}</strong>.</span>
-                  </n-popconfirm>
-                  <n-button @click="previewPayload('eval')">Preview payload</n-button><n-button @click="saveConfig('eval')">Save</n-button><n-button quaternary type="info" @click="exportConfig('eval')">Export JSON</n-button>
-                </n-flex>
-                <n-button dashed :disabled="evalLocked" @click="resetDraft('eval')"><template #icon><n-icon :component="ArrowUndo" /></template>Reset</n-button>
+              <div class="form-row">
+                <n-form-item label="Model name"><n-input v-model:value="connection.model"
+                    placeholder="Model ID or local model path" /></n-form-item>
+              </div>
+              <div class="form-row">
+                <n-form-item label="Endpoint URL"><n-input v-model:value="connection.url"
+                    placeholder="http://127.0.0.1:8000/v1/chat/completions" /></n-form-item>
+              </div>
+              <n-flex :size="20" :wrap="false" class="form-row">
+                <div class="col-wide"><n-form-item label="API key"><n-input v-model:value="connection.apiKey"
+                      type="password" show-password-on="click" autocomplete="off"
+                      placeholder="Optional" /></n-form-item>
+                </div>
+                <div class="col-narrow"><n-form-item label="Credential storage"><n-checkbox
+                      v-model:checked="rememberKey">Remember API key on this browser</n-checkbox></n-form-item></div>
               </n-flex>
-            </n-card>
-          </n-flex>
-        </n-tab-pane>
-                <n-tab-pane name="perf" tab="Performance">
-          <n-flex vertical :size="16">
-            <n-flex align="center" :size="12" :wrap="true">
-              <n-select :value="selectedConfig.perf" :options="configs.perf.map(e => ({ label: e.name, value: e.id }))" placeholder="Load a saved performance configuration" clearable :disabled="perfLocked" class="library-select" @update:value="value => value && loadConfig('perf', value)" />
-              <n-button quaternary type="info" :disabled="perfLocked" @click="fileInput?.click()">Import JSON</n-button>
-              <n-button type="error" secondary :disabled="!selectedConfig.perf || perfLocked" @click="deleteConfig('perf')">Delete</n-button>
-              <input ref="fileInput" type="file" accept=".json,application/json" hidden @change="importConfig('perf', $event)" />
+            </n-form>
+            <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
+              <n-flex :size="12"><n-button @click="saveConnection">Save</n-button><n-button quaternary type="info"
+                  @click="exportConnections">Export JSON</n-button></n-flex>
+              <n-button dashed :disabled="connectionLocked" @click="resetConnection"><template #icon><n-icon
+                    :component="ArrowUndo" /></template>Reset</n-button>
             </n-flex>
-            <n-card size="small">
-              <task-config-form kind="perf" v-model="performance" :perf-datasets="perfDatasets" :disabled="perfLocked" />
-              <n-alert v-if="validationError.perf" type="error">{{ validationError.perf }}</n-alert>
-              <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
-                <n-flex :size="12">
-                  <n-popconfirm placement="bottom" :style="{ maxWidth: '360px', overflowWrap: 'anywhere' }" :show="confirmStart === 'perf'" positive-text="Start task" negative-text="Cancel" @update:show="value => { if (!value) confirmStart = null }" @positive-click="confirm('perf')">
-                    <template #trigger><n-button type="info" :loading="submitting.perf" :disabled="submitting.perf" @click="start('perf')">Start task</n-button></template>
-                    <span>Start performance task? This will send requests to <strong>{{ connection.url }}</strong> using <strong>{{ connection.model }}</strong>.</span>
-                  </n-popconfirm>
-                  <n-button @click="previewPayload('perf')">Preview payload</n-button><n-button @click="saveConfig('perf')">Save</n-button><n-button quaternary type="info" @click="exportConfig('perf')">Export JSON</n-button>
-                </n-flex>
-                <n-button dashed :disabled="perfLocked" @click="resetDraft('perf')"><template #icon><n-icon :component="ArrowUndo" /></template>Reset</n-button>
+          </n-card>
+          <n-alert v-if="rememberKey" type="warning">API keys saved here are stored unencrypted in this browser. JSON
+            exports always omit keys.</n-alert>
+        </n-flex>
+      </n-card>
+      <n-card title="Configuration" :bordered="false" class="main-col">
+        <template #header-extra>
+          <!-- One edit switch per tab; it acts on the configuration currently shown. -->
+          <n-flex align="center" :size="8"><span class="muted switch-label">Edit</span><n-switch
+              :value="editing[configTab]" size="small"
+              @update:value="(value: boolean) => (editing[configTab] = value)" /></n-flex>
+        </template>
+        <n-tabs v-model:value="configTab" type="segment" animated>
+          <n-tab-pane name="eval" tab="Evaluation">
+            <n-flex vertical :size="16">
+              <n-flex align="center" :size="12" :wrap="true">
+                <n-select :value="selectedConfig.eval"
+                  :options="configs.eval.map(e => ({ label: e.name, value: e.id }))"
+                  placeholder="Load a saved evaluation configuration" clearable :disabled="evalLocked"
+                  class="library-select" @update:value="value => value && loadConfig('eval', value)" />
+                <n-button quaternary type="info" :disabled="evalLocked" @click="evalFileInput?.click()">Import
+                  JSON</n-button>
+                <n-button type="error" secondary :disabled="!selectedConfig.eval || evalLocked"
+                  @click="deleteConfig('eval')">Delete</n-button>
+                <input ref="evalFileInput" type="file" accept=".json,application/json" hidden
+                  @change="importConfig('eval', $event)" />
               </n-flex>
-            </n-card>
-          </n-flex>
-        </n-tab-pane>
-      </n-tabs>
-    </n-card>
+              <n-card size="small">
+                <task-config-form kind="eval" v-model="evaluation" :disabled="evalLocked" />
+                <n-alert v-if="validationError.eval" type="error">{{ validationError.eval }}</n-alert>
+                <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
+                  <n-flex :size="12">
+                    <n-popconfirm placement="bottom" :style="{ maxWidth: '360px', overflowWrap: 'anywhere' }"
+                      :show="confirmStart === 'eval'" positive-text="Start task" negative-text="Cancel"
+                      @update:show="value => { if (!value) confirmStart = null }" @positive-click="confirm('eval')">
+                      <template #trigger><n-button type="info" :loading="submitting.eval" :disabled="submitting.eval"
+                          @click="start('eval')">Start task</n-button></template>
+                      <span>Start evaluation task? This will send requests to <strong>{{ connection.url }}</strong>
+                        using
+                        <strong>{{ connection.model }}</strong>.</span>
+                    </n-popconfirm>
+                    <n-button @click="previewPayload('eval')">Preview payload</n-button><n-button
+                      @click="saveConfig('eval')">Save</n-button><n-button quaternary type="info"
+                      @click="exportConfig('eval')">Export JSON</n-button>
+                  </n-flex>
+                  <n-button dashed :disabled="evalLocked" @click="resetDraft('eval')"><template #icon><n-icon
+                        :component="ArrowUndo" /></template>Reset</n-button>
+                </n-flex>
+              </n-card>
+            </n-flex>
+          </n-tab-pane>
+          <n-tab-pane name="perf" tab="Performance">
+            <n-flex vertical :size="16">
+              <n-flex align="center" :size="12" :wrap="true">
+                <n-select :value="selectedConfig.perf"
+                  :options="configs.perf.map(e => ({ label: e.name, value: e.id }))"
+                  placeholder="Load a saved performance configuration" clearable :disabled="perfLocked"
+                  class="library-select" @update:value="value => value && loadConfig('perf', value)" />
+                <n-button quaternary type="info" :disabled="perfLocked" @click="fileInput?.click()">Import
+                  JSON</n-button>
+                <n-button type="error" secondary :disabled="!selectedConfig.perf || perfLocked"
+                  @click="deleteConfig('perf')">Delete</n-button>
+                <input ref="fileInput" type="file" accept=".json,application/json" hidden
+                  @change="importConfig('perf', $event)" />
+              </n-flex>
+              <n-card size="small">
+                <task-config-form kind="perf" v-model="performance" :perf-datasets="perfDatasets"
+                  :disabled="perfLocked" />
+                <n-alert v-if="validationError.perf" type="error">{{ validationError.perf }}</n-alert>
+                <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
+                  <n-flex :size="12">
+                    <n-popconfirm placement="bottom" :style="{ maxWidth: '360px', overflowWrap: 'anywhere' }"
+                      :show="confirmStart === 'perf'" positive-text="Start task" negative-text="Cancel"
+                      @update:show="value => { if (!value) confirmStart = null }" @positive-click="confirm('perf')">
+                      <template #trigger><n-button type="info" :loading="submitting.perf" :disabled="submitting.perf"
+                          @click="start('perf')">Start task</n-button></template>
+                      <span>Start performance task? This will send requests to <strong>{{ connection.url }}</strong>
+                        using
+                        <strong>{{ connection.model }}</strong>.</span>
+                    </n-popconfirm>
+                    <n-button @click="previewPayload('perf')">Preview payload</n-button><n-button
+                      @click="saveConfig('perf')">Save</n-button><n-button quaternary type="info"
+                      @click="exportConfig('perf')">Export JSON</n-button>
+                  </n-flex>
+                  <n-button dashed :disabled="perfLocked" @click="resetDraft('perf')"><template #icon><n-icon
+                        :component="ArrowUndo" /></template>Reset</n-button>
+                </n-flex>
+              </n-card>
+            </n-flex>
+          </n-tab-pane>
+        </n-tabs>
+      </n-card>
     </n-flex>
   </n-flex>
-  <n-modal v-model:show="preview" preset="card" title="Request payload (API key masked)" :style="{ width: '800px', maxWidth: '94vw' }"><div ref="payloadEl" class="payload-preview" /></n-modal>
+  <n-modal v-model:show="preview" preset="card" title="Request payload (API key masked)"
+    :style="{ width: '800px', maxWidth: '94vw' }">
+    <div ref="payloadEl" class="payload-preview" />
+  </n-modal>
 </template>
 <style scoped>
-h1 { margin: 8px 0; font-size: 30px; letter-spacing: -.7px; }
-p { margin: 6px 0; }
+h1 {
+  margin: 8px 0;
+  font-size: 30px;
+  letter-spacing: -.7px;
+}
+
+p {
+  margin: 6px 0;
+}
+
 /* NFlex lays the two cards out; each card takes an equal share of the row. */
 /* NFlex has no item wrapper, so the share is set on the cards themselves. */
-.main-col { flex: 1 1 0; min-width: 0; }
+.main-col {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 /* Connection form rows: spacing between rows, and the 2.5:1 split of the key row. */
-.form-row + .form-row { margin-top: 4px; }
-.col-wide { flex: 5 1 0; min-width: 0; }
-.col-narrow { flex: 2 1 0; min-width: 0; }
-.library-select { flex: 1; min-width: 220px; }
-.form-actions { margin-top: 16px; }
-.switch-label { font-size: 12px; }
-.task-log { margin: 0; max-height: 360px; overflow: auto; padding: 12px; border-radius: 6px; background: rgba(128, 128, 128, 0.12); font: 12px/1.6 v-mono, ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.form-row+.form-row {
+  margin-top: 4px;
+}
+
+.col-wide {
+  flex: 5 1 0;
+  min-width: 0;
+}
+
+.col-narrow {
+  flex: 2 1 0;
+  min-width: 0;
+}
+
+.library-select {
+  flex: 1;
+  min-width: 220px;
+}
+
+.form-actions {
+  margin-top: 16px;
+}
+
+.switch-label {
+  font-size: 12px;
+}
+
+.task-log {
+  margin: 0;
+  max-height: 360px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.12);
+  font: 12px/1.6 v-mono, ui-monospace, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* A task's name and id line, set in the Active-task card. */
-.task-summary :deep(strong) { font-size: 16px; }
-.task-summary :deep(.muted) { font-size: 14px; }
-.payload-preview :deep(.vditor-reset) { font-size: 14px; padding: 0; }
-.payload-preview :deep(.vditor-reset > :first-child) { margin-top: 0; }
+.task-summary :deep(strong) {
+  font-size: 16px;
+}
+
+.task-summary :deep(.muted) {
+  font-size: 14px;
+}
+
+.payload-preview :deep(.vditor-reset) {
+  font-size: 14px;
+  padding: 0;
+}
+
+.payload-preview :deep(.vditor-reset > :first-child) {
+  margin-top: 0;
+}
+
 /* A payload is read line by line, so long values wrap instead of scrolling sideways. */
-.payload-preview :deep(.vditor-reset pre > code) { font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.payload-preview :deep(.vditor-reset pre > code) {
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Below this width the columns stack instead of sharing the row. */
-@media (max-width: 1000px) { .main-col { flex-basis: 100%; } }
+@media (max-width: 1000px) {
+  .main-col {
+    flex-basis: 100%;
+  }
+}
 </style>
