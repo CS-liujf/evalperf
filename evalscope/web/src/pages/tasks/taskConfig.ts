@@ -4,6 +4,7 @@ export type TaskKind = 'eval' | 'perf'
 
 /** Numeric controls use strings; an empty string means use the backend default. */
 export interface EvalDraft {
+  alias: string
   datasets: string
   limit: string
   batchSize: string
@@ -27,6 +28,7 @@ export interface EvalDraft {
 }
 
 export interface PerfDraft {
+  alias: string
   parallel: string
   number: string
   rate: string
@@ -49,7 +51,7 @@ export interface PerfDraft {
 /** Return a fresh evaluation form without connection or runtime state. */
 export function createEvalDraft(): EvalDraft {
   return {
-    datasets: '', limit: '5', batchSize: '8', repeats: '1', timeout: '60', stream: false,
+    alias: '', datasets: '', limit: '5', batchSize: '8', repeats: '1', timeout: '60', stream: false,
     temperature: '', topP: '', maxTokens: '', topK: '', reasoningEffort: '', reasoningTokens: '',
     enableThinking: false, datasetArgs: '', extraConfig: '', sandboxEnabled: false,
     sandboxEngine: 'docker', sandboxUrl: '', sandboxImage: '', sandboxPool: '',
@@ -59,7 +61,7 @@ export function createEvalDraft(): EvalDraft {
 /** Return a fresh performance form; sweeps are paired, not a Cartesian product. */
 export function createPerfDraft(): PerfDraft {
   return {
-    parallel: '1', number: '10', rate: '', maxTokens: '512', minTokens: '', dataset: '',
+    alias: '', parallel: '1', number: '10', rate: '', maxTokens: '512', minTokens: '', dataset: '',
     datasetPath: '', datasetArgs: '', maxPromptLen: '', minPromptLen: '', tokenizerPath: '',
     stream: true, multiTurn: false, minTurns: '1', maxTurns: '', extraArgs: '',
   }
@@ -112,6 +114,7 @@ function evalPayload(draft: EvalDraft): JsonObject {
   const datasets = draft.datasets.split(',').map(name => name.trim()).filter(Boolean)
   if (!datasets.length) throw new Error('Enter at least one evaluation dataset.')
   const payload: JsonObject = { datasets }
+  if (draft.alias.trim()) payload.alias = draft.alias.trim()
   const limit = numeric(draft.limit, 'Dataset limit', Number.MIN_VALUE)
   if (limit !== undefined && limit >= 1 && !Number.isSafeInteger(limit)) {
     throw new Error('Dataset limit must be a positive integer count or a fraction between 0 and 1.')
@@ -188,6 +191,7 @@ function perfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[]): JsonObject
   const number = positiveList(draft.number, 'Request count')
   if (parallel.length !== number.length) throw new Error('Parallelism and request count lists must have the same length.')
   const payload: JsonObject = { parallel, number, stream: draft.stream, multi_turn: draft.multiTurn }
+  if (draft.alias.trim()) payload.alias = draft.alias.trim()
   for (const [field, key, label, min, integer] of [
     ['rate', 'rate', 'Request rate', -1, false],
     ['maxTokens', 'max_tokens', 'Max tokens', 1, true],

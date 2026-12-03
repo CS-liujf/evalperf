@@ -1,8 +1,8 @@
 <script lang="ts" setup>
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowUndo, Refresh } from '@vicons/ionicons-v5'
+import { ChevronDown, ArrowUndo, ChevronUp, Refresh } from '@vicons/ionicons-v5'
 import { useRoute } from 'vue-router'
-import { NAlert, NButton, NCard, NCheckbox, NEmpty, NFlex, NForm, NFormItem, NIcon, NInput, NModal, NSelect, NSwitch, NTabPane, NTabs, NTag, useDialog, useMessage } from 'naive-ui'
+import { NAlert, NButton, NCard, NCheckbox, NEmpty, NFlex, NForm, NFormItem, NIcon, NInput, NModal, NPopconfirm, NSelect, NSwitch, NTabPane, NTabs, NTag, useDialog, useMessage } from 'naive-ui'
 import { api } from '../../api/client'
 import type { ActiveTaskInfo, ListPerfDatasetsResponse, LogResponse, PerfDatasetEntry } from '../../api/generated/contracts'
 import TaskConfigForm from './TaskConfigForm.vue'
@@ -13,7 +13,7 @@ import { activeTasks, submitTask, TaskHttpError } from './taskApi'
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
 import { dark } from '../../state'
 
-interface Connection { model: string; url: string; apiKey: string; alias: string }
+interface Connection { model: string; url: string; apiKey: string }
 interface SavedConnection { id: string; name: string; value: Connection; rememberKey: boolean }
 interface ConfigEntry<T> { id: string; name: string; value: T }
 /** One saved task form. Entries live under exactly one kind in ConfigLibrary. */
@@ -46,7 +46,7 @@ const LEGACY_PRESETS_KEY = 'veval-task-presets-v1'
 const route = useRoute()
 const message = useMessage()
 const dialog = useDialog()
-const defaults = (): Connection => ({ model: '', url: '', apiKey: '', alias: '' })
+const defaults = (): Connection => ({ model: '', url: '', apiKey: '' })
 const connection = ref<Connection>(defaults())
 const evaluation = ref<EvalDraft>(createEvalDraft())
 const performance = ref<PerfDraft>(createPerfDraft())
@@ -111,7 +111,7 @@ function readObject(raw: unknown): Record<string, unknown> {
 function normalizeConnection(raw: unknown): Connection {
   const obj = readObject(raw)
   const value = defaults()
-  for (const key of ['model', 'url', 'apiKey', 'alias'] as const) if (typeof obj[key] === 'string') value[key] = obj[key]
+  for (const key of ['model', 'url', 'apiKey'] as const) if (typeof obj[key] === 'string') value[key] = obj[key]
   return value
 }
 function normalizeDraft<T extends object>(defaults: T, raw: unknown): T {
@@ -196,11 +196,14 @@ try {
   if (saved) {
     const data = readObject(JSON.parse(saved))
     rememberKey.value = data.rememberKey === true
+    // The alias used to live in the connection form, shared by both kinds. Keep what was typed there.
+    const formerAlias = readObject(data.connection).alias
     const restored = normalizeConnection(data.connection)
     if (!rememberKey.value) restored.apiKey = ''
     assignConnection(restored)
     evaluation.value = normalizeDraft(createEvalDraft(), data.evaluation)
     performance.value = normalizeDraft(createPerfDraft(), data.performance)
+    if (typeof formerAlias === 'string' && formerAlias.trim()) { evaluation.value.alias = formerAlias; performance.value.alias = formerAlias }
   }
 } catch { storageError.value = 'Saved task settings could not be read. Defaults are in use; the saved entry has not been deleted.' }
 if (typeof route.query.model === 'string') connection.value.model = route.query.model
@@ -225,7 +228,6 @@ function makePayload(kind: TaskKind): Record<string, unknown> {
   if (kind === 'perf') data.api = 'openai'
   data[kind === 'eval' ? 'api_url' : 'url'] = connection.value.url.trim()
   if (connection.value.apiKey) data.api_key = connection.value.apiKey
-  if (connection.value.alias.trim()) data.alias = connection.value.alias.trim()
   return data
 }
 function previewPayload(kind: TaskKind) {
@@ -241,10 +243,23 @@ function renderPayload(): void {
     .catch(error => console.warn('[vditor] payload preview failed:', error))
 }
 watch(dark, () => { if (preview.value) renderPayload() })
+// "Start task" checks the form first; the confirmation only opens for a form that passes.
+const startRequest = ref<{ kind: TaskKind; data: Record<string, unknown> } | null>(null)
+const confirmStart = ref<TaskKind | null>(null)
 function start(kind: TaskKind) {
-  let data: Record<string, unknown>
-  try { data = makePayload(kind); validationError.value[kind] = '' } catch (e) { validationError.value[kind] = e instanceof Error ? e.message : String(e); return }
-  dialog.info({ title: `Start ${kind === 'eval' ? 'evaluation' : 'performance'} task?`, content: `This will send requests to ${connection.value.url} using ${connection.value.model}.`, positiveText: 'Start task', negativeText: 'Cancel', onPositiveClick: () => { void launch(kind, data) } })
+  try {
+    const data = makePayload(kind)
+    validationError.value[kind] = ''
+    startRequest.value = { kind, data }
+    confirmStart.value = kind
+  } catch (e) { validationError.value[kind] = e instanceof Error ? e.message : String(e) }
+}
+function confirm(kind: TaskKind): void {
+  const request = startRequest.value
+  if (!request || request.kind !== kind) return
+  startRequest.value = null
+  confirmStart.value = null
+  void launch(kind, request.data)
 }
 // The invoke endpoint is blocking: it only returns once the task has finished.
 // The form is therefore unlocked shortly after the request is sent (the backend
@@ -305,7 +320,7 @@ async function fetchTaskLog(taskId: string, kind: TaskKind) {
     if (!current.signal.aborted) taskLogs.value = { ...taskLogs.value, [taskId]: `Log is not available yet: ${e instanceof Error ? e.message : String(e)}` }
   }
 }
-// "Monitor" toggles the inline log panel for one task.
+// "Show log" toggles the inline log panel for one task.
 async function inspect(task: ActiveTaskInfo) {
   if (task.kind !== 'eval' && task.kind !== 'perf') return
   if (expandedTask.value === task.task_id) {
@@ -315,6 +330,15 @@ async function inspect(task: ActiveTaskInfo) {
   }
   expandedTask.value = task.task_id
   await fetchTaskLog(task.task_id, task.kind)
+}
+// Colour of a task's status tag: red when it failed, green when it is done, blue while work is
+// going on, grey before it starts or when its state is unknown, amber when it was stopped.
+function statusType(status: ActiveTaskInfo['status']): 'default' | 'info' | 'success' | 'warning' | 'error' {
+  if (status === 'error') return 'error'
+  if (status === 'completed') return 'success'
+  if (status === 'running' || status === 'finalizing') return 'info'
+  if (status === 'stopped') return 'warning'
+  return 'default'
 }
 
 function promptName(title: string, initial: string): Promise<string | null> {
@@ -464,12 +488,11 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); activeController?.
       <n-flex v-else vertical :size="12">
         <n-card v-for="task in active" :key="task.task_id" size="small">
           <n-flex align="center" justify="space-between">
-            <n-flex vertical :size="4"><strong>{{ task.alias || task.model || task.task_id }}</strong><span class="muted">{{ task.task_id }} · {{ task.endpoint || 'Local' }}</span></n-flex>
-            <n-flex align="center">
-              <n-tag :bordered="false" type="info">{{ task.kind }} · {{ task.status }}</n-tag>
-              <span>{{ task.percent === null ? '—' : `${Math.round(task.percent || 0)}%` }}</span>
-              <n-button size="small" quaternary type="info" @click="inspect(task)">{{ expandedTask === task.task_id ? 'Hide log' : 'Monitor' }}</n-button>
+            <n-flex align="center" :size="20" :wrap="true">
+              <n-flex vertical :size="4" class="task-summary"><strong>{{ task.alias || task.model || task.task_id }}</strong><span class="muted">{{ task.task_id }} · {{ task.endpoint || 'Local' }}</span></n-flex>
+              <n-tag :bordered="false" round size="small" :type="statusType(task.status)">{{ task.kind }} · {{ task.status }}</n-tag>
             </n-flex>
+            <n-button size="small" quaternary type="info" @click="inspect(task)"><template #icon><n-icon :component="expandedTask === task.task_id ? ChevronUp : ChevronDown" /></template>{{ expandedTask === task.task_id ? 'Hide log' : 'Show log' }}</n-button>
           </n-flex>
           <!-- Inline log panel, one task expanded at a time. -->
           <pre v-if="expandedTask === task.task_id" class="task-log">{{ taskLogs[task.task_id] || 'Loading log…' }}</pre>
@@ -505,10 +528,6 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); activeController?.
               <div class="col-wide"><n-form-item label="API key"><n-input v-model:value="connection.apiKey" type="password" show-password-on="click" autocomplete="off" placeholder="Optional" /></n-form-item></div>
               <div class="col-narrow"><n-form-item label="Credential storage"><n-checkbox v-model:checked="rememberKey">Remember API key on this browser</n-checkbox></n-form-item></div>
             </n-flex>
-            <div class="form-row">
-              <n-form-item label="Alias (optional)"><n-input v-model:value="connection.alias" placeholder="Display name for this run" /></n-form-item>
-            </div>
-
           </n-form>
           <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
             <n-flex :size="12"><n-button @click="saveConnection">Save</n-button><n-button quaternary type="info" @click="exportConnections">Export JSON</n-button></n-flex>
@@ -536,7 +555,13 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); activeController?.
               <task-config-form kind="eval" v-model="evaluation" :disabled="evalLocked" />
               <n-alert v-if="validationError.eval" type="error">{{ validationError.eval }}</n-alert>
               <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
-                <n-flex :size="12"><n-button type="info" :loading="submitting.eval" :disabled="submitting.eval" @click="start('eval')">Start task</n-button><n-button @click="previewPayload('eval')">Preview payload</n-button><n-button @click="saveConfig('eval')">Save</n-button><n-button quaternary type="info" @click="exportConfig('eval')">Export JSON</n-button></n-flex>
+                <n-flex :size="12">
+                  <n-popconfirm placement="bottom" :style="{ maxWidth: '360px', overflowWrap: 'anywhere' }" :show="confirmStart === 'eval'" positive-text="Start task" negative-text="Cancel" @update:show="value => { if (!value) confirmStart = null }" @positive-click="confirm('eval')">
+                    <template #trigger><n-button type="info" :loading="submitting.eval" :disabled="submitting.eval" @click="start('eval')">Start task</n-button></template>
+                    <span>Start evaluation task? This will send requests to <strong>{{ connection.url }}</strong> using <strong>{{ connection.model }}</strong>.</span>
+                  </n-popconfirm>
+                  <n-button @click="previewPayload('eval')">Preview payload</n-button><n-button @click="saveConfig('eval')">Save</n-button><n-button quaternary type="info" @click="exportConfig('eval')">Export JSON</n-button>
+                </n-flex>
                 <n-button dashed :disabled="evalLocked" @click="resetDraft('eval')"><template #icon><n-icon :component="ArrowUndo" /></template>Reset</n-button>
               </n-flex>
             </n-card>
@@ -554,7 +579,13 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); activeController?.
               <task-config-form kind="perf" v-model="performance" :perf-datasets="perfDatasets" :disabled="perfLocked" />
               <n-alert v-if="validationError.perf" type="error">{{ validationError.perf }}</n-alert>
               <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
-                <n-flex :size="12"><n-button type="info" :loading="submitting.perf" :disabled="submitting.perf" @click="start('perf')">Start task</n-button><n-button @click="previewPayload('perf')">Preview payload</n-button><n-button @click="saveConfig('perf')">Save</n-button><n-button quaternary type="info" @click="exportConfig('perf')">Export JSON</n-button></n-flex>
+                <n-flex :size="12">
+                  <n-popconfirm placement="bottom" :style="{ maxWidth: '360px', overflowWrap: 'anywhere' }" :show="confirmStart === 'perf'" positive-text="Start task" negative-text="Cancel" @update:show="value => { if (!value) confirmStart = null }" @positive-click="confirm('perf')">
+                    <template #trigger><n-button type="info" :loading="submitting.perf" :disabled="submitting.perf" @click="start('perf')">Start task</n-button></template>
+                    <span>Start performance task? This will send requests to <strong>{{ connection.url }}</strong> using <strong>{{ connection.model }}</strong>.</span>
+                  </n-popconfirm>
+                  <n-button @click="previewPayload('perf')">Preview payload</n-button><n-button @click="saveConfig('perf')">Save</n-button><n-button quaternary type="info" @click="exportConfig('perf')">Export JSON</n-button>
+                </n-flex>
                 <n-button dashed :disabled="perfLocked" @click="resetDraft('perf')"><template #icon><n-icon :component="ArrowUndo" /></template>Reset</n-button>
               </n-flex>
             </n-card>
@@ -580,6 +611,9 @@ p { margin: 6px 0; }
 .form-actions { margin-top: 16px; }
 .switch-label { font-size: 12px; }
 .task-log { margin: 0; max-height: 360px; overflow: auto; padding: 12px; border-radius: 6px; background: rgba(128, 128, 128, 0.12); font: 12px/1.6 v-mono, ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A task's name and id line, set in the Active-task card. */
+.task-summary :deep(strong) { font-size: 16px; }
+.task-summary :deep(.muted) { font-size: 14px; }
 .payload-preview :deep(.vditor-reset) { font-size: 14px; padding: 0; }
 .payload-preview :deep(.vditor-reset > :first-child) { margin-top: 0; }
 /* A payload is read line by line, so long values wrap instead of scrolling sideways. */

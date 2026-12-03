@@ -15,5 +15,7 @@ declare module '@vicons/ionicons-v5' {
   export const Moon: Component
   export const Pricetags: Component
   export const ArrowUndo: Component
+  export const ChevronDown: Component
+  export const ChevronUp: Component
   export const Refresh: Component
 }

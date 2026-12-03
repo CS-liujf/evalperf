@@ -63,6 +63,12 @@ const sandboxEngines = [
 <template>
     <NForm tag="div" :disabled="disabled" label-placement="top" size="small">
       <NFlex v-if="evaluation" vertical :size="8">
+        <NFormItem label="Name">
+          <NInput
+            :value="evaluation.alias" placeholder="Display name of this run in reports; defaults to the model name"
+            @update:value="updateEval({ alias: $event })"
+          />
+        </NFormItem>
         <NGrid cols="3" :x-gap="12">
           <NGi :span="3">
             <NFormItem label="Datasets" required>
@@ -180,6 +186,12 @@ const sandboxEngines = [
         </NCollapse>
       </NFlex>
       <NFlex v-else-if="performance" vertical :size="8">
+        <NFormItem label="Name">
+          <NInput
+            :value="performance.alias" placeholder="Display name of this run in reports; defaults to the model name"
+            @update:value="updatePerf({ alias: $event })"
+          />
+        </NFormItem>
         <NGrid cols="3" :x-gap="12">
           <NGi>
             <NFormItem :label="performance.multiTurn ? 'Parallel conversations' : 'Parallelism'" required>
@@ -226,7 +238,7 @@ const sandboxEngines = [
               <NSwitch :value="performance.multiTurn" @update:value="updatePerf({ multiTurn: $event })" />
               <template #feedback>Use a compatible dataset such as random_multi_turn, custom_multi_turn, or share_gpt_en_multi_turn.</template>
             </NFormItem>
-            <NGrid v-if="performance.multiTurn" cols="1 600:2" responsive="screen" :x-gap="12">
+            <NGrid v-if="performance.multiTurn" cols="2" :x-gap="12">
               <NGi>
                 <NFormItem label="Min turns">
                   <NInputNumber :value="readNumber(performance.minTurns)" placeholder="1" @update:value="updatePerf({ minTurns: asText($event) })" />
