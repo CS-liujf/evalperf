@@ -1,7 +1,7 @@
 <script lang="tsx" setup>
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NAlert, NButton, NCard, NDataTable, NDivider, NEmpty, NFlex, NInput, NSpace, NStatistic, NTag, useDialog, useMessage, type DataTableColumns } from 'naive-ui'
+import { NAlert, NButton, NCard, NDataTable, NDivider, NEmpty, NFlex, NInput, NNumberAnimation, NSpace, NStatistic, NTag, useDialog, useMessage, type DataTableColumns } from 'naive-ui'
 import { api, format } from '../../api/client'
 import { rootPath } from '../../state'
 import type { ListPerfRunsResponse, PerfRunSummary } from '../../api/generated/contracts'
@@ -61,11 +61,13 @@ const columns: DataTableColumns<PerfRunSummary> = [
     align: 'center',
     sorter: (a: PerfRunSummary, b: PerfRunSummary) => a.timestamp.localeCompare(b.timestamp),
     render: row => {
+      // A run started from the Tasks page records its start with microseconds; a command-line run
+      // does not. Show whole seconds either way.
       const [date = '—', time = ''] = (row.timestamp || '').split('T')
       return (
         <NFlex vertical align="center" size={2}>
           <span>{date}</span>
-          <span>{time}</span>
+          <span>{ time.slice(0, 8) }</span>
         </NFlex>
       )
     },
@@ -127,7 +129,7 @@ onBeforeUnmount(() => controller?.abort())
           <n-flex justify="start"><n-button type="info" :loading="loading" @click="scan">Scan directory</n-button></n-flex>
         </n-flex>
         <n-flex align="center" :size="28" :wrap="true" class="stats-row">
-          <n-statistic label="Reports" :value="runs.length" /><n-divider vertical /><n-statistic label="Total requests" :value="format(totalRequests, 0)" /><n-divider vertical /><n-statistic label="Models" :value="new Set(runs.map(r => r.model)).size" />
+          <n-statistic label="Reports"><n-number-animation :from="0" :to="runs.length" /></n-statistic><n-divider vertical /><n-statistic label="Total requests"><n-number-animation :from="0" :to="totalRequests" /></n-statistic><n-divider vertical /><n-statistic label="Models"><n-number-animation :from="0" :to="new Set(runs.map(r => r.model)).size" /></n-statistic>
         </n-flex>
       </n-flex>
     </n-card>
