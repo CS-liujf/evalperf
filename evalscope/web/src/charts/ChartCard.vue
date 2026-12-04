@@ -1,12 +1,26 @@
 <script lang="ts" setup>
-import { computed, ref, type CSSProperties } from 'vue'
 import { NAlert, NButton, NCard, NSpin, NSwitch } from 'naive-ui'
+import { type CSSProperties, computed, ref } from 'vue'
+import DataGrid from '../components/DataGrid.vue'
 import type { ChartDef } from './spec'
 import { ChartView } from './view'
-import DataGrid from '../components/DataGrid.vue'
+
 // A card with a chart and, behind a switch, the same content as a table. The page only
 // says what to show: a chart description, or a note when there is nothing to draw.
-const props = withDefaults(defineProps<{ title: string; spec?: ChartDef['spec']; note?: string; loading?: boolean; error?: string; uid?: string; height?: number; columns?: string[]; rows?: Record<string, unknown>[] }>(), { columns: () => [], rows: () => [] })
+const props = withDefaults(
+  defineProps<{
+    title: string
+    spec?: ChartDef['spec']
+    note?: string
+    loading?: boolean
+    error?: string
+    uid?: string
+    height?: number
+    columns?: string[]
+    rows?: Record<string, unknown>[]
+  }>(),
+  { columns: () => [], rows: () => [] },
+)
 const emit = defineEmits<{ retry: [] }>()
 const table = ref(false)
 // A chart of stacked panels needs more room than a single one.

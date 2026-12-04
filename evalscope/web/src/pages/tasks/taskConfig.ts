@@ -51,19 +51,50 @@ export interface PerfDraft {
 /** Return a fresh evaluation form without connection or runtime state. */
 export function createEvalDraft(): EvalDraft {
   return {
-    alias: '', datasets: '', limit: '5', batchSize: '8', repeats: '1', timeout: '60', stream: false,
-    temperature: '', topP: '', maxTokens: '', topK: '', reasoningEffort: '', reasoningTokens: '',
-    enableThinking: false, datasetArgs: '', extraConfig: '', sandboxEnabled: false,
-    sandboxEngine: 'docker', sandboxUrl: '', sandboxImage: '', sandboxPool: '',
+    alias: '',
+    datasets: '',
+    limit: '5',
+    batchSize: '8',
+    repeats: '1',
+    timeout: '60',
+    stream: false,
+    temperature: '',
+    topP: '',
+    maxTokens: '',
+    topK: '',
+    reasoningEffort: '',
+    reasoningTokens: '',
+    enableThinking: false,
+    datasetArgs: '',
+    extraConfig: '',
+    sandboxEnabled: false,
+    sandboxEngine: 'docker',
+    sandboxUrl: '',
+    sandboxImage: '',
+    sandboxPool: '',
   }
 }
 
 /** Return a fresh performance form; sweeps are paired, not a Cartesian product. */
 export function createPerfDraft(): PerfDraft {
   return {
-    alias: '', parallel: '1', number: '10', rate: '', maxTokens: '512', minTokens: '', dataset: '',
-    datasetPath: '', datasetArgs: '', maxPromptLen: '', minPromptLen: '', tokenizerPath: '',
-    stream: true, multiTurn: false, minTurns: '1', maxTurns: '', extraArgs: '',
+    alias: '',
+    parallel: '1',
+    number: '10',
+    rate: '',
+    maxTokens: '512',
+    minTokens: '',
+    dataset: '',
+    datasetPath: '',
+    datasetArgs: '',
+    maxPromptLen: '',
+    minPromptLen: '',
+    tokenizerPath: '',
+    stream: true,
+    multiTurn: false,
+    minTurns: '1',
+    maxTurns: '',
+    extraArgs: '',
   }
 }
 
@@ -72,7 +103,11 @@ const EXTRA_KEYS = ['agent_config', 'judge', 'sandbox', 'generation_config', 'mo
 
 function objectJson(text: string, label: string): JsonObject {
   let value: unknown
-  try { value = JSON.parse(text) } catch { throw new Error(`${label} must be valid JSON.`) }
+  try {
+    value = JSON.parse(text)
+  } catch {
+    throw new Error(`${label} must be valid JSON.`)
+  }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be a JSON object.`)
   return value as JsonObject
 }
@@ -97,21 +132,26 @@ function numeric(text: string, label: string, min = -Infinity, max = Infinity, i
   if (!text.trim()) return undefined
   const value = Number(text)
   if (!Number.isFinite(value) || (integer && !Number.isSafeInteger(value)) || value < min || value > max) {
-    throw new Error(`${label} must be ${integer ? 'an integer' : 'a finite number'}${min !== -Infinity ? ` ≥ ${min}` : ''}${max !== Infinity ? ` and ≤ ${max}` : ''}.`)
+    throw new Error(
+      `${label} must be ${integer ? 'an integer' : 'a finite number'}${min !== -Infinity ? ` ≥ ${min}` : ''}${max !== Infinity ? ` and ≤ ${max}` : ''}.`,
+    )
   }
   return value
 }
 
 function positiveList(text: string, label: string): number[] {
-  const parts = text.split(',').map(part => part.trim())
-  if (parts.some(part => !/^\d+$/.test(part) || !Number.isSafeInteger(Number(part)) || Number(part) < 1)) {
+  const parts = text.split(',').map((part) => part.trim())
+  if (parts.some((part) => !/^\d+$/.test(part) || !Number.isSafeInteger(Number(part)) || Number(part) < 1)) {
     throw new Error(`${label} must be a comma-separated list of positive integers, without empty entries.`)
   }
   return parts.map(Number)
 }
 
 function evalPayload(draft: EvalDraft): JsonObject {
-  const datasets = draft.datasets.split(',').map(name => name.trim()).filter(Boolean)
+  const datasets = draft.datasets
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean)
   if (!datasets.length) throw new Error('Enter at least one evaluation dataset.')
   const payload: JsonObject = { datasets }
   if (draft.alias.trim()) payload.alias = draft.alias.trim()
@@ -159,7 +199,11 @@ function evalPayload(draft: EvalDraft): JsonObject {
     if (draft.sandboxEngine === 'docker') {
       if (draft.sandboxUrl.trim()) {
         let url: URL
-        try { url = new URL(draft.sandboxUrl.trim()) } catch { throw new Error('Sandbox URL must be an absolute HTTP(S) URL.') }
+        try {
+          url = new URL(draft.sandboxUrl.trim())
+        } catch {
+          throw new Error('Sandbox URL must be an absolute HTTP(S) URL.')
+        }
         if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Sandbox URL must use HTTP or HTTPS.')
         sandbox.manager_config = { base_url: draft.sandboxUrl.trim() }
       }
@@ -175,21 +219,25 @@ export function needsTokenizer(dataset: string, datasets: PerfDatasetEntry[]): b
   const name = dataset.trim()
   // The server states this per dataset. A saved form can still be submitted without the
   // catalogue, so fall back to the dataset families that have always needed a tokenizer.
-  return datasets.find(entry => entry.name === name)?.requires_tokenizer ?? /^(random|trie)/.test(name)
+  return datasets.find((entry) => entry.name === name)?.requires_tokenizer ?? /^(random|trie)/.test(name)
 }
 
 /** Which fields of the "Dataset path and options" section the selected dataset can use. */
-export function datasetFields(dataset: string, datasets: PerfDatasetEntry[]): { path: 'required' | 'optional' | 'unused'; args: boolean } {
+export function datasetFields(
+  dataset: string,
+  datasets: PerfDatasetEntry[],
+): { path: 'required' | 'optional' | 'unused'; args: boolean } {
   // The server states this per dataset. Without its catalogue nothing is hidden, so whatever
   // the form holds is still sent.
-  const listed = datasets.find(entry => entry.name === dataset.trim())
+  const listed = datasets.find((entry) => entry.name === dataset.trim())
   return { path: listed?.dataset_path_usage ?? 'optional', args: listed?.accepts_dataset_args ?? true }
 }
 
 function perfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[]): JsonObject {
   const parallel = positiveList(draft.parallel, 'Parallelism')
   const number = positiveList(draft.number, 'Request count')
-  if (parallel.length !== number.length) throw new Error('Parallelism and request count lists must have the same length.')
+  if (parallel.length !== number.length)
+    throw new Error('Parallelism and request count lists must have the same length.')
   const payload: JsonObject = { parallel, number, stream: draft.stream, multi_turn: draft.multiTurn }
   if (draft.alias.trim()) payload.alias = draft.alias.trim()
   for (const [field, key, label, min, integer] of [
@@ -211,7 +259,10 @@ function perfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[]): JsonObject
   if (Number(payload.min_prompt_length ?? 0) > Number(payload.max_prompt_length ?? 131072)) {
     throw new Error('Min prompt length cannot exceed max prompt length.')
   }
-  for (const [field, key] of [['dataset', 'dataset'], ['tokenizerPath', 'tokenizer_path']] as const) {
+  for (const [field, key] of [
+    ['dataset', 'dataset'],
+    ['tokenizerPath', 'tokenizer_path'],
+  ] as const) {
     if (draft[field].trim()) payload[key] = draft[field].trim()
   }
   if (draft.extraArgs.trim()) payload.extra_args = objectJson(draft.extraArgs, 'Extra request arguments')
@@ -219,16 +270,19 @@ function perfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[]): JsonObject
   // A dataset that cannot use a field must not be sent a value left in it by an earlier choice.
   const fields = datasetFields(dataset, datasets)
   if (fields.path !== 'unused' && draft.datasetPath.trim()) payload.dataset_path = draft.datasetPath.trim()
-  if (fields.args && draft.datasetArgs.trim()) payload.dataset_args = objectJson(draft.datasetArgs, 'Performance dataset arguments')
+  if (fields.args && draft.datasetArgs.trim())
+    payload.dataset_args = objectJson(draft.datasetArgs, 'Performance dataset arguments')
   if (needsTokenizer(dataset, datasets) && !draft.tokenizerPath.trim()) {
     throw new Error(`${dataset} requires a tokenizer path.`)
   }
-  if (dataset.endsWith('_multi_turn') && !draft.multiTurn) throw new Error('Enable multi-turn mode for a multi-turn dataset.')
+  if (dataset.endsWith('_multi_turn') && !draft.multiTurn)
+    throw new Error('Enable multi-turn mode for a multi-turn dataset.')
   if (draft.multiTurn) {
     const min = numeric(draft.minTurns, 'Min turns', 1, Infinity, true) ?? 1
     const max = numeric(draft.maxTurns, 'Max turns', 1, Infinity, true)
     if (max !== undefined && min > max) throw new Error('Min turns cannot exceed max turns.')
-    if (dataset === 'random_multi_turn' && max === undefined) throw new Error('Random multi-turn datasets require max turns.')
+    if (dataset === 'random_multi_turn' && max === undefined)
+      throw new Error('Random multi-turn datasets require max turns.')
     payload.min_turns = min
     if (max !== undefined) payload.max_turns = max
   }
@@ -236,7 +290,11 @@ function perfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[]): JsonObject
 }
 
 /** Validate all active fields, throwing the first descriptive error. */
-export function validateDraft(kind: TaskKind, draft: EvalDraft | PerfDraft, perfDatasets: PerfDatasetEntry[] = []): void {
+export function validateDraft(
+  kind: TaskKind,
+  draft: EvalDraft | PerfDraft,
+  perfDatasets: PerfDatasetEntry[] = [],
+): void {
   if (kind === 'eval') evalPayload(draft as EvalDraft)
   else perfPayload(draft as PerfDraft, perfDatasets)
 }

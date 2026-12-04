@@ -23,11 +23,16 @@ function series(rows: Row[], column: string, name: string, color: string): Serie
 
 /** The chart cards of the Percentiles section, in the order they are shown. */
 export function percentileCharts(rows: Row[], inputOnly: boolean): ChartDef[] {
-  const x: ChartSpec['x'] = { label: 'Percentile', ticks: rows.map(row => String(row[LEVELS] ?? '')) }
+  const x: ChartSpec['x'] = { label: 'Percentile', ticks: rows.map((row) => String(row[LEVELS] ?? '')) }
   const charts: ChartDef[] = []
 
   const latency = series(rows, 'Latency (s)', 'Latency', CHART_COLORS.latency)
-  if (latency) charts.push({ id: 'percentile_latency', title: 'Latency percentiles', spec: { x, panels: [{ left: 'Latency (s)', series: [latency] }] } })
+  if (latency)
+    charts.push({
+      id: 'percentile_latency',
+      title: 'Latency percentiles',
+      spec: { x, panels: [{ left: 'Latency (s)', series: [latency] }] },
+    })
 
   if (!inputOnly) {
     // The same arrangement as the time charts over requests: TTFT is far larger than the
@@ -39,7 +44,12 @@ export function percentileCharts(rows: Row[], inputOnly: boolean): ChartDef[] {
       onRight(series(rows, 'TPOT (ms)', 'TPOT', CHART_COLORS.yellow)),
       onRight(series(rows, 'ITL (ms)', 'ITL', CHART_COLORS.purple)),
     ].filter((item): item is Series => item !== undefined)
-    if (timing.length) charts.push({ id: 'percentile_token', title: 'TTFT / TPOT / ITL percentiles', spec: { x, panels: [{ left: TTFT_AXIS, right: TOKEN_TIME_AXIS, series: timing }] } })
+    if (timing.length)
+      charts.push({
+        id: 'percentile_token',
+        title: 'TTFT / TPOT / ITL percentiles',
+        spec: { x, panels: [{ left: TTFT_AXIS, right: TOKEN_TIME_AXIS, series: timing }] },
+      })
   }
   return charts
 }

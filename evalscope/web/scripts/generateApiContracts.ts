@@ -18,11 +18,11 @@ const schemaPath = resolve(tempRoot, 'contracts.schema.json')
 const typesPath = resolve(tempRoot, 'contracts.ts')
 
 function generateSchema(): void {
-  execFileSync(process.env.PYTHON || 'python', [
-    resolve(repoRoot, 'scripts/generate_web_api_contracts.py'),
-    '--output',
-    schemaPath,
-  ], { cwd: repoRoot, stdio: 'inherit' })
+  execFileSync(
+    process.env.PYTHON || 'python',
+    [resolve(repoRoot, 'scripts/generate_web_api_contracts.py'), '--output', schemaPath],
+    { cwd: repoRoot, stdio: 'inherit' },
+  )
 }
 
 async function generateTypes(): Promise<void> {

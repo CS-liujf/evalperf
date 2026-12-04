@@ -1,7 +1,8 @@
 <script lang="ts" setup>
+import { NButton, NResult } from 'naive-ui'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { NResult, NButton } from 'naive-ui'
+
 const route = useRoute()
 const title = computed(() => (typeof route.meta.title === 'string' ? route.meta.title : ''))
 </script>

@@ -4,6 +4,7 @@ import 'vfonts/FiraSans.css'
 import 'vfonts/FiraCode.css'
 import App from './App.vue'
 import './style.css'
+
 const router = createRouter({
   history: createWebHistory(),
   routes: [

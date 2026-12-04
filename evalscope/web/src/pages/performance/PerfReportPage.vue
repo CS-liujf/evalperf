@@ -1,10 +1,31 @@
 <script lang="ts" setup>
-import { computed, h, ref, watch, onBeforeUnmount } from 'vue'
+import {
+  NAlert,
+  NButton,
+  NCard,
+  NCollapse,
+  NCollapseItem,
+  NDescriptions,
+  NDescriptionsItem,
+  NEmpty,
+  NFlex,
+  NPagination,
+  NSelect,
+  NSpin,
+  NStatistic,
+  NTabPane,
+  NTabs,
+} from 'naive-ui'
+import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NAlert, NButton, NCard, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem, NEmpty, NFlex, NPagination, NSelect, NSpin, NStatistic, NTabPane, NTabs } from 'naive-ui'
 import { api, format } from '../../api/client'
-import { rootPath } from '../../state'
-import type { PerfDetailResponse, PerfRunsListResponse, PerfRunItem, PerfRequestMetricsResponse, PerfRequestsResponse } from '../../api/generated/contracts'
+import type {
+  PerfDetailResponse,
+  PerfRequestMetricsResponse,
+  PerfRequestsResponse,
+  PerfRunItem,
+  PerfRunsListResponse,
+} from '../../api/generated/contracts'
 import ChartCard from '../../charts/ChartCard.vue'
 import DataGrid from '../../components/DataGrid.vue'
 import PerfChart from '../../components/PerfChart.vue'
@@ -12,10 +33,12 @@ import RequestConversation from '../../components/RequestConversation.vue'
 import { percentileCharts as describePercentileCharts } from '../../domain/perf/percentileCharts'
 import { resolveProvider } from '../../domain/perf/providerResolution'
 import { requestCharts as describeRequestCharts } from '../../domain/perf/requestCharts'
+import { rootPath } from '../../state'
+
 const route = useRoute()
 const router = useRouter()
-const root = computed(() => typeof route.query.root_path === 'string' ? route.query.root_path : rootPath.value)
-const path = computed(() => typeof route.query.path === 'string' ? route.query.path : '')
+const root = computed(() => (typeof route.query.root_path === 'string' ? route.query.root_path : rootPath.value))
+const path = computed(() => (typeof route.query.path === 'string' ? route.query.path : ''))
 const detail = ref<PerfDetailResponse>()
 const runs = ref<PerfRunItem[]>([])
 const selected = ref('')
@@ -30,18 +53,32 @@ const page = ref(1)
 const pageSize = ref(50)
 let detailController: AbortController | undefined
 let requestController: AbortController | undefined
-const run = computed(() => runs.value.find(r => r.dir_name === selected.value))
+const run = computed(() => runs.value.find((r) => r.dir_name === selected.value))
 // Identity fields shown in the header descriptions block.
 const IDENTITY_KEYS = ['Model Name', 'Provider', 'Protocol', 'Endpoint', 'API URL', 'API Host']
 const identity = computed(() => resolveProvider(detail.value ?? {}))
 const endpoint = computed(() => readEndpoint(detail.value?.basic_info))
 // Overview card shows the remaining basic_info entries only (no duplication with the header).
-const overviewBasicInfo = computed(() => Object.entries(detail.value?.basic_info || {}).filter(([key]) => !IDENTITY_KEYS.includes(key)))
-const inputOnly = computed(() => detail.value?.is_embedding || ['systemone', 'autotrust'].includes(detail.value?.api_type || ''))
-const percentileColumns = computed(() => (run.value?.percentile_columns || []).filter(c => !inputOnly.value || !/TTFT|TPOT|ITL/i.test(c)))
-const percentileRows = computed(() => (run.value?.percentile_rows || []).map(row => Object.fromEntries((run.value?.percentile_columns || []).map((c, i) => [c, row[i]]))))
+const overviewBasicInfo = computed(() =>
+  Object.entries(detail.value?.basic_info || {}).filter(([key]) => !IDENTITY_KEYS.includes(key)),
+)
+const inputOnly = computed(
+  () => detail.value?.is_embedding || ['systemone', 'autotrust'].includes(detail.value?.api_type || ''),
+)
+const percentileColumns = computed(() =>
+  (run.value?.percentile_columns || []).filter((c) => !inputOnly.value || !/TTFT|TPOT|ITL/i.test(c)),
+)
+const percentileRows = computed(() =>
+  (run.value?.percentile_rows || []).map((row) =>
+    Object.fromEntries((run.value?.percentile_columns || []).map((c, i) => [c, row[i]])),
+  ),
+)
 // Rename the backend's '#' column to 'Index' for display and export.
-const requestColumns = computed(() => (requests.value?.columns || []).map(c => (c === '#' ? 'Index' : c)).filter(c => !inputOnly.value || !/TTFT|TPOT|ITL/i.test(c)))
+const requestColumns = computed(() =>
+  (requests.value?.columns || [])
+    .map((c) => (c === '#' ? 'Index' : c))
+    .filter((c) => !inputOnly.value || !/TTFT|TPOT|ITL/i.test(c)),
+)
 const summaryTable = ref<{ exportCsv: () => void } | null>(null)
 function exportSummary() {
   summaryTable.value?.exportCsv()
@@ -50,62 +87,164 @@ const requestsTable = ref<{ exportCsv: () => void } | null>(null)
 function exportRequests() {
   requestsTable.value?.exportCsv()
 }
-const requestRows = computed(() => (requests.value?.rows || []).map(row => ({ ...row, Index: row['#'] })))
+const requestRows = computed(() => (requests.value?.rows || []).map((row) => ({ ...row, Index: row['#'] })))
 // What an expanded request row shows: its conversation, loaded when the row is opened.
 // The row's database id is used rather than its position, which changes with the status filter.
 function expandRequest(row: Record<string, unknown>) {
   return h(RequestConversation, { root: root.value, path: path.value, run: selected.value, rowId: Number(row._rowid) })
 }
-const summaryColumns = computed(() => detail.value?.summary_columns.map(c => c.label) || [])
-const summaryRows = computed(() => detail.value?.summary_rows.map(row => Object.fromEntries(detail.value!.summary_columns.map(c => [c.label, row.values[c.key]]))) || [])
+const summaryColumns = computed(() => detail.value?.summary_columns.map((c) => c.label) || [])
+const summaryRows = computed(
+  () =>
+    detail.value?.summary_rows.map((row) =>
+      Object.fromEntries(detail.value!.summary_columns.map((c) => [c.label, row.values[c.key]])),
+    ) || [],
+)
 // The request charts are drawn on the page from every request of the run; the table is paged.
 const metrics = ref<PerfRequestMetricsResponse>()
 const metricsError = ref('')
 const loadingMetrics = ref(false)
 let metricsController: AbortController | undefined
-const requestCharts = computed(() => describeRequestCharts(metrics.value?.requests, { inputOnly: inputOnly.value, hasCachedTokens: metrics.value?.has_cached_tokens ?? false }))
+const requestCharts = computed(() =>
+  describeRequestCharts(metrics.value?.requests, {
+    inputOnly: inputOnly.value,
+    hasCachedTokens: metrics.value?.has_cached_tokens ?? false,
+  }),
+)
 const percentileCharts = computed(() => describePercentileCharts(percentileRows.value, inputOnly.value))
 async function loadMetrics() {
   metricsController?.abort()
   if (!selected.value) return
-  const current = new AbortController(); metricsController = current
-  loadingMetrics.value = true; metricsError.value = ''
-  try { metrics.value = await api<PerfRequestMetricsResponse>('/api/v1/perf/request-metrics', { root_path: root.value, path: path.value, run: selected.value }, current.signal) }
-  catch (e) { if (!current.signal.aborted) { metrics.value = undefined; metricsError.value = e instanceof Error ? e.message : String(e) } }
-  finally { if (!current.signal.aborted) loadingMetrics.value = false }
-}
-const sweepCharts = computed(() => [{ id: 'latency', title: 'Latency' }, { id: 'rps', title: 'Request throughput' }, { id: 'throughput', title: 'Token throughput' }, { id: 'success', title: 'Success rate' }, ...(!inputOnly.value ? [{ id: 'ttft', title: 'TTFT' }, { id: 'tpot', title: 'TPOT' }] : [])])
-async function load() {
-  detailController?.abort(); requestController?.abort()
-  const current = new AbortController(); detailController = current
-  loading.value = true; error.value = ''; detail.value = undefined; runs.value = []; selected.value = ''; requests.value = undefined; metrics.value = undefined
-  if (!path.value) { error.value = 'The URL is missing the path parameter'; loading.value = false; return }
+  const current = new AbortController()
+  metricsController = current
+  loadingMetrics.value = true
+  metricsError.value = ''
   try {
-    const [d, r] = await Promise.all([api<PerfDetailResponse>('/api/v1/perf/detail', { root_path: root.value, path: path.value }, current.signal), api<PerfRunsListResponse>('/api/v1/perf/runs', { root_path: root.value, path: path.value }, current.signal)])
+    metrics.value = await api<PerfRequestMetricsResponse>(
+      '/api/v1/perf/request-metrics',
+      { root_path: root.value, path: path.value, run: selected.value },
+      current.signal,
+    )
+  } catch (e) {
+    if (!current.signal.aborted) {
+      metrics.value = undefined
+      metricsError.value = e instanceof Error ? e.message : String(e)
+    }
+  } finally {
+    if (!current.signal.aborted) loadingMetrics.value = false
+  }
+}
+const sweepCharts = computed(() => [
+  { id: 'latency', title: 'Latency' },
+  { id: 'rps', title: 'Request throughput' },
+  { id: 'throughput', title: 'Token throughput' },
+  { id: 'success', title: 'Success rate' },
+  ...(!inputOnly.value
+    ? [
+        { id: 'ttft', title: 'TTFT' },
+        { id: 'tpot', title: 'TPOT' },
+      ]
+    : []),
+])
+async function load() {
+  detailController?.abort()
+  requestController?.abort()
+  const current = new AbortController()
+  detailController = current
+  loading.value = true
+  error.value = ''
+  detail.value = undefined
+  runs.value = []
+  selected.value = ''
+  requests.value = undefined
+  metrics.value = undefined
+  if (!path.value) {
+    error.value = 'The URL is missing the path parameter'
+    loading.value = false
+    return
+  }
+  try {
+    const [d, r] = await Promise.all([
+      api<PerfDetailResponse>('/api/v1/perf/detail', { root_path: root.value, path: path.value }, current.signal),
+      api<PerfRunsListResponse>('/api/v1/perf/runs', { root_path: root.value, path: path.value }, current.signal),
+    ])
     if (current.signal.aborted) return
-    detail.value = d; runs.value = r.runs; tab.value = d.num_runs > 1 ? 'overview' : 'runs'; selected.value = r.runs[0]?.dir_name || ''
-  } catch (e) { if (!current.signal.aborted) error.value = e instanceof Error ? e.message : String(e) }
-  finally { if (!current.signal.aborted) loading.value = false }
+    detail.value = d
+    runs.value = r.runs
+    tab.value = d.num_runs > 1 ? 'overview' : 'runs'
+    selected.value = r.runs[0]?.dir_name || ''
+  } catch (e) {
+    if (!current.signal.aborted) error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (!current.signal.aborted) loading.value = false
+  }
 }
 async function loadRequests() {
   requestController?.abort()
   if (!selected.value) return
-  const current = new AbortController(); requestController = current
-  loadingRequests.value = true; requestError.value = ''
-  try { requests.value = await api<PerfRequestsResponse>('/api/v1/perf/requests', { root_path: root.value, path: path.value, run: selected.value, status: status.value === 'all' ? undefined : status.value, page: page.value, page_size: pageSize.value }, current.signal) }
-  catch (e) { if (!current.signal.aborted) { requests.value = undefined; requestError.value = e instanceof Error ? e.message : String(e) } }
-  finally { if (!current.signal.aborted) loadingRequests.value = false }
+  const current = new AbortController()
+  requestController = current
+  loadingRequests.value = true
+  requestError.value = ''
+  try {
+    requests.value = await api<PerfRequestsResponse>(
+      '/api/v1/perf/requests',
+      {
+        root_path: root.value,
+        path: path.value,
+        run: selected.value,
+        status: status.value === 'all' ? undefined : status.value,
+        page: page.value,
+        page_size: pageSize.value,
+      },
+      current.signal,
+    )
+  } catch (e) {
+    if (!current.signal.aborted) {
+      requests.value = undefined
+      requestError.value = e instanceof Error ? e.message : String(e)
+    }
+  } finally {
+    if (!current.signal.aborted) loadingRequests.value = false
+  }
 }
-watch(() => [root.value, path.value], () => { void load() }, { immediate: true })
-watch(selected, () => { page.value = 1; status.value = 'all'; requests.value = undefined; metrics.value = undefined; void loadRequests(); void loadMetrics() })
-watch([page, status, pageSize], () => { void loadRequests() })
-function changeStatus(value: string) { page.value = 1; status.value = value }
-function changeSize(value: number) { page.value = 1; pageSize.value = value }
+watch(
+  () => [root.value, path.value],
+  () => {
+    void load()
+  },
+  { immediate: true },
+)
+watch(selected, () => {
+  page.value = 1
+  status.value = 'all'
+  requests.value = undefined
+  metrics.value = undefined
+  void loadRequests()
+  void loadMetrics()
+})
+watch([page, status, pageSize], () => {
+  void loadRequests()
+})
+function changeStatus(value: string) {
+  page.value = 1
+  status.value = value
+}
+function changeSize(value: number) {
+  page.value = 1
+  pageSize.value = value
+}
 function readEndpoint(info?: Record<string, string> | null): string {
-  return info?.['Endpoint']?.trim() || info?.['API Host']?.trim() || '—'
+  return info?.Endpoint?.trim() || info?.['API Host']?.trim() || '—'
 }
-function back() { router.push({ path: '/performance', query: { root_path: root.value } }) }
-onBeforeUnmount(() => { detailController?.abort(); requestController?.abort(); metricsController?.abort() })
+function back() {
+  router.push({ path: '/performance', query: { root_path: root.value } })
+}
+onBeforeUnmount(() => {
+  detailController?.abort()
+  requestController?.abort()
+  metricsController?.abort()
+})
 </script>
 <template>
   <n-button text class="back-link" @click="back">← Performance reports</n-button>

@@ -1,18 +1,45 @@
 <script lang="tsx" setup>
+import {
+  type DataTableColumns,
+  NAlert,
+  NButton,
+  NCard,
+  NDescriptions,
+  NDescriptionsItem,
+  NDivider,
+  NEmpty,
+  NFlex,
+  NPagination,
+  NSelect,
+  NSpin,
+  NStatistic,
+  NTabPane,
+  NTabs,
+} from 'naive-ui'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NAlert, NButton, NCard, NDescriptions, NDescriptionsItem, NDivider, NEmpty, NFlex, NPagination, NSelect, NSpin, NStatistic, NTabPane, NTabs, type DataTableColumns } from 'naive-ui'
-import type { AnalysisResponse, ChatMessage, DataFrameResponse, PredictionsResponse, PredictionRow, ReportData, ReportMetric } from '../../api/generated/contracts'
 import { api } from '../../api/client'
-import { rootPath, dark } from '../../state'
-import { formatScore, metricKey, metricLabel } from '../../domain/report/metricFormat'
-import { loadReport, reportPath, type ReportRef } from './reportApi'
-import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
+import type {
+  AnalysisResponse,
+  DataFrameResponse,
+  PredictionRow,
+  PredictionsResponse,
+  ReportData,
+  ReportMetric,
+} from '../../api/generated/contracts'
 import DataGrid from '../../components/DataGrid.vue'
+import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
+import { formatScore, metricKey, metricLabel } from '../../domain/report/metricFormat'
+import { dark, rootPath } from '../../state'
+import { loadReport, type ReportRef, reportPath } from './reportApi'
+
 const route = useRoute()
 const router = useRouter()
-const root = computed(() => typeof route.query.root_path === 'string' ? route.query.root_path : rootPath.value)
-const reportRef = computed<ReportRef>(() => ({ runId: String(route.params.runId ?? ''), modelId: decodeURIComponent(String(route.params.modelId ?? '')) }))
+const root = computed(() => (typeof route.query.root_path === 'string' ? route.query.root_path : rootPath.value))
+const reportRef = computed<ReportRef>(() => ({
+  runId: String(route.params.runId ?? ''),
+  modelId: decodeURIComponent(String(route.params.modelId ?? '')),
+}))
 
 const reportList = ref<ReportData[]>([])
 const datasets = ref<string[]>([])
@@ -37,33 +64,46 @@ const PRED_PAGE_SIZE_OPTIONS = [20, 50, 100]
 let controller: AbortController | undefined
 let detailController: AbortController | undefined
 
-const datasetLabel = (name: string) => reportList.value.find(r => r.dataset_name === name)?.dataset_pretty_name?.trim() || name
-const datasetOptions = computed(() => datasets.value.map(name => ({ label: datasetLabel(name), value: name })))
-const activeReport = computed(() => reportList.value.find(r => r.dataset_name === dataset.value))
+const datasetLabel = (name: string) =>
+  reportList.value.find((r) => r.dataset_name === name)?.dataset_pretty_name?.trim() || name
+const datasetOptions = computed(() => datasets.value.map((name) => ({ label: datasetLabel(name), value: name })))
+const activeReport = computed(() => reportList.value.find((r) => r.dataset_name === dataset.value))
 function primaryMetricOf(report?: ReportData): ReportMetric | null {
   if (!report?.primary_metric_identity) return null
-  return report.metrics.find(m => metricKey(m.identity) === metricKey(report.primary_metric_identity!)) ?? null
+  return report.metrics.find((m) => metricKey(m.identity) === metricKey(report.primary_metric_identity!)) ?? null
 }
 const primary = computed(() => primaryMetricOf(activeReport.value))
-const totalSamples = computed(() => reportList.value.reduce((sum, r) => sum + (primaryMetricOf(r)?.categories.reduce((s, c) => s + c.num, 0) ?? 0), 0))
+const totalSamples = computed(() =>
+  reportList.value.reduce((sum, r) => sum + (primaryMetricOf(r)?.categories.reduce((s, c) => s + c.num, 0) ?? 0), 0),
+)
 // Scores across datasets, for the best / worst statistics on multi-dataset runs.
-const datasetScores = computed(() => reportList.value
-  .map(r => ({ name: datasetLabel(r.dataset_name), metric: primaryMetricOf(r) }))
-  .filter(entry => entry.metric && entry.metric.score !== null)
-  .sort((a, b) => (b.metric!.score ?? 0) - (a.metric!.score ?? 0)))
+const datasetScores = computed(() =>
+  reportList.value
+    .map((r) => ({ name: datasetLabel(r.dataset_name), metric: primaryMetricOf(r) }))
+    .filter((entry) => entry.metric && entry.metric.score !== null)
+    .sort((a, b) => (b.metric!.score ?? 0) - (a.metric!.score ?? 0)),
+)
 const higherIsBetter = computed(() => primary.value?.semantics.direction !== 'lower_is_better')
-const best = computed(() => datasetScores.value.length && higherIsBetter.value ? datasetScores.value[0] : [...datasetScores.value].reverse()[0])
-const worst = computed(() => datasetScores.value.length && higherIsBetter.value ? [...datasetScores.value].reverse()[0] : datasetScores.value[0])
+const best = computed(() =>
+  datasetScores.value.length && higherIsBetter.value ? datasetScores.value[0] : [...datasetScores.value].reverse()[0],
+)
+const worst = computed(() =>
+  datasetScores.value.length && higherIsBetter.value ? [...datasetScores.value].reverse()[0] : datasetScores.value[0],
+)
 
-const metricRows = computed(() => (activeReport.value?.metrics ?? []).map(metric => ({
-  Metric: metricLabel(metric.identity.name, metric.semantics),
-  Score: formatScore(metric.score, metric.semantics),
-  Correct: metric.num_correct ?? '—',
-  Samples: metric.num,
-  'Macro score': formatScore(metric.macro_score, metric.semantics),
-})))
+const metricRows = computed(() =>
+  (activeReport.value?.metrics ?? []).map((metric) => ({
+    Metric: metricLabel(metric.identity.name, metric.semantics),
+    Score: formatScore(metric.score, metric.semantics),
+    Correct: metric.num_correct ?? '—',
+    Samples: metric.num,
+    'Macro score': formatScore(metric.macro_score, metric.semantics),
+  })),
+)
 const descriptionEl = ref<HTMLDivElement>()
-const configEntries = computed(() => Object.entries(taskConfig.value).filter(([, v]) => v !== null && v !== undefined && v !== ''))
+const configEntries = computed(() =>
+  Object.entries(taskConfig.value).filter(([, v]) => v !== null && v !== undefined && v !== ''),
+)
 
 async function load() {
   controller?.abort()
@@ -98,7 +138,12 @@ async function renderDescription() {
 }
 async function loadDetails() {
   // Subset table + analysis text depend on the selected dataset only.
-  if (!dataset.value) { subsetColumns.value = []; subsetRows.value = []; analysis.value = ''; return }
+  if (!dataset.value) {
+    subsetColumns.value = []
+    subsetRows.value = []
+    analysis.value = ''
+    return
+  }
   detailController?.abort()
   const current = new AbortController()
   detailController = current
@@ -106,8 +151,16 @@ async function loadDetails() {
   detailError.value = ''
   try {
     const [frame, text] = await Promise.all([
-      api<DataFrameResponse>(`${reportPath(reportRef.value)}/table`, { root_path: root.value, view: 'dataset', dataset_name: dataset.value }, current.signal),
-      api<AnalysisResponse>(`${reportPath(reportRef.value)}/analysis`, { root_path: root.value, dataset_name: dataset.value }, current.signal).catch(() => ({ analysis: '' })),
+      api<DataFrameResponse>(
+        `${reportPath(reportRef.value)}/table`,
+        { root_path: root.value, view: 'dataset', dataset_name: dataset.value },
+        current.signal,
+      ),
+      api<AnalysisResponse>(
+        `${reportPath(reportRef.value)}/analysis`,
+        { root_path: root.value, dataset_name: dataset.value },
+        current.signal,
+      ).catch(() => ({ analysis: '' })),
     ])
     if (current.signal.aborted) return
     subsetColumns.value = frame.columns
@@ -122,18 +175,6 @@ async function loadDetails() {
     if (!current.signal.aborted) detailLoading.value = false
   }
 }
-const subsetHref = (row: Record<string, unknown>) => {
-  // The dataset frame exposes a subset column under either name depending on the adapter.
-  const subset = (row.Subset ?? row.subset ?? '') as string
-  return subset || ''
-}
-function openSubset(row: Record<string, unknown>) {
-  const subset = subsetHref(row)
-  if (!subset) return
-  tab.value = 'predictions'
-  void loadPredictions()
-}
-
 async function loadPredictions() {
   detailController?.abort()
   if (!dataset.value) return
@@ -142,22 +183,28 @@ async function loadPredictions() {
   predLoading.value = true
   predError.value = ''
   try {
-    const data = await api<PredictionsResponse>(`${reportPath(reportRef.value)}/predictions`, { root_path: root.value, dataset_name: dataset.value }, current.signal)
+    const data = await api<PredictionsResponse>(
+      `${reportPath(reportRef.value)}/predictions`,
+      { root_path: root.value, dataset_name: dataset.value },
+      current.signal,
+    )
     if (current.signal.aborted) return
     predictions.value = data.predictions ?? []
     predTotal.value = predictions.value.length
     if ((predPage.value - 1) * predPageSize.value >= predTotal.value) predPage.value = 1
   } catch (e) {
-    if (!current.signal.aborted) { predictions.value = []; predTotal.value = 0; predError.value = e instanceof Error ? e.message : String(e) }
+    if (!current.signal.aborted) {
+      predictions.value = []
+      predTotal.value = 0
+      predError.value = e instanceof Error ? e.message : String(e)
+    }
   } finally {
     if (!current.signal.aborted) predLoading.value = false
   }
 }
-const pagedPredictions = computed(() => predictions.value.slice((predPage.value - 1) * predPageSize.value, predPage.value * predPageSize.value))
-function messageText(message: ChatMessage): string {
-  if (typeof message.content === 'string') return message.content
-  return (message.content ?? []).map(block => block.text ?? block.reasoning ?? '').filter(Boolean).join('\n')
-}
+const pagedPredictions = computed(() =>
+  predictions.value.slice((predPage.value - 1) * predPageSize.value, predPage.value * predPageSize.value),
+)
 function predictionMainScore(row: PredictionRow): string {
   const name = row.Score?.main_score_name
   const value = name ? row.Score?.value?.[name] : undefined
@@ -167,18 +214,49 @@ function predictionMainScore(row: PredictionRow): string {
 }
 const predictionColumns = computed<DataTableColumns<PredictionRow>>(() => [
   { title: 'Index', key: 'Index', width: 90, align: 'center' },
-  { title: 'Score', key: 'score', width: 120, align: 'center', render: row => <span class="score">{predictionMainScore(row)}</span> },
-  { title: 'Prediction', key: 'Pred', minWidth: 260, render: row => <pre class="cell-pre">{row.Pred}</pre> },
-  { title: 'Gold', key: 'Gold', minWidth: 200, render: row => <pre class="cell-pre">{Array.isArray(row.Gold) ? row.Gold.join('\n') : row.Gold}</pre> },
-  { title: 'Input', key: 'Input', minWidth: 320, render: row => <pre class="cell-pre">{row.Input}</pre> },
+  {
+    title: 'Score',
+    key: 'score',
+    width: 120,
+    align: 'center',
+    render: (row) => <span class="score">{predictionMainScore(row)}</span>,
+  },
+  { title: 'Prediction', key: 'Pred', minWidth: 260, render: (row) => <pre class="cell-pre">{row.Pred}</pre> },
+  {
+    title: 'Gold',
+    key: 'Gold',
+    minWidth: 200,
+    render: (row) => <pre class="cell-pre">{Array.isArray(row.Gold) ? row.Gold.join('\n') : row.Gold}</pre>,
+  },
+  { title: 'Input', key: 'Input', minWidth: 320, render: (row) => <pre class="cell-pre">{row.Input}</pre> },
 ])
 const back = () => router.push({ path: '/reports', query: { root_path: root.value } })
 
-watch([root, reportRef], () => { tab.value = 'overview'; dataset.value = ''; void load() }, { immediate: true })
-watch(dataset, () => { predPage.value = 1; predictions.value = []; void loadDetails() })
-watch(tab, value => { if (value === 'predictions') void loadPredictions() })
-watch(dark, () => { void renderAnalysis(); void renderDescription() })
-onBeforeUnmount(() => { controller?.abort(); detailController?.abort() })
+watch(
+  [root, reportRef],
+  () => {
+    tab.value = 'overview'
+    dataset.value = ''
+    void load()
+  },
+  { immediate: true },
+)
+watch(dataset, () => {
+  predPage.value = 1
+  predictions.value = []
+  void loadDetails()
+})
+watch(tab, (value) => {
+  if (value === 'predictions') void loadPredictions()
+})
+watch(dark, () => {
+  void renderAnalysis()
+  void renderDescription()
+})
+onBeforeUnmount(() => {
+  controller?.abort()
+  detailController?.abort()
+})
 </script>
 <template>
   <n-button text class="back-link" @click="back">← Evaluation reports</n-button>

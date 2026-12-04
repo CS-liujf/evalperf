@@ -1,5 +1,5 @@
-import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import path from 'path'
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
 import type { Plugin } from 'vite'
 
 /**
@@ -34,9 +34,11 @@ function localizeVditor(): Plugin {
       // Vite only auto-restarts on vite.config.ts changes, not on files the
       // config imports — watch ourselves and restart when this file changes.
       server.watcher.add(__filename)
-      server.watcher.on('change', file => {
+      server.watcher.on('change', (file) => {
         if (file === __filename) {
-          server.config.logger.info('  [localize-vditor] plugin source changed, restarting dev server...', { timestamp: true })
+          server.config.logger.info('  [localize-vditor] plugin source changed, restarting dev server...', {
+            timestamp: true,
+          })
           void server.restart()
         }
       })
@@ -50,9 +52,11 @@ function localizeVditor(): Plugin {
       for (const dir of ['css', 'images', 'js/icons', 'js/i18n', 'js/lute', 'js/highlight.js', 'js/katex']) {
         const abs = path.join(dist, dir)
         if (!existsSync(abs)) continue
-        for (const { name, file } of walk(abs, dir)) this.emitFile({ type: 'asset', fileName: name, source: readFileSync(file) })
+        for (const { name, file } of walk(abs, dir))
+          this.emitFile({ type: 'asset', fileName: name, source: readFileSync(file) })
       }
     },
   }
 }
+
 export { localizeVditor }

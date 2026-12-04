@@ -1,10 +1,27 @@
 <script lang="tsx" setup>
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import {
+  type DataTableColumns,
+  NAlert,
+  NButton,
+  NCard,
+  NDataTable,
+  NDivider,
+  NEmpty,
+  NFlex,
+  NInput,
+  NNumberAnimation,
+  NSpace,
+  NStatistic,
+  NTag,
+  useDialog,
+  useMessage,
+} from 'naive-ui'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NAlert, NButton, NCard, NDataTable, NDivider, NEmpty, NFlex, NInput, NNumberAnimation, NSpace, NStatistic, NTag, useDialog, useMessage, type DataTableColumns } from 'naive-ui'
 import { api, format } from '../../api/client'
-import { rootPath } from '../../state'
 import type { ListPerfRunsResponse, PerfRunSummary } from '../../api/generated/contracts'
+import { rootPath } from '../../state'
+
 const route = useRoute()
 const router = useRouter()
 const dialog = useDialog()
@@ -19,10 +36,18 @@ const error = ref('')
 let controller: AbortController | undefined
 const filtered = computed(() => {
   const q = search.value.toLowerCase().trim()
-  return runs.value.filter(run => !q || [run.model, run.alias, run.path, run.dataset, run.api_type, run.api_host, run.provider, run.protocol].some(v => v?.toLowerCase().includes(q)))
+  return runs.value.filter(
+    (run) =>
+      !q ||
+      [run.model, run.alias, run.path, run.dataset, run.api_type, run.api_host, run.provider, run.protocol].some((v) =>
+        v?.toLowerCase().includes(q),
+      ),
+  )
 })
 const totalRequests = computed(() => runs.value.reduce((n, r) => n + r.total_requests, 0))
-function open(run: PerfRunSummary) { router.push({ path: '/perf-report', query: { path: run.path, root_path: rootPath.value } }) }
+function open(run: PerfRunSummary) {
+  router.push({ path: '/perf-report', query: { path: run.path, root_path: rootPath.value } })
+}
 const columns: DataTableColumns<PerfRunSummary> = [
   { type: 'selection' },
   {
@@ -30,7 +55,7 @@ const columns: DataTableColumns<PerfRunSummary> = [
     key: 'model',
     minWidth: 270,
     align: 'center',
-    render: row => (
+    render: (row) => (
       <NFlex vertical align="center" size={4}>
         <span class="model-name">{row.alias || row.model || row.dataset}</span>
         <span class="table-caption">{row.path}</span>
@@ -43,31 +68,64 @@ const columns: DataTableColumns<PerfRunSummary> = [
     key: 'api_type',
     width: 80,
     align: 'center',
-    render: row => (
+    render: (row) => (
       <NTag size="small" bordered={false}>
         {row.api_type}
       </NTag>
     ),
   },
-  { title: 'Endpoint', key: 'api_host', minWidth: 165, align: 'center', ellipsis: { tooltip: true }, render: row => row.api_host || '—' },
-  { title: 'Requests', key: 'total_requests', width: 110, align: 'center', render: row => format(row.total_requests, 0) },
-  { title: 'Success', key: 'success_rate', width: 105, align: 'center', render: row => `${format(row.success_rate, 1)}%` },
-  { title: 'Best RPS', key: 'best_rps', width: 110, align: 'center', sorter: (a: PerfRunSummary, b: PerfRunSummary) => a.best_rps - b.best_rps, render: row => format(row.best_rps, 3) },
-  { title: 'Latency (s)', key: 'best_latency', width: 115, align: 'center', sorter: (a: PerfRunSummary, b: PerfRunSummary) => a.best_latency - b.best_latency, render: row => format(row.best_latency, 3) },
+  {
+    title: 'Endpoint',
+    key: 'api_host',
+    minWidth: 165,
+    align: 'center',
+    ellipsis: { tooltip: true },
+    render: (row) => row.api_host || '—',
+  },
+  {
+    title: 'Requests',
+    key: 'total_requests',
+    width: 110,
+    align: 'center',
+    render: (row) => format(row.total_requests, 0),
+  },
+  {
+    title: 'Success',
+    key: 'success_rate',
+    width: 105,
+    align: 'center',
+    render: (row) => `${format(row.success_rate, 1)}%`,
+  },
+  {
+    title: 'Best RPS',
+    key: 'best_rps',
+    width: 110,
+    align: 'center',
+    sorter: (a: PerfRunSummary, b: PerfRunSummary) => a.best_rps - b.best_rps,
+    render: (row) => format(row.best_rps, 3),
+  },
+  {
+    title: 'Latency (s)',
+    key: 'best_latency',
+    width: 115,
+    align: 'center',
+    sorter: (a: PerfRunSummary, b: PerfRunSummary) => a.best_latency - b.best_latency,
+    render: (row) => format(row.best_latency, 3),
+  },
   {
     title: 'Created',
     key: 'timestamp',
     minWidth: 165,
     align: 'center',
     sorter: (a: PerfRunSummary, b: PerfRunSummary) => a.timestamp.localeCompare(b.timestamp),
-    render: row => {
+    render: (row) => {
       // A run started from the Tasks page records its start with microseconds; a command-line run
       // does not. Show whole seconds either way.
       const [date = '—', time = ''] = (row.timestamp || '').split('T')
       return (
         <NFlex vertical align="center" size={2}>
           <span>{date}</span>
-          <span>{ time.slice(0, 8) }</span>
+          <span>{time.slice(0, 8)}</span>
         </NFlex>
       )
     },
@@ -96,9 +154,12 @@ async function load() {
   try {
     const result = await api<ListPerfRunsResponse>('/api/v1/perf/list', { root_path: rootPath.value }, current.signal)
     runs.value = result.runs
-    checked.value = checked.value.filter(key => runs.value.some(r => r.path === key))
-  } catch (e) { if (!current.signal.aborted) error.value = String(e instanceof Error ? e.message : e) }
-  finally { if (!current.signal.aborted) loading.value = false }
+    checked.value = checked.value.filter((key) => runs.value.some((r) => r.path === key))
+  } catch (e) {
+    if (!current.signal.aborted) error.value = String(e instanceof Error ? e.message : e)
+  } finally {
+    if (!current.signal.aborted) loading.value = false
+  }
 }
 function scan() {
   if (!draftRoot.value.trim()) return
@@ -108,15 +169,42 @@ function scan() {
   else rootPath.value = next
 }
 function remove() {
-  dialog.warning({ title: 'Delete performance reports', content: `Permanently delete ${checked.value.length} selected report(s) and their data. This cannot be undone.`, positiveText: 'Delete', negativeText: 'Cancel', onPositiveClick: async () => {
-    let count = 0
-    try { for (const path of [...checked.value]) { await api('/api/v1/perf/run', { root_path: rootPath.value, path }, undefined, 'DELETE'); count++ } message.success(`Deleted ${count} report(s)`) }
-    catch (e) { message.error(`Deleted ${count} report(s); the rest were not deleted: ${e instanceof Error ? e.message : e}`) }
-    finally { await load() }
-  } })
+  dialog.warning({
+    title: 'Delete performance reports',
+    content: `Permanently delete ${checked.value.length} selected report(s) and their data. This cannot be undone.`,
+    positiveText: 'Delete',
+    negativeText: 'Cancel',
+    onPositiveClick: async () => {
+      let count = 0
+      try {
+        for (const path of [...checked.value]) {
+          await api('/api/v1/perf/run', { root_path: rootPath.value, path }, undefined, 'DELETE')
+          count++
+        }
+        message.success(`Deleted ${count} report(s)`)
+      } catch (e) {
+        message.error(`Deleted ${count} report(s); the rest were not deleted: ${e instanceof Error ? e.message : e}`)
+      } finally {
+        await load()
+      }
+    },
+  })
 }
-watch(rootPath, () => { draftRoot.value = rootPath.value; checked.value = []; void load() }, { immediate: true })
-watch(() => route.query.root_path, value => { if (typeof value === 'string' && value !== rootPath.value) rootPath.value = value })
+watch(
+  rootPath,
+  () => {
+    draftRoot.value = rootPath.value
+    checked.value = []
+    void load()
+  },
+  { immediate: true },
+)
+watch(
+  () => route.query.root_path,
+  (value) => {
+    if (typeof value === 'string' && value !== rootPath.value) rootPath.value = value
+  },
+)
 onBeforeUnmount(() => controller?.abort())
 </script>
 <template>

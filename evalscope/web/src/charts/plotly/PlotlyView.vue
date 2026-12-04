@@ -1,9 +1,10 @@
 <script lang="ts" setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Config, Layout } from 'plotly.js'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { dark } from '../../state'
 import type { ChartSpec } from '../spec'
 import { toPlotly } from './adapter'
+
 // Draws one chart description with plotly.js. It is the only component that loads plotly.
 const props = withDefaults(defineProps<{ spec: ChartSpec; uid?: string; height?: number }>(), { height: 335 })
 const el = ref<HTMLElement>()
@@ -35,13 +36,21 @@ async function draw() {
   const config: Partial<Config> = { responsive: true, displaylogo: false, displayModeBar: false }
   await plotly.react(el.value, figure.value.data, layout, config)
 }
-watch(figure, () => { void draw() })
+watch(figure, () => {
+  void draw()
+})
 onMounted(() => {
   void draw()
-  observer = new ResizeObserver(() => { if (el.value && plotly) plotly.Plots.resize(el.value) })
+  observer = new ResizeObserver(() => {
+    if (el.value && plotly) plotly.Plots.resize(el.value)
+  })
   if (el.value) observer.observe(el.value)
 })
-onBeforeUnmount(() => { disposed = true; observer?.disconnect(); if (el.value && plotly) plotly.purge(el.value) })
+onBeforeUnmount(() => {
+  disposed = true
+  observer?.disconnect()
+  if (el.value && plotly) plotly.purge(el.value)
+})
 </script>
 <template>
   <div ref="el" class="plotly-view" :style="{ height: height + 'px' }" />

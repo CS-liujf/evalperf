@@ -5,9 +5,10 @@
  * each one is scaled against, how the x axis is labelled, in what order the cards
  * appear. Nothing here knows which library draws them.
  */
+
+import type { PerfRequestMetrics } from '../../api/generated/contracts'
 import type { ChartDef, ChartSpec, Series } from '../../charts/spec'
 import { CHART_COLORS } from '../../charts/spec'
-import type { PerfRequestMetrics } from '../../api/generated/contracts'
 
 type Requests = PerfRequestMetrics[]
 type Pick = (request: PerfRequestMetrics) => number | null | undefined
@@ -33,7 +34,8 @@ function requestAxis(count: number): ChartSpec['x'] {
   const top = Math.max(count - 1, 1)
   const target = Math.ceil(top / 10)
   const magnitude = 10 ** (String(target).length - 1)
-  const step = [1, 2, 5, 10].map(multiple => multiple * magnitude).find(candidate => candidate >= target) ?? 10 * magnitude
+  const step =
+    [1, 2, 5, 10].map((multiple) => multiple * magnitude).find((candidate) => candidate >= target) ?? 10 * magnitude
   const ticks: number[] = []
   for (let tick = 0; tick <= top; tick += step) ticks.push(tick)
   return { label: 'Request Index', ticks, range: [0, top] }
@@ -61,7 +63,12 @@ function contextTokens(requests: Requests): { history: number[]; added: number[]
 function latencySpec(requests: Requests): ChartSpec {
   return {
     x: requestAxis(requests.length),
-    panels: [{ left: 'Latency (s)', series: [line(requests, 'Latency', request => request.latency_s, CHART_COLORS.latency)] }],
+    panels: [
+      {
+        left: 'Latency (s)',
+        series: [line(requests, 'Latency', (request) => request.latency_s, CHART_COLORS.latency)],
+      },
+    ],
   }
 }
 
@@ -69,15 +76,17 @@ function timeSpec(requests: Requests): ChartSpec {
   const right: Partial<Series> = { side: 'right' }
   return {
     x: requestAxis(requests.length),
-    panels: [{
-      left: TTFT_AXIS,
-      right: TOKEN_TIME_AXIS,
-      series: [
-        line(requests, 'TTFT', request => request.ttft_ms, CHART_COLORS.green),
-        line(requests, 'TPOT', request => request.tpot_ms, CHART_COLORS.yellow, right),
-        line(requests, 'Avg ITL', request => request.avg_itl_ms, CHART_COLORS.purple, right),
-      ],
-    }],
+    panels: [
+      {
+        left: TTFT_AXIS,
+        right: TOKEN_TIME_AXIS,
+        series: [
+          line(requests, 'TTFT', (request) => request.ttft_ms, CHART_COLORS.green),
+          line(requests, 'TPOT', (request) => request.tpot_ms, CHART_COLORS.yellow, right),
+          line(requests, 'Avg ITL', (request) => request.avg_itl_ms, CHART_COLORS.purple, right),
+        ],
+      },
+    ],
   }
 }
 
@@ -85,15 +94,19 @@ function timeSpec(requests: Requests): ChartSpec {
 function cacheHitSpec(requests: Requests): ChartSpec {
   const points = requests.map((request, index): [number, number | null] => [
     index,
-    request.cached_tokens === null || !request.prompt_tokens ? null : (request.cached_tokens / request.prompt_tokens) * 100,
+    request.cached_tokens === null || !request.prompt_tokens
+      ? null
+      : (request.cached_tokens / request.prompt_tokens) * 100,
   ])
   return {
     x: requestAxis(requests.length),
-    panels: [{
-      left: 'Cache hit rate (%)',
-      range: [0, 100],
-      series: [{ name: 'Cache hit rate', kind: 'area', color: CHART_COLORS.green, points }],
-    }],
+    panels: [
+      {
+        left: 'Cache hit rate (%)',
+        range: [0, 100],
+        series: [{ name: 'Cache hit rate', kind: 'area', color: CHART_COLORS.green, points }],
+      },
+    ],
   }
 }
 
@@ -103,10 +116,14 @@ function cacheHitSpec(requests: Requests): ChartSpec {
  * own axis; drawn together, the reply would be a flat line at the bottom.
  */
 function tokensSpec(requests: Requests, withCompletion: boolean): ChartSpec {
-  const series = [line(requests, 'Prompt Tokens', request => request.prompt_tokens, CHART_COLORS.purple)]
+  const series = [line(requests, 'Prompt Tokens', (request) => request.prompt_tokens, CHART_COLORS.purple)]
   const panel: ChartSpec['panels'][number] = { left: 'Prompt Tokens', fromZero: true, series }
   if (withCompletion) {
-    series.push(line(requests, 'Completion Tokens', request => request.completion_tokens, CHART_COLORS.green, { side: 'right' }))
+    series.push(
+      line(requests, 'Completion Tokens', (request) => request.completion_tokens, CHART_COLORS.green, {
+        side: 'right',
+      }),
+    )
     panel.right = 'Completion Tokens'
   }
   return { x: requestAxis(requests.length), panels: [panel] }
@@ -129,13 +146,29 @@ function contextSpec(requests: Requests): ChartSpec {
         right: TOKEN_TIME_AXIS,
         weight: 2,
         series: [
-          line(requests, 'TTFT', request => request.ttft_ms, CHART_COLORS.green),
-          line(requests, 'TPOT', request => request.tpot_ms, CHART_COLORS.yellow, right),
-          line(requests, 'Avg ITL', request => request.avg_itl_ms, CHART_COLORS.purple, right),
+          line(requests, 'TTFT', (request) => request.ttft_ms, CHART_COLORS.green),
+          line(requests, 'TPOT', (request) => request.tpot_ms, CHART_COLORS.yellow, right),
+          line(requests, 'Avg ITL', (request) => request.avg_itl_ms, CHART_COLORS.purple, right),
         ],
       },
-      { left: 'New tokens', fromZero: true, series: [{ name: 'New tokens', kind: 'bar', color: CHART_COLORS.purple, points: tokens(added) }] },
-      { left: 'History tokens', fromZero: true, series: [{ name: 'History tokens', kind: 'area', color: CHART_COLORS.latency, markers: false, points: tokens(history) }] },
+      {
+        left: 'New tokens',
+        fromZero: true,
+        series: [{ name: 'New tokens', kind: 'bar', color: CHART_COLORS.purple, points: tokens(added) }],
+      },
+      {
+        left: 'History tokens',
+        fromZero: true,
+        series: [
+          {
+            name: 'History tokens',
+            kind: 'area',
+            color: CHART_COLORS.latency,
+            markers: false,
+            points: tokens(history),
+          },
+        ],
+      },
     ],
   }
 }
@@ -145,16 +178,27 @@ function contextSpec(requests: Requests): ChartSpec {
  *
  * Without requests (the data is still loading) the cards come without a chart.
  */
-export function requestCharts(requests: Requests | undefined, options: { inputOnly: boolean; hasCachedTokens: boolean }): ChartDef[] {
-  const charts: ChartDef[] = [{ id: 'latency', title: 'Latency vs Request Index', spec: requests && latencySpec(requests) }]
-  if (!options.inputOnly) charts.push({ id: 'time', title: 'Time vs Request Index', spec: requests && timeSpec(requests) })
+export function requestCharts(
+  requests: Requests | undefined,
+  options: { inputOnly: boolean; hasCachedTokens: boolean },
+): ChartDef[] {
+  const charts: ChartDef[] = [
+    { id: 'latency', title: 'Latency vs Request Index', spec: requests && latencySpec(requests) },
+  ]
+  if (!options.inputOnly)
+    charts.push({ id: 'time', title: 'Time vs Request Index', spec: requests && timeSpec(requests) })
   charts.push({
     id: 'cache',
     title: 'Cache hit rate vs Request Index',
     spec: requests && options.hasCachedTokens ? cacheHitSpec(requests) : undefined,
     note: requests && !options.hasCachedTokens ? 'The server did not report cached tokens for this run.' : undefined,
   })
-  charts.push({ id: 'tokens', title: 'Tokens vs Request Index', spec: requests && tokensSpec(requests, !options.inputOnly) })
-  if (!options.inputOnly) charts.push({ id: 'context', title: 'Time vs Context Tokens', wide: true, spec: requests && contextSpec(requests) })
+  charts.push({
+    id: 'tokens',
+    title: 'Tokens vs Request Index',
+    spec: requests && tokensSpec(requests, !options.inputOnly),
+  })
+  if (!options.inputOnly)
+    charts.push({ id: 'context', title: 'Time vs Context Tokens', wide: true, spec: requests && contextSpec(requests) })
   return charts
 }

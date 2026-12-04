@@ -1,16 +1,35 @@
 <script lang="tsx" setup>
+import {
+  type DataTableColumns,
+  NAlert,
+  NButton,
+  NCard,
+  NDataTable,
+  NEmpty,
+  NFlex,
+  NInput,
+  NSelect,
+  NSpace,
+  NStatistic,
+  NTag,
+  useDialog,
+  useMessage,
+} from 'naive-ui'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NAlert, NButton, NCard, NDataTable, NEmpty, NFlex, NInput, NSelect, NSpace, NStatistic, NTag, useDialog, useMessage, type DataTableColumns } from 'naive-ui'
-import type { ListReportsResponse, ReportSummary } from '../../api/generated/contracts'
 import { format } from '../../api/client'
-import { rootPath } from '../../state'
+import type { ReportSummary } from '../../api/generated/contracts'
 import { formatScore, metricLabel } from '../../domain/report/metricFormat'
-import { listReports, deleteReport, rowKey, toRef } from './reportApi'
+import { rootPath } from '../../state'
+import { deleteReport, listReports, rowKey, toRef } from './reportApi'
 
 const PAGE_SIZE = 20
 // Column key -> list API `sort_by` value (they differ only for the model column).
-const SORT_API_FIELD: Record<string, 'model' | 'dataset' | 'time'> = { model_name: 'model', dataset_name: 'dataset', timestamp: 'time' }
+const SORT_API_FIELD: Record<string, 'model' | 'dataset' | 'time'> = {
+  model_name: 'model',
+  dataset_name: 'dataset',
+  timestamp: 'time',
+}
 type SortOrder = 'ascend' | 'descend'
 const route = useRoute()
 const router = useRouter()
@@ -47,20 +66,26 @@ async function load() {
   try {
     const sortBy = sortColumn.value ? SORT_API_FIELD[sortColumn.value] : undefined
     const order = sortOrder.value === 'ascend' ? 'asc' : sortOrder.value === 'descend' ? 'desc' : undefined
-    const result = await listReports({
-      rootPath: rootPath.value,
-      search: debounced.value || undefined,
-      models: modelFilter.value,
-      datasets: datasetFilter.value,
-      sortBy, sortOrder: order, page: page.value, pageSize: PAGE_SIZE,
-    }, current.signal)
+    const result = await listReports(
+      {
+        rootPath: rootPath.value,
+        search: debounced.value || undefined,
+        models: modelFilter.value,
+        datasets: datasetFilter.value,
+        sortBy,
+        sortOrder: order,
+        page: page.value,
+        pageSize: PAGE_SIZE,
+      },
+      current.signal,
+    )
     if (current.signal.aborted) return
     reports.value = result.reports
     total.value = result.total
     availableModels.value = result.filters.available_models
     availableDatasets.value = result.filters.available_datasets
     const keys = new Set(reports.value.map(rowKey))
-    checked.value = checked.value.filter(key => keys.has(key))
+    checked.value = checked.value.filter((key) => keys.has(key))
   } catch (e) {
     if (!current.signal.aborted) error.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -90,7 +115,11 @@ function scan() {
   if (rootPath.value === next) void load()
   else rootPath.value = next
 }
-const open = (row: ReportSummary) => router.push({ path: `/reports/${encodeURIComponent(row.run_id)}/${encodeURIComponent(row.model_id)}`, query: { root_path: rootPath.value } })
+const open = (row: ReportSummary) =>
+  router.push({
+    path: `/reports/${encodeURIComponent(row.run_id)}/${encodeURIComponent(row.model_id)}`,
+    query: { root_path: rootPath.value },
+  })
 
 function timestampCell(value: string) {
   const [date = '—', time = ''] = (value || '').split('T')
@@ -105,44 +134,85 @@ function timestampCell(value: string) {
 const columns = computed<DataTableColumns<ReportSummary>>(() => [
   { type: 'selection' },
   {
-    title: 'Model', key: 'model_name', minWidth: 220, align: 'center',
-    render: row => (
+    title: 'Model',
+    key: 'model_name',
+    minWidth: 220,
+    align: 'center',
+    render: (row) => (
       <NFlex vertical align="center" size={2}>
         <span class="model-name">{row.alias || row.model_name}</span>
         {row.alias && <span class="table-caption">{row.model_name}</span>}
       </NFlex>
     ),
   },
-  { title: 'Dataset', key: 'dataset_name', minWidth: 180, align: 'center', sorter: true,
-    defaultSortOrder: false, render: row => row.dataset_pretty_name || row.dataset_name },
   {
-    title: 'Metric', key: 'metric', minWidth: 220, align: 'center',
-    render: row => {
+    title: 'Dataset',
+    key: 'dataset_name',
+    minWidth: 180,
+    align: 'center',
+    sorter: true,
+    defaultSortOrder: false,
+    render: (row) => row.dataset_pretty_name || row.dataset_name,
+  },
+  {
+    title: 'Metric',
+    key: 'metric',
+    minWidth: 220,
+    align: 'center',
+    render: (row) => {
       const metrics = row.primary_metrics ?? []
       if (!metrics.length) return <span class="muted">No primary metric</span>
       return (
         <NFlex vertical size={2}>
-          {metrics.map(metric => <span key={`${metric.dataset_name}-${metric.identity.name}-${metric.identity.aggregation}`}>{metricLabel(metric.identity.name, metric.semantics)}</span>)}
+          {metrics.map((metric) => (
+            <span key={`${metric.dataset_name}-${metric.identity.name}-${metric.identity.aggregation}`}>
+              {metricLabel(metric.identity.name, metric.semantics)}
+            </span>
+          ))}
         </NFlex>
       )
     },
   },
   {
-    title: 'Score', key: 'score', minWidth: 150, align: 'center',
-    render: row => {
+    title: 'Score',
+    key: 'score',
+    minWidth: 150,
+    align: 'center',
+    render: (row) => {
       const metrics = row.primary_metrics ?? []
       if (!metrics.length) return <span class="muted">—</span>
       return (
         <NFlex vertical size={2}>
-          {metrics.map(metric => <span key={`${metric.dataset_name}-${metric.identity.name}-${metric.identity.aggregation}`} class="score">{formatScore(metric.score, metric.semantics)}</span>)}
+          {metrics.map((metric) => (
+            <span key={`${metric.dataset_name}-${metric.identity.name}-${metric.identity.aggregation}`} class="score">
+              {formatScore(metric.score, metric.semantics)}
+            </span>
+          ))}
         </NFlex>
       )
     },
   },
-  { title: 'Samples', key: 'num_samples', width: 110, align: 'center', render: row => format(row.num_samples, 0) },
-  { title: 'Status', key: 'status', width: 110, align: 'center', render: () => <NTag size="small" type="success" bordered={false}>Completed</NTag> },
-  { title: 'Created', key: 'timestamp', minWidth: 165, align: 'center', sorter: true,
-    defaultSortOrder: false, render: row => timestampCell(row.timestamp) },
+  { title: 'Samples', key: 'num_samples', width: 110, align: 'center', render: (row) => format(row.num_samples, 0) },
+  {
+    title: 'Status',
+    key: 'status',
+    width: 110,
+    align: 'center',
+    render: () => (
+      <NTag size="small" type="success" bordered={false}>
+        Completed
+      </NTag>
+    ),
+  },
+  {
+    title: 'Created',
+    key: 'timestamp',
+    minWidth: 165,
+    align: 'center',
+    sorter: true,
+    defaultSortOrder: false,
+    render: (row) => timestampCell(row.timestamp),
+  },
 ])
 
 // Whole-row click opens the report. Clicks that end a text drag-selection, or
@@ -163,12 +233,13 @@ function remove() {
   dialog.warning({
     title: 'Delete evaluation reports',
     content: `Permanently delete ${targets.length} selected report(s). This cannot be undone.`,
-    positiveText: 'Delete', negativeText: 'Cancel',
+    positiveText: 'Delete',
+    negativeText: 'Cancel',
     onPositiveClick: async () => {
       let count = 0
       try {
         for (const key of targets) {
-          const row = reports.value.find(r => rowKey(r) === key)
+          const row = reports.value.find((r) => rowKey(r) === key)
           if (!row) continue
           await deleteReport(rootPath.value, toRef(row))
           count += 1
@@ -176,20 +247,47 @@ function remove() {
         message.success(`Deleted ${count} report(s)`)
       } catch (e) {
         message.error(`Deleted ${count} report(s); the rest were not deleted: ${e instanceof Error ? e.message : e}`)
-      } finally { await load() }
+      } finally {
+        await load()
+      }
     },
   })
 }
 
-watch(search, value => {
+watch(search, (value) => {
   clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => { debounced.value = value; page.value = 1 }, 300)
+  searchTimer = setTimeout(() => {
+    debounced.value = value
+    page.value = 1
+  }, 300)
 })
-watch([debounced, modelFilter, datasetFilter], () => { page.value = 1; void load() })
-watch(page, () => { void load() })
-watch(rootPath, () => { draftRoot.value = rootPath.value; checked.value = []; page.value = 1; void load() }, { immediate: true })
-watch(() => route.query.root_path, value => { if (typeof value === 'string' && value !== rootPath.value) rootPath.value = value })
-onBeforeUnmount(() => { controller?.abort(); clearTimeout(searchTimer) })
+watch([debounced, modelFilter, datasetFilter], () => {
+  page.value = 1
+  void load()
+})
+watch(page, () => {
+  void load()
+})
+watch(
+  rootPath,
+  () => {
+    draftRoot.value = rootPath.value
+    checked.value = []
+    page.value = 1
+    void load()
+  },
+  { immediate: true },
+)
+watch(
+  () => route.query.root_path,
+  (value) => {
+    if (typeof value === 'string' && value !== rootPath.value) rootPath.value = value
+  },
+)
+onBeforeUnmount(() => {
+  controller?.abort()
+  clearTimeout(searchTimer)
+})
 </script>
 <template>
   <n-flex vertical :size="20">

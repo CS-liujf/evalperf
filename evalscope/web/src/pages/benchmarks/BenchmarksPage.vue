@@ -1,11 +1,27 @@
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
-import { NAlert, NButton, NCard, NDivider, NEmpty, NFlex, NGi, NGrid, NIcon, NInput, NModal, NPagination, NSkeleton, NStatistic, NTag } from 'naive-ui'
 import { Pricetags } from '@vicons/ionicons-v5'
+import {
+  NAlert,
+  NButton,
+  NCard,
+  NDivider,
+  NEmpty,
+  NFlex,
+  NGi,
+  NGrid,
+  NIcon,
+  NInput,
+  NModal,
+  NPagination,
+  NSkeleton,
+  NStatistic,
+  NTag,
+} from 'naive-ui'
+import { type ComponentPublicInstance, computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api, format } from '../../api/client'
-import { dark } from '../../state'
-import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
 import type { BenchmarksResponse } from '../../api/generated/contracts'
+import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
+import { dark } from '../../state'
 
 type Category = 'llm' | 'vlm' | 'agent' | 'aigc'
 type TabKey = 'all' | Category
@@ -55,7 +71,9 @@ const detail = ref<BenchmarkItem | null>(null)
 // Bridge the nullable detail entry to the modal's boolean show model.
 const detailBool = computed({
   get: () => detail.value !== null,
-  set: (value: boolean) => { if (!value) detail.value = null },
+  set: (value: boolean) => {
+    if (!value) detail.value = null
+  },
 })
 let controller: AbortController | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -80,7 +98,11 @@ function normalize(raw: NonNullable<BenchmarksResponse['text']>[number], fallbac
     pretty_name: raw.pretty_name ?? String(meta.pretty_name ?? raw.name),
     tags: Array.isArray(raw.tags) ? raw.tags : Array.isArray(meta.tags) ? (meta.tags as string[]) : [],
     category: (raw.category ?? meta.category ?? fallback) as Category,
-    subset_list: Array.isArray(raw.subset_list) ? raw.subset_list : Array.isArray(meta.subset_list) ? (meta.subset_list as string[]) : [],
+    subset_list: Array.isArray(raw.subset_list)
+      ? raw.subset_list
+      : Array.isArray(meta.subset_list)
+        ? (meta.subset_list as string[])
+        : [],
     total_samples: raw.total_samples ?? Number(meta.total_samples ?? 0),
     few_shot_num: raw.few_shot_num ?? Number(meta.few_shot_num ?? 0),
     dataset_id: raw.dataset_id ?? String(meta.dataset_id ?? ''),
@@ -100,10 +122,10 @@ async function load() {
     const response = await api<BenchmarksResponse>('/api/v1/eval/benchmarks', { all: 'true' }, current.signal)
     if (current.signal.aborted) return
     items.value = [
-      ...(response.text ?? []).map(entry => normalize(entry, 'llm')),
-      ...(response.multimodal ?? []).map(entry => normalize(entry, 'vlm')),
-      ...(response.agent ?? []).map(entry => normalize(entry, 'agent')),
-      ...(response.aigc ?? []).map(entry => normalize(entry, 'aigc')),
+      ...(response.text ?? []).map((entry) => normalize(entry, 'llm')),
+      ...(response.multimodal ?? []).map((entry) => normalize(entry, 'vlm')),
+      ...(response.agent ?? []).map((entry) => normalize(entry, 'agent')),
+      ...(response.aigc ?? []).map((entry) => normalize(entry, 'aigc')),
     ]
   } catch (e) {
     if (!current.signal.aborted) error.value = e instanceof Error ? e.message : String(e)
@@ -112,20 +134,25 @@ async function load() {
   }
 }
 
-const countFor = (category: Category) => items.value.filter(item => item.category === category).length
-const tabLabel = (key: TabKey, label: string) => key === 'all' ? `${label} (${items.value.length})` : `${label} (${countFor(key)})`
+const countFor = (category: Category) => items.value.filter((item) => item.category === category).length
+const tabLabel = (key: TabKey, label: string) =>
+  key === 'all' ? `${label} (${items.value.length})` : `${label} (${countFor(key)})`
 
-const allTags = computed(() => Array.from(new Set(items.value.flatMap(item => item.tags))).sort())
+const allTags = computed(() => Array.from(new Set(items.value.flatMap((item) => item.tags))).sort())
 
 const filtered = computed(() => {
-  let result = tab.value === 'all' ? items.value : items.value.filter(item => item.category === tab.value)
-  if (selectedTags.value.length > 0) result = result.filter(item => selectedTags.value.some(tag => item.tags.includes(tag)))
+  let result = tab.value === 'all' ? items.value : items.value.filter((item) => item.category === tab.value)
+  if (selectedTags.value.length > 0)
+    result = result.filter((item) => selectedTags.value.some((tag) => item.tags.includes(tag)))
   const q = debounced.value.toLowerCase().trim()
   if (q) {
-    result = result.filter(item => item.name.toLowerCase().includes(q)
-      || item.pretty_name.toLowerCase().includes(q)
-      || item.fullDescription.toLowerCase().includes(q)
-      || item.tags.some(tag => tag.toLowerCase().includes(q)))
+    result = result.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.pretty_name.toLowerCase().includes(q) ||
+        item.fullDescription.toLowerCase().includes(q) ||
+        item.tags.some((tag) => tag.toLowerCase().includes(q)),
+    )
   }
   return result
 })
@@ -158,8 +185,12 @@ function renderDetail() {
 }
 // Importing the renderer warms vditor's engine (Lute, highlight.js, KaTeX) as
 // soon as this page's code loads, so the first detail modal does not stall.
-watch(detailBool, shown => { if (shown) void renderDetail() })
-watch(dark, () => { if (detailBool.value) void renderDetail() })
+watch(detailBool, (shown) => {
+  if (shown) void renderDetail()
+})
+watch(dark, () => {
+  if (detailBool.value) void renderDetail()
+})
 
 function overviewOf(item: BenchmarkItem): string {
   const first = item.fullDescription.split('\n## ').find(Boolean) ?? item.fullDescription
@@ -172,15 +203,25 @@ function descriptionPreview(item: BenchmarkItem): string {
 
 function toggleTag(tag: string) {
   page.value = 1
-  selectedTags.value = selectedTags.value.includes(tag) ? selectedTags.value.filter(t => t !== tag) : [...selectedTags.value, tag]
+  selectedTags.value = selectedTags.value.includes(tag)
+    ? selectedTags.value.filter((t) => t !== tag)
+    : [...selectedTags.value, tag]
 }
 
-watch(search, value => {
+watch(search, (value) => {
   clearTimeout(timer)
-  timer = setTimeout(() => { debounced.value = value; page.value = 1 }, 300)
+  timer = setTimeout(() => {
+    debounced.value = value
+    page.value = 1
+  }, 300)
 })
-watch(tab, () => { page.value = 1 })
-onBeforeUnmount(() => { controller?.abort(); clearTimeout(timer) })
+watch(tab, () => {
+  page.value = 1
+})
+onBeforeUnmount(() => {
+  controller?.abort()
+  clearTimeout(timer)
+})
 void load()
 </script>
 <template>

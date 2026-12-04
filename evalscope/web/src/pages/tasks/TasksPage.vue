@@ -1,25 +1,76 @@
 <script lang="ts" setup>
+import { ArrowUndo, ChevronDown, ChevronUp, Refresh } from '@vicons/ionicons-v5'
+import {
+  NAlert,
+  NButton,
+  NCard,
+  NCheckbox,
+  NEmpty,
+  NFlex,
+  NForm,
+  NFormItem,
+  NIcon,
+  NInput,
+  NModal,
+  NPopconfirm,
+  NSelect,
+  NSwitch,
+  NTabPane,
+  NTabs,
+  NTag,
+  useDialog,
+  useMessage,
+} from 'naive-ui'
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChevronDown, ArrowUndo, ChevronUp, Refresh } from '@vicons/ionicons-v5'
 import { useRoute } from 'vue-router'
-import { NAlert, NButton, NCard, NCheckbox, NEmpty, NFlex, NForm, NFormItem, NIcon, NInput, NModal, NPopconfirm, NSelect, NSwitch, NTabPane, NTabs, NTag, useDialog, useMessage } from 'naive-ui'
 import { api } from '../../api/client'
-import type { ActiveTaskInfo, ListPerfDatasetsResponse, LogResponse, PerfDatasetEntry } from '../../api/generated/contracts'
-import TaskConfigForm from './TaskConfigForm.vue'
-import { createEvalDraft, createPerfDraft, buildEvalPayload, buildPerfPayload, validateDraft, type TaskKind, type EvalDraft, type PerfDraft } from './taskConfig'
-import { activeTasks, submitTask, TaskHttpError } from './taskApi'
+import type {
+  ActiveTaskInfo,
+  ListPerfDatasetsResponse,
+  LogResponse,
+  PerfDatasetEntry,
+} from '../../api/generated/contracts'
 // Imported for its warm-up: the markdown engine starts loading as soon as the Tasks page does,
 // so a payload preview opens already highlighted. It is the pipeline the benchmark pages use.
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
 import { dark } from '../../state'
+import TaskConfigForm from './TaskConfigForm.vue'
+import { activeTasks, submitTask, TaskHttpError } from './taskApi'
+import {
+  buildEvalPayload,
+  buildPerfPayload,
+  createEvalDraft,
+  createPerfDraft,
+  type EvalDraft,
+  type PerfDraft,
+  type TaskKind,
+  validateDraft,
+} from './taskConfig'
 
-interface Connection { model: string; url: string; apiKey: string }
-interface SavedConnection { id: string; name: string; value: Connection; rememberKey: boolean }
-interface ConfigEntry<T> { id: string; name: string; value: T }
+interface Connection {
+  model: string
+  url: string
+  apiKey: string
+}
+interface SavedConnection {
+  id: string
+  name: string
+  value: Connection
+  rememberKey: boolean
+}
+interface ConfigEntry<T> {
+  id: string
+  name: string
+  value: T
+}
 /** One saved task form. Entries live under exactly one kind in ConfigLibrary. */
 type EvalConfig = ConfigEntry<EvalDraft>
 type PerfConfig = ConfigEntry<PerfDraft>
-interface ConfigLibrary { version: 1; eval: EvalConfig[]; perf: PerfConfig[] }
+interface ConfigLibrary {
+  version: 1
+  eval: EvalConfig[]
+  perf: PerfConfig[]
+}
 
 /*
  * Browser storage layout (all JSON, all local to this browser):
@@ -98,11 +149,18 @@ function readLibrary<T>(key: string): T[] {
     const raw = localStorage.getItem(key)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed as T[] : []
-  } catch { return [] }
+    return Array.isArray(parsed) ? (parsed as T[]) : []
+  } catch {
+    return []
+  }
 }
 function writeLibrary(key: string, value: unknown) {
-  try { localStorage.setItem(key, JSON.stringify(value)); storageError.value = '' } catch { storageError.value = 'Browser storage is unavailable. Saved entries will not survive a reload.' }
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+    storageError.value = ''
+  } catch {
+    storageError.value = 'Browser storage is unavailable. Saved entries will not survive a reload.'
+  }
 }
 function readObject(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Expected a JSON object')
@@ -117,7 +175,9 @@ function normalizeConnection(raw: unknown): Connection {
 function normalizeDraft<T extends object>(defaults: T, raw: unknown): T {
   const obj = readObject(raw)
   const merged = { ...defaults } as Record<string, unknown>
-  for (const [key, value] of Object.entries(defaults)) if (typeof obj[key] === typeof value || (value === null && (obj[key] === null || typeof obj[key] === 'number'))) merged[key] = obj[key]
+  for (const [key, value] of Object.entries(defaults))
+    if (typeof obj[key] === typeof value || (value === null && (obj[key] === null || typeof obj[key] === 'number')))
+      merged[key] = obj[key]
   return merged as T
 }
 function normalizeConfig(kind: TaskKind, raw: unknown): EvalConfig | PerfConfig {
@@ -135,10 +195,12 @@ function loadConfigLibrary(): ConfigLibrary {
       const data = readObject(JSON.parse(raw))
       return {
         version: 1,
-        eval: Array.isArray(data.eval) ? data.eval.map(e => normalizeConfig('eval', e) as EvalConfig) : [],
-        perf: Array.isArray(data.perf) ? data.perf.map(e => normalizeConfig('perf', e) as PerfConfig) : [],
+        eval: Array.isArray(data.eval) ? data.eval.map((e) => normalizeConfig('eval', e) as EvalConfig) : [],
+        perf: Array.isArray(data.perf) ? data.perf.map((e) => normalizeConfig('perf', e) as PerfConfig) : [],
       }
-    } catch { return empty }
+    } catch {
+      return empty
+    }
   }
   // Legacy migration (v1 -> v2): the old key held entries that bundled BOTH
   // forms as one snapshot { id, name, evaluation, performance }. Split each
@@ -158,7 +220,9 @@ function loadConfigLibrary(): ConfigLibrary {
     writeLibrary(CONFIGS_KEY, lib)
     localStorage.removeItem(LEGACY_PRESETS_KEY)
     return lib
-  } catch { return empty }
+  } catch {
+    return empty
+  }
 }
 function normalizeSavedConnection(raw: unknown): SavedConnection {
   const obj = readObject(raw)
@@ -167,9 +231,20 @@ function normalizeSavedConnection(raw: unknown): SavedConnection {
 }
 function persistWorkspace() {
   try {
-    localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ version: 1, connection: { ...connection.value, apiKey: rememberKey.value ? connection.value.apiKey : '' }, rememberKey: rememberKey.value, evaluation: evaluation.value, performance: performance.value }))
+    localStorage.setItem(
+      WORKSPACE_KEY,
+      JSON.stringify({
+        version: 1,
+        connection: { ...connection.value, apiKey: rememberKey.value ? connection.value.apiKey : '' },
+        rememberKey: rememberKey.value,
+        evaluation: evaluation.value,
+        performance: performance.value,
+      }),
+    )
     storageError.value = ''
-  } catch { storageError.value = 'Browser storage is unavailable. Configurations will not survive a reload.' }
+  } catch {
+    storageError.value = 'Browser storage is unavailable. Configurations will not survive a reload.'
+  }
 }
 function assignConnection(value: Connection) {
   // Credential rules, kept in one place:
@@ -184,9 +259,21 @@ function assignConnection(value: Connection) {
   connection.value = { ...value }
   suppressCredentialClear = false
 }
-function origin(url: string) { try { return new URL(url).origin } catch { return url.trim() } }
+function origin(url: string) {
+  try {
+    return new URL(url).origin
+  } catch {
+    return url.trim()
+  }
+}
 // Changing to another service must not carry the previous service's key along.
-watch(() => connection.value.url, (next, previous) => { if (!suppressCredentialClear && origin(next) !== origin(previous)) connection.value.apiKey = '' }, { flush: 'sync' })
+watch(
+  () => connection.value.url,
+  (next, previous) => {
+    if (!suppressCredentialClear && origin(next) !== origin(previous)) connection.value.apiKey = ''
+  },
+  { flush: 'sync' },
+)
 
 // Restore workspace + libraries.
 savedConnections.value = readLibrary<SavedConnection>(CONNECTIONS_KEY).map(normalizeSavedConnection)
@@ -203,26 +290,41 @@ try {
     assignConnection(restored)
     evaluation.value = normalizeDraft(createEvalDraft(), data.evaluation)
     performance.value = normalizeDraft(createPerfDraft(), data.performance)
-    if (typeof formerAlias === 'string' && formerAlias.trim()) { evaluation.value.alias = formerAlias; performance.value.alias = formerAlias }
+    if (typeof formerAlias === 'string' && formerAlias.trim()) {
+      evaluation.value.alias = formerAlias
+      performance.value.alias = formerAlias
+    }
   }
-} catch { storageError.value = 'Saved task settings could not be read. Defaults are in use; the saved entry has not been deleted.' }
+} catch {
+  storageError.value =
+    'Saved task settings could not be read. Defaults are in use; the saved entry has not been deleted.'
+}
 if (typeof route.query.model === 'string') connection.value.model = route.query.model
 if (typeof route.query.dataset === 'string') evaluation.value.datasets = route.query.dataset
 watch([connection, evaluation, performance, rememberKey], persistWorkspace, { deep: true })
 
 async function loadDatasets() {
-  try { perfDatasets.value = (await api<ListPerfDatasetsResponse>('/api/v1/perf/datasets')).datasets }
-  catch (e) { message.error(`Could not load the dataset list from the server: ${e instanceof Error ? e.message : String(e)}`) }
+  try {
+    perfDatasets.value = (await api<ListPerfDatasetsResponse>('/api/v1/perf/datasets')).datasets
+  } catch (e) {
+    message.error(`Could not load the dataset list from the server: ${e instanceof Error ? e.message : String(e)}`)
+  }
 }
 function makePayload(kind: TaskKind): Record<string, unknown> {
   if (!connection.value.model.trim()) throw new Error('Model name is required')
   {
     let url: URL
-    try { url = new URL(connection.value.url.trim()) } catch { throw new Error('Enter a valid HTTP(S) endpoint URL') }
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Use an HTTP(S) URL without embedded credentials')
+    try {
+      url = new URL(connection.value.url.trim())
+    } catch {
+      throw new Error('Enter a valid HTTP(S) endpoint URL')
+    }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+      throw new Error('Use an HTTP(S) URL without embedded credentials')
   }
   validateDraft(kind, kind === 'eval' ? evaluation.value : performance.value, perfDatasets.value)
-  const data = kind === 'eval' ? buildEvalPayload(evaluation.value) : buildPerfPayload(performance.value, perfDatasets.value)
+  const data =
+    kind === 'eval' ? buildEvalPayload(evaluation.value) : buildPerfPayload(performance.value, perfDatasets.value)
   data.model = connection.value.model.trim()
   // The target is always an existing OpenAI-compatible service.
   if (kind === 'perf') data.api = 'openai'
@@ -231,18 +333,32 @@ function makePayload(kind: TaskKind): Record<string, unknown> {
   return data
 }
 function previewPayload(kind: TaskKind) {
-  try { const data = makePayload(kind); if (data.api_key) data.api_key = '********'; payloadText.value = JSON.stringify(data, null, 2); preview.value = true; validationError.value[kind] = ''; renderPayload() }
-  catch (e) { validationError.value[kind] = e instanceof Error ? e.message : String(e) }
+  try {
+    const data = makePayload(kind)
+    if (data.api_key) data.api_key = '********'
+    payloadText.value = JSON.stringify(data, null, 2)
+    preview.value = true
+    validationError.value[kind] = ''
+    renderPayload()
+  } catch (e) {
+    validationError.value[kind] = e instanceof Error ? e.message : String(e)
+  }
 }
 // The payload is shown as a highlighted JSON code block. The modal mounts its content when it
 // opens, so the render waits one tick for the element to exist.
 function renderPayload(): void {
   const markdown = `\`\`\`json\n${payloadText.value}\n\`\`\``
   void nextTick()
-    .then(() => payloadEl.value && renderMarkdown(payloadEl.value, markdown, { cdn: '/vditor', theme: dark.value ? 'dark' : 'light' }))
-    .catch(error => console.warn('[vditor] payload preview failed:', error))
+    .then(
+      () =>
+        payloadEl.value &&
+        renderMarkdown(payloadEl.value, markdown, { cdn: '/vditor', theme: dark.value ? 'dark' : 'light' }),
+    )
+    .catch((error) => console.warn('[vditor] payload preview failed:', error))
 }
-watch(dark, () => { if (preview.value) renderPayload() })
+watch(dark, () => {
+  if (preview.value) renderPayload()
+})
 // "Start task" checks the form first; the confirmation only opens for a form that passes.
 const startRequest = ref<{ kind: TaskKind; data: Record<string, unknown> } | null>(null)
 const confirmStart = ref<TaskKind | null>(null)
@@ -252,7 +368,9 @@ function start(kind: TaskKind) {
     validationError.value[kind] = ''
     startRequest.value = { kind, data }
     confirmStart.value = kind
-  } catch (e) { validationError.value[kind] = e instanceof Error ? e.message : String(e) }
+  } catch (e) {
+    validationError.value[kind] = e instanceof Error ? e.message : String(e)
+  }
 }
 function confirm(kind: TaskKind): void {
   const request = startRequest.value
@@ -281,31 +399,43 @@ async function launch(kind: TaskKind, data: Record<string, unknown>) {
     } catch (e) {
       if (disposed) return
       const rejected = e instanceof TaskHttpError && [400, 409, 422].includes(e.status)
-      message.error(rejected ? e.message : 'The connection to the server was interrupted. The task may still be running; check Active tasks before retrying.')
+      message.error(
+        rejected
+          ? e.message
+          : 'The connection to the server was interrupted. The task may still be running; check Active tasks before retrying.',
+      )
     } finally {
       submissions.delete(controller)
       if (!disposed) void refreshActive()
     }
   })()
   // Give the backend a moment to register the task before unlocking the form.
-  setTimeout(() => { submitting.value[kind] = false }, 400)
+  setTimeout(() => {
+    submitting.value[kind] = false
+  }, 400)
   void refreshActive()
 }
 async function refreshActive() {
   clearTimeout(timer)
   activeController?.abort()
-  const current = new AbortController(); activeController = current
+  const current = new AbortController()
+  activeController = current
   try {
     const response = await activeTasks(current.signal)
     if (!current.signal.aborted) {
       active.value = response.tasks
       activeError.value = ''
-      const open = response.tasks.find(t => t.task_id === expandedTask.value)
+      const open = response.tasks.find((t) => t.task_id === expandedTask.value)
       if (open && (open.kind === 'eval' || open.kind === 'perf')) void fetchTaskLog(open.task_id, open.kind)
     }
+  } catch (e) {
+    if (!current.signal.aborted) activeError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (!disposed && !current.signal.aborted)
+      timer = setTimeout(() => {
+        void refreshActive()
+      }, 5000)
   }
-  catch (e) { if (!current.signal.aborted) activeError.value = e instanceof Error ? e.message : String(e) }
-  finally { if (!disposed && !current.signal.aborted) timer = setTimeout(() => { void refreshActive() }, 5000) }
 }
 // Fetch the tail of a task's log (ANSI colour codes stripped). A log that does
 // not exist yet is reported in place rather than left blank.
@@ -315,9 +445,15 @@ async function fetchTaskLog(taskId: string, kind: TaskKind) {
   logController = current
   try {
     const log = await api<LogResponse>(`/api/v1/${kind}/log`, { task_id: taskId, page: 500 }, current.signal)
-    if (!current.signal.aborted) taskLogs.value = { ...taskLogs.value, [taskId]: log.text.replace(/\u001b\[[0-9;]*m/g, '') }
+    if (!current.signal.aborted)
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: the escape character is exactly what is matched here.
+      taskLogs.value = { ...taskLogs.value, [taskId]: log.text.replace(/\u001b\[[0-9;]*m/g, '') }
   } catch (e) {
-    if (!current.signal.aborted) taskLogs.value = { ...taskLogs.value, [taskId]: `Log is not available yet: ${e instanceof Error ? e.message : String(e)}` }
+    if (!current.signal.aborted)
+      taskLogs.value = {
+        ...taskLogs.value,
+        [taskId]: `Log is not available yet: ${e instanceof Error ? e.message : String(e)}`,
+      }
   }
 }
 // "Show log" toggles the inline log panel for one task.
@@ -342,34 +478,64 @@ function statusType(status: ActiveTaskInfo['status']): 'default' | 'info' | 'suc
 }
 
 function promptName(title: string, initial: string): Promise<string | null> {
-  return new Promise(resolve => {
+  return new Promise((resolve) => {
     const name = ref(initial.trim())
     dialog.create({
       title,
-      content: () => h(NInput, { value: name.value, placeholder: 'Configuration name', autofocus: true, 'onUpdate:value': (v: string) => { name.value = v }, onKeyup: (e: KeyboardEvent) => { if (e.key === 'Enter' && name.value.trim()) { dialog.destroyAll(); resolve(name.value.trim()) } } }),
-      positiveText: 'Save', negativeText: 'Cancel',
-      onPositiveClick: () => { if (!name.value.trim()) { message.warning('Enter a name'); return false } resolve(name.value.trim()) },
-      onNegativeClick: () => { resolve(null) },
-      onClose: () => { resolve(null) },
+      content: () =>
+        h(NInput, {
+          value: name.value,
+          placeholder: 'Configuration name',
+          autofocus: true,
+          'onUpdate:value': (v: string) => {
+            name.value = v
+          },
+          onKeyup: (e: KeyboardEvent) => {
+            if (e.key === 'Enter' && name.value.trim()) {
+              dialog.destroyAll()
+              resolve(name.value.trim())
+            }
+          },
+        }),
+      positiveText: 'Save',
+      negativeText: 'Cancel',
+      onPositiveClick: () => {
+        if (!name.value.trim()) {
+          message.warning('Enter a name')
+          return false
+        }
+        resolve(name.value.trim())
+      },
+      onNegativeClick: () => {
+        resolve(null)
+      },
+      onClose: () => {
+        resolve(null)
+      },
     })
   })
 }
 // --- Connection library (Model connection card) ------------------------------
 async function saveConnection() {
-  const current = savedConnections.value.find(c => c.id === selectedConnection.value)
+  const current = savedConnections.value.find((c) => c.id === selectedConnection.value)
   const name = await promptName('Save model connection', current?.name ?? '')
   if (name === null) return
   // Same name as the selected entry overwrites it; a different name creates a new entry.
   const overwrite = current && name === current.name
   const id = overwrite ? current.id : crypto.randomUUID()
-  const entry: SavedConnection = { id, name, value: { ...connection.value, apiKey: rememberKey.value ? connection.value.apiKey : '' }, rememberKey: rememberKey.value }
-  savedConnections.value = [...savedConnections.value.filter(c => c.id !== id), entry]
+  const entry: SavedConnection = {
+    id,
+    name,
+    value: { ...connection.value, apiKey: rememberKey.value ? connection.value.apiKey : '' },
+    rememberKey: rememberKey.value,
+  }
+  savedConnections.value = [...savedConnections.value.filter((c) => c.id !== id), entry]
   writeLibrary(CONNECTIONS_KEY, savedConnections.value)
   selectedConnection.value = id
   message.success(overwrite ? 'Connection updated' : 'Connection saved')
 }
 function loadConnection(id: string) {
-  const entry = savedConnections.value.find(c => c.id === id)
+  const entry = savedConnections.value.find((c) => c.id === id)
   if (!entry) return
   assignConnection(entry.value)
   rememberKey.value = entry.rememberKey
@@ -377,29 +543,50 @@ function loadConnection(id: string) {
 }
 function deleteConnection() {
   if (!selectedConnection.value) return
-  dialog.warning({ title: 'Delete connection?', content: 'Only the saved browser entry is deleted.', positiveText: 'Delete', negativeText: 'Cancel', onPositiveClick: () => { savedConnections.value = savedConnections.value.filter(c => c.id !== selectedConnection.value); writeLibrary(CONNECTIONS_KEY, savedConnections.value); selectedConnection.value = null } })
+  dialog.warning({
+    title: 'Delete connection?',
+    content: 'Only the saved browser entry is deleted.',
+    positiveText: 'Delete',
+    negativeText: 'Cancel',
+    onPositiveClick: () => {
+      savedConnections.value = savedConnections.value.filter((c) => c.id !== selectedConnection.value)
+      writeLibrary(CONNECTIONS_KEY, savedConnections.value)
+      selectedConnection.value = null
+    },
+  })
 }
 
 // --- Task-config library (Configuration card) ---------------------------------
-function draftOf(kind: TaskKind): EvalDraft | PerfDraft { return kind === 'eval' ? evaluation.value : performance.value }
-function setDraft(kind: TaskKind, value: EvalDraft | PerfDraft) { if (kind === 'eval') evaluation.value = value as EvalDraft; else performance.value = value as PerfDraft }
-function entriesOf(kind: TaskKind) { return kind === 'eval' ? configs.value.eval : configs.value.perf }
+function draftOf(kind: TaskKind): EvalDraft | PerfDraft {
+  return kind === 'eval' ? evaluation.value : performance.value
+}
+function setDraft(kind: TaskKind, value: EvalDraft | PerfDraft) {
+  if (kind === 'eval') evaluation.value = value as EvalDraft
+  else performance.value = value as PerfDraft
+}
+function entriesOf(kind: TaskKind) {
+  return kind === 'eval' ? configs.value.eval : configs.value.perf
+}
 async function saveConfig(kind: TaskKind) {
-  const current = entriesOf(kind).find(e => e.id === selectedConfig.value[kind])
-  const name = await promptName(`Save ${kind === 'eval' ? 'evaluation' : 'performance'} configuration`, current?.name ?? '')
+  const current = entriesOf(kind).find((e) => e.id === selectedConfig.value[kind])
+  const name = await promptName(
+    `Save ${kind === 'eval' ? 'evaluation' : 'performance'} configuration`,
+    current?.name ?? '',
+  )
   if (name === null) return
   // Same name as the selected entry overwrites it; a different name creates a new entry.
   const overwrite = current && name === current.name
   const id = overwrite ? current.id : crypto.randomUUID()
   const entry = { id, name, value: JSON.parse(JSON.stringify(draftOf(kind))) }
-  const next = [...entriesOf(kind).filter(e => e.id !== id), entry]
-  if (kind === 'eval') configs.value.eval = next as EvalConfig[]; else configs.value.perf = next as PerfConfig[]
+  const next = [...entriesOf(kind).filter((e) => e.id !== id), entry]
+  if (kind === 'eval') configs.value.eval = next as EvalConfig[]
+  else configs.value.perf = next as PerfConfig[]
   writeLibrary(CONFIGS_KEY, configs.value)
   selectedConfig.value[kind] = id
   message.success(overwrite ? 'Configuration updated' : 'Configuration saved')
 }
 function loadConfig(kind: TaskKind, id: string) {
-  const entry = entriesOf(kind).find(e => e.id === id)
+  const entry = entriesOf(kind).find((e) => e.id === id)
   if (!entry) return
   setDraft(kind, JSON.parse(JSON.stringify(entry.value)))
   selectedConfig.value[kind] = id
@@ -408,66 +595,124 @@ function deleteConfig(kind: TaskKind) {
   const id = selectedConfig.value[kind]
   if (!id) return
   dialog.warning({
-    title: 'Delete configuration?', content: 'Only the saved browser configuration is deleted. Server-side reports are unaffected.', positiveText: 'Delete', negativeText: 'Cancel', onPositiveClick: () => {
-      if (kind === 'eval') configs.value.eval = configs.value.eval.filter(e => e.id !== id); else configs.value.perf = configs.value.perf.filter(e => e.id !== id)
+    title: 'Delete configuration?',
+    content: 'Only the saved browser configuration is deleted. Server-side reports are unaffected.',
+    positiveText: 'Delete',
+    negativeText: 'Cancel',
+    onPositiveClick: () => {
+      if (kind === 'eval') configs.value.eval = configs.value.eval.filter((e) => e.id !== id)
+      else configs.value.perf = configs.value.perf.filter((e) => e.id !== id)
       writeLibrary(CONFIGS_KEY, configs.value)
       selectedConfig.value[kind] = null
-    }
+    },
   })
 }
 function exportConfig(kind: TaskKind) {
   // One kind only: the exported file carries this form plus its own saved entries.
   const value = { version: 1, kind, current: draftOf(kind), saved: entriesOf(kind) }
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }))
-  const a = document.createElement('a'); a.href = url; a.download = `veval-${kind}-configuration.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `veval-${kind}-configuration.json`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 async function importConfig(kind: TaskKind, event: Event) {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]; input.value = ''; if (!file) return
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
   try {
     if (file.size > 1024 * 1024) throw new Error('Configuration files must be smaller than 1 MB')
     const data = readObject(JSON.parse(await file.text()))
     if (data.version !== 1 || data.kind !== kind) throw new Error(`This file is not a ${kind} configuration`)
     const current = normalizeDraft(kind === 'eval' ? createEvalDraft() : createPerfDraft(), data.current)
-    const saved = Array.isArray(data.saved) ? data.saved.map(e => normalizeConfig(kind, e)) : []
+    const saved = Array.isArray(data.saved) ? data.saved.map((e) => normalizeConfig(kind, e)) : []
     dialog.info({
-      title: 'Import configuration?', content: `Replace this form and merge ${saved.length} saved ${kind} configurations?`, positiveText: 'Import', negativeText: 'Cancel', onPositiveClick: () => {
+      title: 'Import configuration?',
+      content: `Replace this form and merge ${saved.length} saved ${kind} configurations?`,
+      positiveText: 'Import',
+      negativeText: 'Cancel',
+      onPositiveClick: () => {
         setDraft(kind, current)
-        const merged = new Map(entriesOf(kind).map(e => [e.id, e]))
-        saved.forEach(e => merged.set(e.id, e))
+        const merged = new Map(entriesOf(kind).map((e) => [e.id, e]))
+        saved.forEach((e) => {
+          merged.set(e.id, e)
+        })
         const next = [...merged.values()]
-        if (kind === 'eval') configs.value.eval = next as EvalConfig[]; else configs.value.perf = next as PerfConfig[]
+        if (kind === 'eval') configs.value.eval = next as EvalConfig[]
+        else configs.value.perf = next as PerfConfig[]
         writeLibrary(CONFIGS_KEY, configs.value)
         selectedConfig.value[kind] = null
         message.success('Configuration imported')
-      }
+      },
     })
-  } catch (e) { message.error(e instanceof Error ? e.message : String(e)) }
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  }
 }
 function exportConnections() {
   // Connection exports never include API keys, even when remember-key is on.
-  const strip = (c: SavedConnection): SavedConnection => ({ ...c, value: { ...c.value, apiKey: '' }, rememberKey: false })
-  const value = { version: 1, connection: { ...connection.value, apiKey: '' }, rememberKey: false, savedConnections: savedConnections.value.map(strip) }
+  const strip = (c: SavedConnection): SavedConnection => ({
+    ...c,
+    value: { ...c.value, apiKey: '' },
+    rememberKey: false,
+  })
+  const value = {
+    version: 1,
+    connection: { ...connection.value, apiKey: '' },
+    rememberKey: false,
+    savedConnections: savedConnections.value.map(strip),
+  }
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }))
-  const a = document.createElement('a'); a.href = url; a.download = 'veval-connections.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'veval-connections.json'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 async function importConnections(event: Event) {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]; input.value = ''; if (!file) return
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
   try {
     if (file.size > 1024 * 1024) throw new Error('Files must be smaller than 1 MB')
     const data = readObject(JSON.parse(await file.text()))
     if (data.version !== 1) throw new Error('Unsupported file version')
     const current = normalizeConnection(data.connection)
-    const library: SavedConnection[] = Array.isArray(data.savedConnections) ? data.savedConnections.map(normalizeSavedConnection).map(c => ({ ...c, value: { ...c.value, apiKey: '' }, rememberKey: false })) : []
-    dialog.info({ title: 'Import connections?', content: `Apply the exported current connection and merge ${library.length} saved connections? API keys are never imported.`, positiveText: 'Import', negativeText: 'Cancel', onPositiveClick: () => { assignConnection({ ...current, apiKey: '' }); rememberKey.value = false; const merged = new Map(savedConnections.value.map(c => [c.id, c])); library.forEach(c => merged.set(c.id, c)); savedConnections.value = [...merged.values()]; writeLibrary(CONNECTIONS_KEY, savedConnections.value); message.success('Connections imported') } })
-  } catch (e) { message.error(e instanceof Error ? e.message : String(e)) }
+    const library: SavedConnection[] = Array.isArray(data.savedConnections)
+      ? data.savedConnections
+          .map(normalizeSavedConnection)
+          .map((c) => ({ ...c, value: { ...c.value, apiKey: '' }, rememberKey: false }))
+      : []
+    dialog.info({
+      title: 'Import connections?',
+      content: `Apply the exported current connection and merge ${library.length} saved connections? API keys are never imported.`,
+      positiveText: 'Import',
+      negativeText: 'Cancel',
+      onPositiveClick: () => {
+        assignConnection({ ...current, apiKey: '' })
+        rememberKey.value = false
+        const merged = new Map(savedConnections.value.map((c) => [c.id, c]))
+        library.forEach((c) => {
+          merged.set(c.id, c)
+        })
+        savedConnections.value = [...merged.values()]
+        writeLibrary(CONNECTIONS_KEY, savedConnections.value)
+        message.success('Connections imported')
+      },
+    })
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  }
 }
 function resetDraft(kind: TaskKind) {
   dialog.warning({
     title: `Reset ${kind} configuration?`,
     content: 'Clear this form back to its defaults. Saved configurations are kept.',
-    positiveText: 'Reset', negativeText: 'Cancel',
+    positiveText: 'Reset',
+    negativeText: 'Cancel',
     onPositiveClick: () => {
       setDraft(kind, kind === 'eval' ? createEvalDraft() : createPerfDraft())
       selectedConfig.value[kind] = null
@@ -476,10 +721,31 @@ function resetDraft(kind: TaskKind) {
   })
 }
 function resetConnection() {
-  dialog.warning({ title: 'Reset model connection?', content: 'Clear the connection fields. Saved connection entries are kept.', positiveText: 'Reset', negativeText: 'Cancel', onPositiveClick: () => { assignConnection(defaults()); rememberKey.value = false; selectedConnection.value = null } })
+  dialog.warning({
+    title: 'Reset model connection?',
+    content: 'Clear the connection fields. Saved connection entries are kept.',
+    positiveText: 'Reset',
+    negativeText: 'Cancel',
+    onPositiveClick: () => {
+      assignConnection(defaults())
+      rememberKey.value = false
+      selectedConnection.value = null
+    },
+  })
 }
-onMounted(() => { void loadDatasets(); void refreshActive() })
-onBeforeUnmount(() => { disposed = true; clearTimeout(timer); activeController?.abort(); logController?.abort(); submissions.forEach(c => c.abort()) })
+onMounted(() => {
+  void loadDatasets()
+  void refreshActive()
+})
+onBeforeUnmount(() => {
+  disposed = true
+  clearTimeout(timer)
+  activeController?.abort()
+  logController?.abort()
+  submissions.forEach((c) => {
+    c.abort()
+  })
+})
 </script>
 <template>
   <n-flex vertical :size="20">

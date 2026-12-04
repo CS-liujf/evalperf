@@ -13,7 +13,7 @@ export function metricKey(identity: MetricIdentity): string {
 /** Round half up (not banker's rounding) so displayed scores match the backend's. */
 export function roundHalfUp(value: number, precision: number): number {
   if (!Number.isFinite(value)) return value
-  const p = precision >= 0 ? precision : 0
+  const p = Math.max(precision, 0)
   const shifted = Number(`${value}e${p}`)
   if (Number.isFinite(shifted)) {
     const rounded = Number(`${Math.round(shifted)}e${-p}`)
@@ -38,7 +38,11 @@ export function formatScore(value: number | null | undefined, semantics?: Metric
   if (value === null || value === undefined || !Number.isFinite(value)) return MISSING
   if (!semantics) return String(roundHalfUp(value, 4))
   const scaled = value * (semantics.display_multiplier ?? 1)
-  return joinUnit(String(roundHalfUp(scaled, semantics.display_precision) || 0), semantics.display_unit, semantics.display_kind)
+  return joinUnit(
+    String(roundHalfUp(scaled, semantics.display_precision) || 0),
+    semantics.display_unit,
+    semantics.display_kind,
+  )
 }
 
 export function directionArrow(semantics?: MetricSemantics | null): string {

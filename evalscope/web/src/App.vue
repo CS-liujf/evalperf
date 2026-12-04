@@ -1,13 +1,24 @@
 <script lang="ts" setup>
+import { Book, DocumentText, Flask, Moon, Speedometer, Sunny } from '@vicons/ionicons-v5'
+import {
+  darkTheme,
+  lightTheme,
+  NButton,
+  NConfigProvider,
+  NDialogProvider,
+  NDivider,
+  NFlex,
+  NGlobalStyle,
+  NIcon,
+  NLayout,
+  NLayoutHeader,
+  NMessageProvider,
+} from 'naive-ui'
+import type { Component } from 'vue'
 import { watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NConfigProvider, NMessageProvider, NDialogProvider, NGlobalStyle, NButton, NDivider, NFlex, NIcon, NLayout, NLayoutHeader, darkTheme } from 'naive-ui'
-import { Book, DocumentText, Flask, Moon, Speedometer, Sunny } from '@vicons/ionicons-v5'
-import type { Component } from 'vue'
-import { dark, rootPath, toggleTheme } from './state'
-import { lightTheme } from 'naive-ui'
-import { api } from './api/client'
-import type { ConfigResponse } from './api/generated/contracts'
+import { dark, toggleTheme } from './state'
+
 const route = useRoute()
 const router = useRouter()
 // Same five sections as the original dashboard; only Performance is implemented so far.

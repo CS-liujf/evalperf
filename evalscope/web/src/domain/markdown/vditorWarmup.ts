@@ -62,7 +62,10 @@ export function warmUpVditor(options: RenderOptions = {}): Promise<void> {
   warmup = (async () => {
     if (typeof document === 'undefined') return
     await new Promise<void>((resolve, reject) => {
-      if (document.getElementById(LUTE_SCRIPT_ID)) { resolve(); return }
+      if (document.getElementById(LUTE_SCRIPT_ID)) {
+        resolve()
+        return
+      }
       const script = document.createElement('script')
       script.src = assetUrl(cdn, 'js/lute/lute.min.js')
       script.async = true
@@ -74,7 +77,10 @@ export function warmUpVditor(options: RenderOptions = {}): Promise<void> {
         script.id = LUTE_SCRIPT_ID
         resolve()
       }
-      script.onerror = () => { script.remove(); reject(new Error('Failed to load the markdown engine')) }
+      script.onerror = () => {
+        script.remove()
+        reject(new Error('Failed to load the markdown engine'))
+      }
       document.head.appendChild(script)
     })
     // `preview` returns a promise that settles once the whole chain is done, so
@@ -87,11 +93,15 @@ export function warmUpVditor(options: RenderOptions = {}): Promise<void> {
     host.style.display = 'none'
     document.body.appendChild(host)
     try {
-      await preview(host, 'warmup\n\n```js\nconst ready = true\n```\n\n$$\nx^2\n$$', renderOptions({ cdn, theme: dark.value ? 'dark' : 'light' }))
+      await preview(
+        host,
+        'warmup\n\n```js\nconst ready = true\n```\n\n$$\nx^2\n$$',
+        renderOptions({ cdn, theme: dark.value ? 'dark' : 'light' }),
+      )
     } finally {
       host.remove()
     }
-  })().catch(error => {
+  })().catch((error) => {
     // A failed warm-up must not break the page: the real render retries lazily.
     warmup = undefined
     console.warn('[vditor] warm-up skipped:', error)
@@ -110,7 +120,11 @@ const renderSeq = new WeakMap<HTMLElement, number>()
  * Resolves when the content is in the DOM. Calls for the same element are
  * last-call-wins: an older in-flight render that finishes late is discarded.
  */
-export async function renderMarkdown(element: HTMLElement, markdown: string, options: RenderOptions & RenderExtras = {}): Promise<void> {
+export async function renderMarkdown(
+  element: HTMLElement,
+  markdown: string,
+  options: RenderOptions & RenderExtras = {},
+): Promise<void> {
   const seq = (renderSeq.get(element) ?? 0) + 1
   renderSeq.set(element, seq)
   await warmUpVditor(options)
@@ -132,4 +146,3 @@ export async function renderMarkdown(element: HTMLElement, markdown: string, opt
 // this independent of page code; pages may still call warmUpVditor() and will
 // just join this same promise.
 void warmUpVditor()
-

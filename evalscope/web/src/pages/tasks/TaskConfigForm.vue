@@ -1,26 +1,45 @@
 <script lang="ts" setup>
-import { computed } from 'vue'
 import {
-  NCollapse, NCollapseItem, NFlex, NForm, NFormItem, NGi, NGrid, NInput, NInputNumber, NSelect, NSwitch,
+  NCollapse,
+  NCollapseItem,
+  NFlex,
+  NForm,
+  NFormItem,
+  NGi,
+  NGrid,
+  NInput,
+  NInputNumber,
+  NSelect,
+  NSwitch,
 } from 'naive-ui'
+import { computed } from 'vue'
 import type { PerfDatasetEntry } from '../../api/generated/contracts'
-import { datasetFields, needsTokenizer, type EvalDraft, type PerfDraft, type TaskKind } from './taskConfig'
+import { datasetFields, type EvalDraft, needsTokenizer, type PerfDraft, type TaskKind } from './taskConfig'
 
-const props = withDefaults(defineProps<{
-  kind: TaskKind
-  modelValue: EvalDraft | PerfDraft
-  /** Datasets the server can run, loaded from its plugin registry. */
-  perfDatasets?: PerfDatasetEntry[]
-  disabled?: boolean
-}>(), { perfDatasets: () => [] })
+const props = withDefaults(
+  defineProps<{
+    kind: TaskKind
+    modelValue: EvalDraft | PerfDraft
+    /** Datasets the server can run, loaded from its plugin registry. */
+    perfDatasets?: PerfDatasetEntry[]
+    disabled?: boolean
+  }>(),
+  { perfDatasets: () => [] },
+)
 const emit = defineEmits<{ 'update:modelValue': [value: EvalDraft | PerfDraft] }>()
 
-const evaluation = computed(() => props.kind === 'eval' ? props.modelValue as EvalDraft : undefined)
-const performance = computed(() => props.kind === 'perf' ? props.modelValue as PerfDraft : undefined)
-const datasetOptions = computed(() => props.perfDatasets.map(entry => ({ label: entry.name, value: entry.name })))
-const tokenizerRequired = computed(() => !!performance.value && needsTokenizer(performance.value.dataset, props.perfDatasets))
+const evaluation = computed(() => (props.kind === 'eval' ? (props.modelValue as EvalDraft) : undefined))
+const performance = computed(() => (props.kind === 'perf' ? (props.modelValue as PerfDraft) : undefined))
+const datasetOptions = computed(() => props.perfDatasets.map((entry) => ({ label: entry.name, value: entry.name })))
+const tokenizerRequired = computed(
+  () => !!performance.value && needsTokenizer(performance.value.dataset, props.perfDatasets),
+)
 // What the selected dataset can use inside the "Dataset path and options" section.
-const datasetSection = computed(() => performance.value ? datasetFields(performance.value.dataset, props.perfDatasets) : { path: 'optional' as const, args: true })
+const datasetSection = computed(() =>
+  performance.value
+    ? datasetFields(performance.value.dataset, props.perfDatasets)
+    : { path: 'optional' as const, args: true },
+)
 
 function updateEval(patch: Partial<EvalDraft>): void {
   if (!props.disabled && evaluation.value) emit('update:modelValue', { ...evaluation.value, ...patch })

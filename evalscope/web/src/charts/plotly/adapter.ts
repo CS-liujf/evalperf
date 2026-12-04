@@ -21,7 +21,13 @@ function withAlpha(color: string, alpha: number): string {
 }
 
 function traceOf(series: ChartSpec['panels'][number]['series'][number], xaxis: string, yaxis: string): Data {
-  const common = { x: series.points.map(point => point[0]), y: series.points.map(point => point[1]), name: series.name, xaxis, yaxis }
+  const common = {
+    x: series.points.map((point) => point[0]),
+    y: series.points.map((point) => point[1]),
+    name: series.name,
+    xaxis,
+    yaxis,
+  }
   if (series.kind === 'bar') return { ...common, type: 'bar', marker: { color: series.color } } as Data
   return {
     ...common,
@@ -40,7 +46,7 @@ export interface PlotlyFigure {
 
 export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
   const grid = { gridcolor: GRID[theme], zerolinecolor: GRID[theme] }
-  const continuous = spec.x.ticks.every(tick => typeof tick === 'number')
+  const continuous = spec.x.ticks.every((tick) => typeof tick === 'number')
   const panels = spec.panels
   // plotly names the axes of the first panel "x" and "y" and numbers the others.
   const suffix = (panel: number) => (panel === 0 ? '' : String(panel + 1))
@@ -49,7 +55,7 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
   const data: Data[] = []
   const layout: Record<string, unknown> = { hovermode: 'x unified', showlegend: true, bargap: 0.2 }
 
-  const weights = panels.map(panel => panel.weight ?? 1)
+  const weights = panels.map((panel) => panel.weight ?? 1)
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0)
   const usable = 1 - PANEL_GAP * last
   // Panels are placed from the top down; each one's axes share its vertical span.
@@ -78,26 +84,33 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
       ...grid,
     }
     if (panel.right && rightAxis) {
-      layout[`yaxis${rightNumber}`] = { domain, overlaying: `y${name}`, side: 'right', title: panel.right, showgrid: false }
+      layout[`yaxis${rightNumber}`] = {
+        domain,
+        overlaying: `y${name}`,
+        side: 'right',
+        title: panel.right,
+        showgrid: false,
+      }
     }
-    layout[`xaxis${name}`] = index === last
-      ? {
-          domain: [0, 1],
-          anchor: `y${name}`,
-          title: spec.x.label,
-          ...(continuous
-            ? { tickvals: spec.x.ticks, ...(spec.x.range ? { range: spec.x.range } : {}) }
-            : { type: 'category', categoryorder: 'array', categoryarray: spec.x.ticks }),
-          ...grid,
-        }
-      : {
-          // Only the bottom panel labels the x axis; the others follow it when zooming.
-          domain: [0, 1],
-          anchor: `y${name}`,
-          matches: `x${suffix(last)}`,
-          showticklabels: false,
-          ...grid,
-        }
+    layout[`xaxis${name}`] =
+      index === last
+        ? {
+            domain: [0, 1],
+            anchor: `y${name}`,
+            title: spec.x.label,
+            ...(continuous
+              ? { tickvals: spec.x.ticks, ...(spec.x.range ? { range: spec.x.range } : {}) }
+              : { type: 'category', categoryorder: 'array', categoryarray: spec.x.ticks }),
+            ...grid,
+          }
+        : {
+            // Only the bottom panel labels the x axis; the others follow it when zooming.
+            domain: [0, 1],
+            anchor: `y${name}`,
+            matches: `x${suffix(last)}`,
+            showticklabels: false,
+            ...grid,
+          }
   })
 
   // Room for the axis titles and tick labels at the right edge, where a second axis is drawn.
