@@ -104,10 +104,18 @@ function tooltipOf(spec: ChartSpec, series: Series[]): (items: TooltipItem | Too
         ? [`${marker}${description.name}: ${formatValue(description, value)}`]
         : []
     })
-    // Each line is a block of its own, so that one series is shown per line.
-    return [`<div>${spec.x.label}: ${position}</div>`, ...lines.map((line) => `<div>${line}</div>`)].join('')
+    // Each line is a block of its own, so that one series is shown per line, and
+    // the lines are set apart: with the dots before them they would run together.
+    return [
+      `<div ${LINE_STYLE}>${spec.x.label}: ${position}</div>`,
+      ...lines.map((line) => `<div ${LINE_STYLE}>${line}</div>`),
+    ].join('')
   }
 }
+
+/** How far apart two lines of the tooltip are, as a multiple of the text height. */
+const TOOLTIP_LINE_HEIGHT = 2
+const LINE_STYLE = `style="line-height: ${TOOLTIP_LINE_HEIGHT}"`
 
 /** The panel a series is drawn in: its x axis and the y axis that scales it. */
 interface Placement {
