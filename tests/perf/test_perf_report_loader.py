@@ -78,6 +78,54 @@ class TestPerfReportLoader(unittest.TestCase):
         _, x_title = perf_charts._x_axis([run])
         self.assertEqual(x_title, 'Concurrency')
 
+    def test_request_x_axis_starts_at_zero_with_sparse_ticks(self):
+        from evalscope.perf.utils.report import perf_charts
+
+        for count in (1, 6, 50, 500, 5000):
+            axis = perf_charts._request_x_axis(count)
+            top = max(count - 1, 1)
+            self.assertEqual(axis['range'], [0, top])
+            self.assertLessEqual(len(range(0, top + 1, axis['dtick'])), 11)
+        self.assertEqual(perf_charts._request_x_axis(6)['dtick'], 1)
+        self.assertEqual(perf_charts._request_x_axis(50)['dtick'], 5)
+        self.assertEqual(perf_charts._request_x_axis(500)['dtick'], 50)
+
+    def test_request_context_chart_stacks_three_panels_on_one_x_axis(self) -> None:
+        from types import SimpleNamespace
+
+        from evalscope.perf.utils.perf_models import RequestRecord
+        from evalscope.perf.utils.report import perf_charts
+
+        # Each request sends what the previous one sent, its reply included, plus something new.
+        requests = [
+            RequestRecord(
+                start_time=index,
+                prompt_tokens=prompt,
+                completion_tokens=50,
+                first_chunk_latency=1000.0 + index,
+                time_per_output_token=20.0,
+            )
+            for index, prompt in enumerate((1000, 1600, 2400))
+        ]
+        run = SimpleNamespace(requests=requests, dir_name='parallel_1_number_1')
+        self.assertEqual(perf_charts._context_tokens(requests), ([0, 1050, 1650], [1000, 550, 750]))
+
+        token = perf_charts.FIGURE_JSON.set(True)
+        try:
+            figure = json.loads(perf_charts.build_request_context_chart(run))
+        finally:
+            perf_charts.FIGURE_JSON.reset(token)
+
+        self.assertEqual([trace['name'] for trace in figure['data']], ['TPOT', 'TTFT', 'New tokens', 'History tokens'])
+        self.assertEqual([trace['yaxis'] for trace in figure['data']], ['y', 'y4', 'y2', 'y3'])
+        self.assertEqual([trace['y'] for trace in figure['data'][2:]], [[1000, 550, 750], [0, 1050, 1650]])
+        # TTFT shares the top panel with TPOT, on the axis at its right edge.
+        self.assertEqual(figure['layout']['yaxis4']['domain'], figure['layout']['yaxis']['domain'])
+        self.assertEqual(figure['layout']['yaxis4']['overlaying'], 'y')
+        # The upper panels follow the x axis of the bottom one, which starts at request 0.
+        self.assertEqual(figure['layout']['xaxis2']['matches'], 'x3')
+        self.assertEqual(figure['layout']['xaxis3']['range'], [0, 2])
+
     def test_html_percentiles_distinguish_missing_values_from_zero(self) -> None:
         from evalscope.perf.utils.report.generate_report import gen_perf_html_report
 

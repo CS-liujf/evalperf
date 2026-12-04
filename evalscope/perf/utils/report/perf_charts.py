@@ -318,6 +318,22 @@ def _x_axis(runs: 'List[RunData]'):
     return [r.parallel for r in runs], 'Concurrency'
 
 
+def _request_x_axis(count: int) -> Dict[str, Any]:
+    """Return the x axis of the per-request charts (one point per request).
+
+    The axis starts at 0, the index of the first request, instead of the padded
+    range plotly picks by default. Ticks sit every *step* requests, where *step*
+    is the smallest round number (1, 2, 5, 10, 20, 50, ...) that keeps at most
+    ten labelled intervals: a tick on every request is readable for a few dozen
+    points and unusable beyond that.
+    """
+    top = max(count - 1, 1)
+    target = -(-top // 10)
+    magnitude = 10 ** (len(str(target)) - 1)
+    step = next(candidate * magnitude for candidate in (1, 2, 5, 10) if candidate * magnitude >= target)
+    return dict(range=[0, top], tick0=0, dtick=step, **_GRID)
+
+
 # ---------------------------------------------------------------------------
 # Per-sweep charts (one data point per run)
 # ---------------------------------------------------------------------------
@@ -601,6 +617,7 @@ def build_request_detail_tabs(run: 'RunData', is_embedding: bool, theme: str = '
                 x_title='Request Index',
                 y_title='Latency (s)',
                 div_id=f'req-latency-{safe}',
+                extra_layout=dict(xaxis=_request_x_axis(len(sorted_reqs))),
                 theme=theme,
             ),
         }
@@ -646,6 +663,7 @@ def build_request_detail_tabs(run: 'RunData', is_embedding: bool, theme: str = '
                     x_title='Request Index',
                     y_title='Time (ms)',
                     div_id=f'req-ttft-tpot-itl-{safe}',
+                    extra_layout=dict(xaxis=_request_x_axis(len(sorted_reqs))),
                     theme=theme,
                 ),
             }
@@ -681,6 +699,7 @@ def build_request_detail_tabs(run: 'RunData', is_embedding: bool, theme: str = '
                 x_title='Request Index',
                 y_title='Token Count',
                 div_id=f'req-tokens-{safe}',
+                extra_layout=dict(xaxis=_request_x_axis(len(sorted_reqs))),
                 theme=theme,
             ),
         }
@@ -710,7 +729,10 @@ def build_request_detail_tabs(run: 'RunData', is_embedding: bool, theme: str = '
                 x_title='Request Index',
                 y_title='Success (1 = OK, 0 = Fail)',
                 div_id=f'req-success-{safe}',
-                extra_layout=dict(yaxis=dict(range=[-0.2, 1.4], tickvals=[0, 1], ticktext=['Fail', 'OK'], **_GRID)),
+                extra_layout=dict(
+                    xaxis=_request_x_axis(len(sorted_reqs)),
+                    yaxis=dict(range=[-0.2, 1.4], tickvals=[0, 1], ticktext=['Fail', 'OK'], **_GRID),
+                ),
                 theme=theme,
             ),
         }
@@ -792,6 +814,25 @@ def build_percentile_chart(run: 'RunData', is_embedding: bool, theme: str = 'dar
     return latency_chart, token_lat_chart
 
 
+def _context_tokens(sorted_reqs: List[Any]) -> Tuple[List[int], List[int]]:
+    """Return *(history, new)*: the input tokens each request carries and adds.
+
+    The history of a request is the part of its input that earlier requests of the
+    conversation already sent, the model's replies included: what its KV cache holds
+    from before. Requests are taken in order, so the result is only meaningful for a
+    run that holds a single conversation.
+    """
+    history: List[int] = []
+    new_tokens: List[int] = []
+    prev_total = 0  # prompt + completion token count of the previous request
+    for r in sorted_reqs:
+        prompt = r.prompt_tokens or 0
+        history.append(min(prev_total, prompt))
+        new_tokens.append(max(prompt - prev_total, 0))
+        prev_total = prompt + (r.completion_tokens or 0)
+    return history, new_tokens
+
+
 def build_request_3d_chart(run: 'RunData', theme: str = 'dark') -> str:
     """3D line chart: TTFT / TPOT / avg ITL per request across token space.
 
@@ -812,14 +853,7 @@ def build_request_3d_chart(run: 'RunData', theme: str = 'dark') -> str:
     sorted_reqs = sorted(run.requests, key=lambda r: r.start_time)
     safe = re.sub(r'[^a-zA-Z0-9_]', '_', run.dir_name)
 
-    history: List[int] = []
-    new_tokens: List[int] = []
-    prev_total = 0  # prompt + completion token count of the previous request
-    for r in sorted_reqs:
-        prompt = r.prompt_tokens or 0
-        history.append(min(prev_total, prompt))
-        new_tokens.append(max(prompt - prev_total, 0))
-        prev_total = prompt + (r.completion_tokens or 0)
+    history, new_tokens = _context_tokens(sorted_reqs)
 
     ttft_y = [r.first_chunk_latency if r.first_chunk_latency is not None else 0 for r in sorted_reqs]
     tpot_y = [r.time_per_output_token if r.time_per_output_token is not None else 0 for r in sorted_reqs]
@@ -885,3 +919,97 @@ def build_request_3d_chart(run: 'RunData', theme: str = 'dark') -> str:
         theme=theme,
         aspectratio=aspectratio,
     )
+
+
+def build_request_context_chart(run: 'RunData', theme: str = 'dark') -> str:
+    """Three stacked 2D charts over the requests of one conversation, sharing one x axis.
+
+    From top to bottom: TPOT and TTFT, each on a y axis of its own because TTFT is
+    far larger; the input tokens each request adds (bars); the history tokens it
+    carries, i.e. what its KV cache holds (area). A request sits at the same position
+    in all three and zooming one panel zooms the others, so a change in timing can be
+    read against what that request sent.
+    """
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+
+    if not run.requests:
+        return ''
+
+    sorted_reqs = sorted(run.requests, key=lambda r: r.start_time)
+    safe = re.sub(r'[^a-zA-Z0-9_]', '_', run.dir_name)
+    xs = list(range(len(sorted_reqs)))
+    history, new_tokens = _context_tokens(sorted_reqs)
+    ttft_y = [r.first_chunk_latency if r.first_chunk_latency is not None else 0 for r in sorted_reqs]
+    tpot_y = [r.time_per_output_token if r.time_per_output_token is not None else 0 for r in sorted_reqs]
+    time_hover = 'Request %{x}<br>%{y:,.0f} ms<extra>%{fullData.name}</extra>'
+    token_hover = 'Request %{x}<br>%{y:,} tokens<extra>%{fullData.name}</extra>'
+
+    fig = make_subplots(rows=3, shared_xaxes=True, vertical_spacing=0.08, row_heights=[0.5, 0.25, 0.25])
+    fig.add_trace(
+        go.Scatter(
+            x=xs,
+            y=tpot_y,
+            name='TPOT',
+            mode='lines+markers',
+            line=dict(color=YELLOW, width=1.5),
+            marker=dict(size=4),
+            hovertemplate=time_hover,
+        ),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=xs,
+            y=ttft_y,
+            name='TTFT',
+            mode='lines+markers',
+            line=dict(color=GREEN, width=1.5),
+            marker=dict(size=4),
+            hovertemplate=time_hover,
+        ),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Bar(x=xs, y=new_tokens, name='New tokens', marker=dict(color=PURPLE), hovertemplate=token_hover),
+        row=2,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=xs,
+            y=history,
+            name='History tokens',
+            mode='lines',
+            line=dict(color=ACCENT, width=1.5),
+            fill='tozeroy',
+            fillcolor='rgba(99,179,237,0.12)',
+            hovertemplate=token_hover,
+        ),
+        row=3,
+        col=1,
+    )
+
+    # make_subplots binds every trace it places to the axes of its panel, so TTFT is
+    # moved to the second axis of the top panel only afterwards.
+    fig.update_traces(yaxis='y4', selector=dict(name='TTFT'))
+
+    # An overlaying axis has to be told which panel it belongs to.
+    top_panel = list(fig.layout.yaxis.domain)
+    fig.update_layout(
+        **ChartBuilder.layout(
+            theme=theme,
+            bargap=0.2,
+            xaxis=_request_x_axis(len(sorted_reqs)),
+            yaxis=dict(title='TPOT (ms)', **_GRID),
+            yaxis4=dict(overlaying='y', side='right', domain=top_panel, title='TTFT (ms)', showgrid=False),
+            yaxis2=dict(title='New tokens', rangemode='tozero', **_GRID),
+            yaxis3=dict(title='History tokens', rangemode='tozero', **_GRID),
+            # make_subplots already makes the upper x axes follow the bottom one.
+            xaxis2=dict(**_GRID),
+            xaxis3=dict(title='Request Index', **_request_x_axis(len(sorted_reqs))),
+        )
+    )
+    return ChartBuilder.to_div(fig, f'req-context-{safe}')
