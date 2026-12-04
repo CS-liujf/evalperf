@@ -78,10 +78,14 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0)
   const usable = 1 - PANEL_GAP * last
 
-  // Stacked panels are not separate plots. All of them are drawn over the one x axis, and
-  // what separates them is the vertical span each panel's y axis is limited to. To plotly
-  // they are one plotting area, which is what makes the tooltip and the guide line cover
-  // all panels at once; several x axes that merely follow each other would not.
+  // Stacked panels are drawn over the one x axis; what separates them is the vertical
+  // span each panel's y axis is limited to. Several x axes that merely follow each other
+  // would not do: the guide line and the hover would stay in the panel under the mouse.
+  // To plotly the panels are still separate subplots, so the hover has to be extended
+  // to them on purpose. By default it takes in the panel under the mouse and the
+  // subplots overlaid on it; with "axis" it also takes in the stacked ones that share
+  // the x axis, and its one box lists the series of every panel.
+  if (panels.length > 1) layout.hoversubplots = 'axis'
   let top = 1
   panels.forEach((panel, index) => {
     const name = suffix(index)
@@ -119,10 +123,12 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
   })
 
   // The x axis sits under the bottom panel; that is where its ticks and its title go.
+  // Its title also heads the tooltip, followed by the position: "Request Index: 20".
   layout.xaxis = {
     domain: [0, 1],
     anchor: `y${suffix(last)}`,
     title: spec.x.label,
+    unifiedhovertitle: { text: `${spec.x.label}: %{x}` },
     ...(continuous
       ? { tickvals: spec.x.ticks, ...(spec.x.range ? { range: spec.x.range } : {}) }
       : { type: 'category', categoryorder: 'array', categoryarray: spec.x.ticks }),
