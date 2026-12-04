@@ -435,11 +435,13 @@ Each trace contains only token-length metadata (per-turn prompt length, output l
 
 Each trace starts with ~8 k initial-prompt tokens; total input volume per trace is ~25 k-50 k tokens. Each jsonl has ~8000 traces, more than enough for long-running statistically meaningful tests.
 
-Bring your own trace? Feed any jsonl in the same format via `--dataset-path`:
+Bring your own trace? Use the `trie_custom` dataset and pass a jsonl in the same format via `--dataset-path`:
 
 ```bash
-evalscope perf ... --dataset trie_office_work --dataset-path /path/to/your_traces.jsonl
+evalscope perf ... --dataset trie_custom --dataset-path /path/to/your_traces.jsonl
 ```
+
+The three built-in datasets always replay their own workload and do not read `--dataset-path`.
 
 **Required**: `--tokenizer-path` (for synthesizing prompts to exact target lengths)
 

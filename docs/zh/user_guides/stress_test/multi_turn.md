@@ -415,11 +415,13 @@ evalscope perf \
 
 每条 trace 默认初始 prompt 约 8k token，整体 input 量级 25k-50k token / trace。所有 trace 加在一起每个文件约 8000 条，足够长时间跑出统计意义。
 
-想用自己的 trace？把同样格式的 jsonl 喂给 `--dataset-path` 即可：
+想回放自己的 trace？用 `trie_custom` 数据集，把同样格式的 jsonl 传给 `--dataset-path`：
 
 ```bash
-evalscope perf ... --dataset trie_office_work --dataset-path /path/to/your_traces.jsonl
+evalscope perf ... --dataset trie_custom --dataset-path /path/to/your_traces.jsonl
 ```
+
+三个内置数据集只使用各自自带的 workload，不读取 `--dataset-path`。
 
 **必需参数**：`--tokenizer-path`（用于合成精确长度的 prompt）
 

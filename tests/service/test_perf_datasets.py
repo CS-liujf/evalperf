@@ -6,7 +6,17 @@ from evalscope.perf.arguments import Arguments as PerfArguments
 from evalscope.perf.plugin.registry import DatasetRegistry
 from evalscope.service.app import create_app
 
-PATH_REQUIRED = ['custom', 'custom_multi_turn', 'embed', 'embedding', 'embedding_batch', 'line_by_line', 'rerank', 'workload_trace']
+PATH_REQUIRED = [
+    'custom',
+    'custom_multi_turn',
+    'embed',
+    'embedding',
+    'embedding_batch',
+    'line_by_line',
+    'rerank',
+    'trie_custom',
+    'workload_trace',
+]
 PATH_OPTIONAL = [
     'longalpaca',
     'openqa',
@@ -15,9 +25,6 @@ PATH_OPTIONAL = [
     'share_gpt_zh',
     'share_gpt_zh_multi_turn',
     'swe_smith',
-    'trie_agentic_coding',
-    'trie_code_qa',
-    'trie_office_work',
 ]
 ACCEPTS_DATASET_ARGS = [
     'line_by_line',
@@ -57,6 +64,7 @@ def test_datasets_that_need_a_tokenizer_are_flagged(tmp_path) -> None:
         'trie_agentic_coding',
         'trie_code_qa',
         'trie_office_work',
+        'trie_custom',
         'random_embedding',
         'random_embedding_batch',
         'random_rerank',
@@ -77,7 +85,7 @@ def test_datasets_that_accept_arguments_are_reported(tmp_path) -> None:
 
 
 @pytest.mark.parametrize(
-    'dataset', ['random', 'random_multi_turn', 'trie_agentic_coding', 'random_embedding', 'random_rerank']
+    'dataset', ['random', 'random_multi_turn', 'trie_agentic_coding', 'trie_custom', 'random_embedding', 'random_rerank']
 )
 def test_flagged_datasets_do_fail_without_a_tokenizer(dataset: str) -> None:
     """The flag must not drift from what the plugin enforces."""

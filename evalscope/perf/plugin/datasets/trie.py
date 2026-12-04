@@ -12,6 +12,11 @@ Three workloads are re-hosted on ModelScope as ``evalscope/trie-workloads``:
 * ``code_qa_8k.jsonl`` - code Q&A traces, ~8k context
 * ``office_work_8k.jsonl`` - office-work agent traces, ~8k context
 
+Each workload is its own dataset (``trie_agentic_coding``, ``trie_code_qa``,
+``trie_office_work``) and always replays that file. To replay a trace file of
+your own, use the ``trie_custom`` dataset, which takes the file from
+``--dataset-path``.
+
 Trace schema (one JSON object per line):
 
 * ``input_prompt_length`` (int): initial user prompt length in tokens
@@ -66,8 +71,8 @@ class TrieReplayBase(RandomDatasetPlugin):
 
     FILE_NAME: str = ''  # subclasses must override
     dataset_source = DatasetSource(dataset_id='evalscope/trie-workloads')
-    # A path replaces the trace file downloaded from the hub; it is not needed otherwise.
-    dataset_path_usage = 'optional'
+    # A built-in workload is downloaded from the hub; only ``trie_custom`` reads a path.
+    dataset_path_usage = 'unused'
 
     def __init__(self, query_parameters: Arguments):
         super().__init__(query_parameters)
@@ -78,8 +83,17 @@ class TrieReplayBase(RandomDatasetPlugin):
             )
 
     def _resolve_dataset_path(self) -> str:
-        if self.query_parameters.dataset_path and os.path.isfile(self.query_parameters.dataset_path):
-            return self.query_parameters.dataset_path
+        supplied = self.query_parameters.dataset_path
+        if supplied and os.path.isfile(supplied):
+            # The runner reuses the arguments object across a sweep, so from the second run on
+            # this is the workload file resolved below. Any other file would silently replace
+            # the built-in workload the dataset name stands for.
+            if os.path.basename(supplied) == self.FILE_NAME:
+                return supplied
+            raise ValueError(
+                f'{self.FILE_NAME} is the built-in workload of this dataset and --dataset-path is not '
+                'read here; use --dataset trie_custom to replay a trace file of your own.'
+            )
         path = self.download_hub_file(file_name=self.FILE_NAME)
         self.query_parameters.dataset_path = path
         return path
@@ -195,3 +209,24 @@ class TrieOfficeWorkPlugin(TrieReplayBase):
     """Office-work agent traces (~8k context). Source: applied-compute/trie."""
 
     FILE_NAME = 'office_work_8k.jsonl'
+
+
+@register_dataset('trie_custom')
+class TrieCustomPlugin(TrieReplayBase):
+    """Replay a trace file of your own, in the same schema as the built-in workloads."""
+
+    FILE_NAME = ''  # never downloaded: the trace file comes from --dataset-path
+    dataset_path_usage = 'required'
+
+    def __init__(self, query_parameters: Arguments):
+        path = query_parameters.dataset_path
+        if not path:
+            raise ValueError(
+                'trie_custom requires --dataset-path to point at a local trie trace file (one JSON object per line).'
+            )
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"The specified dataset_path '{path}' does not exist.")
+        super().__init__(query_parameters)
+
+    def _resolve_dataset_path(self) -> str:
+        return self.query_parameters.dataset_path

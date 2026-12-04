@@ -9,13 +9,20 @@ Covers:
 """
 import json
 import unittest
+from types import SimpleNamespace
 from typing import Any, Dict, List
 from unittest.mock import patch
 
 from evalscope.perf.arguments import Arguments
 from evalscope.perf.main import run_perf_benchmark
 from evalscope.perf.plugin.datasets.base import Turn
-from evalscope.perf.plugin.datasets.trie import TrieAgenticCodingPlugin, TrieCodeQaPlugin, TrieOfficeWorkPlugin
+from evalscope.perf.plugin.datasets.trie import (
+    TrieAgenticCodingPlugin,
+    TrieCodeQaPlugin,
+    TrieCustomPlugin,
+    TrieOfficeWorkPlugin,
+    TrieReplayBase,
+)
 from tests.perf.perf_test_base import DASHSCOPE_CHAT_URL, PerfTestBase
 
 
@@ -134,6 +141,44 @@ class TestTriePluginRegistration(unittest.TestCase):
         self.assertEqual(len(names), 3)
         for n in names:
             self.assertTrue(n.endswith('.jsonl'))
+
+
+class TestTrieCustom(unittest.TestCase):
+    """``trie_custom`` reads a trace file of your own; a built-in workload never does."""
+
+    ISFILE = 'evalscope.perf.plugin.datasets.trie.os.path.isfile'
+
+    def test_custom_reads_the_given_file(self) -> None:
+        plugin = TrieCustomPlugin.__new__(TrieCustomPlugin)
+        plugin.query_parameters = SimpleNamespace(dataset_path='/data/my_traces.jsonl')
+        with patch.object(TrieCustomPlugin, 'download_hub_file', side_effect=AssertionError('must not download')):
+            self.assertEqual(plugin._resolve_dataset_path(), '/data/my_traces.jsonl')
+
+    def test_builtin_keeps_its_own_workload_file(self) -> None:
+        """From the second run of a sweep on, the arguments carry the file resolved earlier."""
+        plugin = _make_plugin_without_tokenizer()
+        plugin.query_parameters = SimpleNamespace(dataset_path='/cache/agentic_coding_8k.jsonl')
+        with patch(self.ISFILE, return_value=True), patch.object(
+            TrieAgenticCodingPlugin, 'download_hub_file', side_effect=AssertionError('must not download')
+        ):
+            self.assertEqual(plugin._resolve_dataset_path(), '/cache/agentic_coding_8k.jsonl')
+
+    def test_builtin_refuses_another_file(self) -> None:
+        plugin = _make_plugin_without_tokenizer()
+        plugin.query_parameters = SimpleNamespace(dataset_path='/data/my_traces.jsonl')
+        with patch(self.ISFILE, return_value=True), patch.object(
+            TrieAgenticCodingPlugin, 'download_hub_file', side_effect=AssertionError('must not download')
+        ):
+            with self.assertRaises(ValueError):
+                plugin._resolve_dataset_path()
+
+    def test_custom_requires_a_path(self) -> None:
+        with patch.object(TrieReplayBase, '__init__', return_value=None):
+            with self.assertRaises(ValueError):
+                TrieCustomPlugin(SimpleNamespace(dataset_path=None, multi_turn=True))
+            with patch(self.ISFILE, return_value=False):
+                with self.assertRaises(FileNotFoundError):
+                    TrieCustomPlugin(SimpleNamespace(dataset_path='/missing.jsonl', multi_turn=True))
 
 
 class TestTrieReplayE2E(PerfTestBase):
