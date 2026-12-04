@@ -5,6 +5,16 @@ repos:
       - id: ruff-check
         args: [--fix]
       - id: ruff-format
+  # Biome lints and formats the frontend. Its configuration lives in evalscope/web, where Biome
+  # has to be started from: run from the repository root it does not pick that configuration up.
+  - repo: https://github.com/biomejs/pre-commit
+    rev: v2.6.10
+    hooks:
+      - id: biome-check
+        additional_dependencies: ['@biomejs/biome@2.6.10']
+        entry: sh -c 'cd evalscope/web && biome check --write .'
+        pass_filenames: false
+        files: ^evalscope/web/.*\.(vue|ts|js|json|css|html)$
   - repo: https://github.com/pre-commit/pre-commit-hooks.git
     rev: v6.0.0
     hooks:

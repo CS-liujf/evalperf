@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "typecheck": "vue-tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
     "preview": "vite preview",
     "contracts:generate": "tsx scripts/generateApiContracts.ts",
     "contracts:check": "tsx scripts/generateApiContracts.ts --check",
@@ -22,6 +24,7 @@
     "vue-router": "^5.5.1"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@playwright/test": "^1.65.1",
     "@types/node": "^24.12.2",
     "@types/plotly.js": "^3.0.15",
