@@ -2,10 +2,11 @@
  * Turns a chart description into what plotly.js draws: the traces and the layout.
  *
  * Everything plotly-specific about the app's charts lives here: axis names, panel
- * domains, grid colors, margins. Nothing outside this folder needs to know them.
+ * domains, grid colors, margins, tooltip text. Nothing outside this folder needs to
+ * know them.
  */
 import type { Data, Layout } from 'plotly.js'
-import type { ChartSpec } from '../spec'
+import type { ChartSpec, Series } from '../spec'
 
 /** The surface the chart is drawn on, decided by the app's color mode. */
 export type ChartTheme = 'light' | 'dark'
@@ -20,13 +21,30 @@ function withAlpha(color: string, alpha: number): string {
   return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`
 }
 
-function traceOf(series: ChartSpec['panels'][number]['series'][number], xaxis: string, yaxis: string): Data {
+/**
+ * How one value of a series is written in a tooltip, as a plotly format: thousands
+ * separated, the given number of decimals, then the unit. A percent sign is a format
+ * character to plotly and is written twice.
+ */
+function valueFormat(series: Series): string {
+  const digits = series.decimals ?? 2
+  const unit = series.unit ? ` ${series.unit.replace(/%/g, '%%')}` : ''
+  return `%{y:,.${digits}f}${unit}`
+}
+
+/** One line of a tooltip: the name of the series, then its value at the pointed position. */
+function tooltip(series: Series): string {
+  return `${valueFormat(series)}<extra>${series.name}</extra>`
+}
+
+function traceOf(series: Series, yaxis: string): Data {
   const common = {
     x: series.points.map((point) => point[0]),
     y: series.points.map((point) => point[1]),
     name: series.name,
-    xaxis,
+    xaxis: 'x',
     yaxis,
+    hovertemplate: tooltip(series),
   }
   if (series.kind === 'bar') return { ...common, type: 'bar', marker: { color: series.color } } as Data
   return {
@@ -48,17 +66,22 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
   const grid = { gridcolor: GRID[theme], zerolinecolor: GRID[theme] }
   const continuous = spec.x.ticks.every((tick) => typeof tick === 'number')
   const panels = spec.panels
-  // plotly names the axes of the first panel "x" and "y" and numbers the others.
+  // plotly names the axis of the first panel "y" and numbers the others.
   const suffix = (panel: number) => (panel === 0 ? '' : String(panel + 1))
   const last = panels.length - 1
 
   const data: Data[] = []
+  // One tooltip for everything at the pointed position, and a guide line through it.
   const layout: Record<string, unknown> = { hovermode: 'x unified', showlegend: true, bargap: 0.2 }
 
   const weights = panels.map((panel) => panel.weight ?? 1)
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0)
   const usable = 1 - PANEL_GAP * last
-  // Panels are placed from the top down; each one's axes share its vertical span.
+
+  // Stacked panels are not separate plots. All of them are drawn over the one x axis, and
+  // what separates them is the vertical span each panel's y axis is limited to. To plotly
+  // they are one plotting area, which is what makes the tooltip and the guide line cover
+  // all panels at once; several x axes that merely follow each other would not.
   let top = 1
   panels.forEach((panel, index) => {
     const name = suffix(index)
@@ -73,11 +96,11 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
 
     for (const series of panel.series) {
       const onRight = (series.side ?? 'left') === 'right' && rightAxis
-      data.push(traceOf(series, `x${name}`, onRight ? rightAxis : `y${name}`))
+      data.push(traceOf(series, onRight ? rightAxis : `y${name}`))
     }
     layout[`yaxis${name}`] = {
       domain,
-      anchor: `x${name}`,
+      anchor: 'x',
       title: panel.left,
       ...(panel.fromZero ? { rangemode: 'tozero' } : {}),
       ...(panel.range ? { range: panel.range } : {}),
@@ -86,32 +109,25 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
     if (panel.right && rightAxis) {
       layout[`yaxis${rightNumber}`] = {
         domain,
+        anchor: 'x',
         overlaying: `y${name}`,
         side: 'right',
         title: panel.right,
         showgrid: false,
       }
     }
-    layout[`xaxis${name}`] =
-      index === last
-        ? {
-            domain: [0, 1],
-            anchor: `y${name}`,
-            title: spec.x.label,
-            ...(continuous
-              ? { tickvals: spec.x.ticks, ...(spec.x.range ? { range: spec.x.range } : {}) }
-              : { type: 'category', categoryorder: 'array', categoryarray: spec.x.ticks }),
-            ...grid,
-          }
-        : {
-            // Only the bottom panel labels the x axis; the others follow it when zooming.
-            domain: [0, 1],
-            anchor: `y${name}`,
-            matches: `x${suffix(last)}`,
-            showticklabels: false,
-            ...grid,
-          }
   })
+
+  // The x axis sits under the bottom panel; that is where its ticks and its title go.
+  layout.xaxis = {
+    domain: [0, 1],
+    anchor: `y${suffix(last)}`,
+    title: spec.x.label,
+    ...(continuous
+      ? { tickvals: spec.x.ticks, ...(spec.x.range ? { range: spec.x.range } : {}) }
+      : { type: 'category', categoryorder: 'array', categoryarray: spec.x.ticks }),
+    ...grid,
+  }
 
   // Room for the axis titles and tick labels at the right edge, where a second axis is drawn.
   const rightmost = panels[0].right ? 64 : 24

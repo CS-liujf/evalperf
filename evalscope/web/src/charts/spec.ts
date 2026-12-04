@@ -23,6 +23,10 @@ export interface Series {
   markers?: boolean
   /** The axis of the panel the series is scaled against; the left one when omitted. */
   side?: AxisSide
+  /** What the values are measured in, e.g. 'ms'; shown next to a value in a tooltip. */
+  unit?: string
+  /** Digits after the decimal point when a value is shown to the user; 2 when omitted. */
+  decimals?: number
 }
 
 export interface Panel {
@@ -50,7 +54,11 @@ export interface ChartSpec {
     /** First and last position shown, on a continuous axis. */
     range?: [number, number]
   }
-  /** One panel is a single chart; several are stacked and share the x axis. */
+  /**
+   * One panel is a single chart. Several are stacked above each other over the same x
+   * axis: one position on it stands for the same thing in every panel, so a guide line
+   * and a tooltip cover all of them at once.
+   */
   panels: Panel[]
 }
 
