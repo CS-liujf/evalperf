@@ -1,0 +1,107 @@
+/**
+ * Turns a chart description into what plotly.js draws: the traces and the layout.
+ *
+ * Everything plotly-specific about the app's charts lives here: axis names, panel
+ * domains, grid colors, margins. Nothing outside this folder needs to know them.
+ */
+import type { Data, Layout } from 'plotly.js'
+import type { ChartSpec } from '../spec'
+
+/** The surface the chart is drawn on, decided by the app's color mode. */
+export type ChartTheme = 'light' | 'dark'
+
+const GRID = { light: 'rgba(0, 0, 0, 0.08)', dark: 'rgba(255, 255, 255, 0.12)' } as const
+/** Space between two stacked panels, as a share of the chart's height. */
+const PANEL_GAP = 0.08
+
+/** The same color with an alpha, for filling an area under a line. */
+function withAlpha(color: string, alpha: number): string {
+  const value = Number.parseInt(color.slice(1), 16)
+  return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`
+}
+
+function traceOf(series: ChartSpec['panels'][number]['series'][number], xaxis: string, yaxis: string): Data {
+  const common = { x: series.points.map(point => point[0]), y: series.points.map(point => point[1]), name: series.name, xaxis, yaxis }
+  if (series.kind === 'bar') return { ...common, type: 'bar', marker: { color: series.color } } as Data
+  return {
+    ...common,
+    type: 'scatter',
+    mode: series.markers === false ? 'lines' : 'lines+markers',
+    line: { color: series.color, width: 1.5 },
+    marker: { size: 4 },
+    ...(series.kind === 'area' ? { fill: 'tozeroy', fillcolor: withAlpha(series.color, 0.12) } : {}),
+  } as Data
+}
+
+export interface PlotlyFigure {
+  data: Data[]
+  layout: Partial<Layout>
+}
+
+export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
+  const grid = { gridcolor: GRID[theme], zerolinecolor: GRID[theme] }
+  const continuous = spec.x.ticks.every(tick => typeof tick === 'number')
+  const panels = spec.panels
+  // plotly names the axes of the first panel "x" and "y" and numbers the others.
+  const suffix = (panel: number) => (panel === 0 ? '' : String(panel + 1))
+  const last = panels.length - 1
+
+  const data: Data[] = []
+  const layout: Record<string, unknown> = { hovermode: 'x unified', showlegend: true, bargap: 0.2 }
+
+  const weights = panels.map(panel => panel.weight ?? 1)
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0)
+  const usable = 1 - PANEL_GAP * last
+  // Panels are placed from the top down; each one's axes share its vertical span.
+  let top = 1
+  panels.forEach((panel, index) => {
+    const name = suffix(index)
+    const height = (weights[index] / totalWeight) * usable
+    // Rounded, so that 0.58 does not come out as 0.5800000000000001.
+    const domain: [number, number] = [Number((top - height).toFixed(4)), Number(top.toFixed(4))]
+    top -= height + PANEL_GAP
+    // The second axis of a panel gets a number of its own, beyond those of the panels.
+    // Traces refer to an axis by "y2"; its settings live in the layout under "yaxis2".
+    const rightNumber = panels.length + 1 + index
+    const rightAxis = panel.right ? `y${rightNumber}` : undefined
+
+    for (const series of panel.series) {
+      const onRight = (series.side ?? 'left') === 'right' && rightAxis
+      data.push(traceOf(series, `x${name}`, onRight ? rightAxis : `y${name}`))
+    }
+    layout[`yaxis${name}`] = {
+      domain,
+      anchor: `x${name}`,
+      title: panel.left,
+      ...(panel.fromZero ? { rangemode: 'tozero' } : {}),
+      ...(panel.range ? { range: panel.range } : {}),
+      ...grid,
+    }
+    if (panel.right && rightAxis) {
+      layout[`yaxis${rightNumber}`] = { domain, overlaying: `y${name}`, side: 'right', title: panel.right, showgrid: false }
+    }
+    layout[`xaxis${name}`] = index === last
+      ? {
+          domain: [0, 1],
+          anchor: `y${name}`,
+          title: spec.x.label,
+          ...(continuous
+            ? { tickvals: spec.x.ticks, ...(spec.x.range ? { range: spec.x.range } : {}) }
+            : { type: 'category', categoryorder: 'array', categoryarray: spec.x.ticks }),
+          ...grid,
+        }
+      : {
+          // Only the bottom panel labels the x axis; the others follow it when zooming.
+          domain: [0, 1],
+          anchor: `y${name}`,
+          matches: `x${suffix(last)}`,
+          showticklabels: false,
+          ...grid,
+        }
+  })
+
+  // Room for the axis titles and tick labels at the right edge, where a second axis is drawn.
+  const rightmost = panels[0].right ? 64 : 24
+  layout.margin = { l: 55, r: rightmost, t: 32, b: 50 }
+  return { data, layout: layout as Partial<Layout> }
+}

@@ -1691,6 +1691,121 @@
       ],
       "type": "object"
     },
+    "PerfRequestMetrics": {
+      "additionalProperties": false,
+      "description": "Timing and token counts of one request of a run.",
+      "properties": {
+        "avg_itl_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cached_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completion_tokens": {
+          "type": "integer"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "latency_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prompt_tokens": {
+          "type": "integer"
+        },
+        "row_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "tpot_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ttft_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "index",
+        "latency_s",
+        "ttft_ms",
+        "tpot_ms",
+        "avg_itl_ms",
+        "prompt_tokens",
+        "completion_tokens",
+        "cached_tokens",
+        "success"
+      ],
+      "type": "object"
+    },
+    "PerfRequestMetricsResponse": {
+      "additionalProperties": false,
+      "description": "Every request of one run, in the order they were sent.",
+      "properties": {
+        "has_cached_tokens": {
+          "type": "boolean"
+        },
+        "requests": {
+          "items": {
+            "$ref": "#/$defs/PerfRequestMetrics"
+          },
+          "type": "array"
+        },
+        "run": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run",
+        "requests",
+        "has_cached_tokens"
+      ],
+      "type": "object"
+    },
     "PerfRequestsResponse": {
       "additionalProperties": false,
       "properties": {
@@ -3259,6 +3374,12 @@
     "perf_request_conversation_response": {
       "$ref": "#/$defs/PerfRequestConversationResponse"
     },
+    "perf_request_metrics": {
+      "$ref": "#/$defs/PerfRequestMetrics"
+    },
+    "perf_request_metrics_response": {
+      "$ref": "#/$defs/PerfRequestMetricsResponse"
+    },
     "perf_requests_response": {
       "$ref": "#/$defs/PerfRequestsResponse"
     },
@@ -3341,6 +3462,8 @@
     "perf_requests_response",
     "perf_conversation_message",
     "perf_request_conversation_response",
+    "perf_request_metrics",
+    "perf_request_metrics_response",
     "delete_perf_run_response",
     "perf_dataset_entry",
     "list_perf_datasets_response",

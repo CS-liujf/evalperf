@@ -110,6 +110,7 @@ def create_app(outputs: str = None):
                     'GET  /api/v1/perf/runs': 'List individual runs within a perf run',
                     'GET  /api/v1/perf/requests': 'Get paginated per-request records (DB) for a run',
                     'GET  /api/v1/perf/request-conversation': "Get the last two turns of one request's conversation",
+                    'GET  /api/v1/perf/request-metrics': 'Get timings and token counts of every request of a run',
                     'GET  /api/v1/perf/chart': 'Render a single perf chart (Plotly HTML)',
                     'GET  /api/v1/perf/compare/chart': 'Overlay a sweep metric across multiple perf runs',
                     'GET  /api/v1/perf/history/report': 'Get HTML report for a historical perf run',

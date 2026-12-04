@@ -64,11 +64,6 @@ REQUEST_CHARTS = {
 # Per-run percentile chart_type -> index into build_percentile_chart() tuple.
 PERCENTILE_CHARTS = {'percentile_latency': 0, 'percentile_token': 1}
 
-# Per-run 3D chart_type rendered by build_request_3d_chart (not a tab).
-REQUEST_3D_CHART = 'req_3d'
-# Per-run stacked 2D chart_type rendered by build_request_context_chart (not a tab).
-REQUEST_CONTEXT_CHART = 'req_context'
-
 
 class PerfArchiveError(Exception):
     """Domain error carrying an HTTP status for the blueprint to translate."""
@@ -515,6 +510,48 @@ def query_request_conversation(root: str, rel_path: str, run_name: str, row_id: 
     }
 
 
+def list_request_metrics(root: str, rel_path: str, run_name: str) -> dict:
+    """Return the timings and token counts of every request of one run, in sent order.
+
+    The page draws its per-request charts from this; it carries numbers only, so
+    how they are drawn stays with the page.
+    """
+    from evalscope.perf.utils.report.perf_data import RunLoader
+
+    run_dir = resolve_run_dir(root, rel_path)
+    if run_dir is None:
+        raise PerfArchiveError('Invalid path', 400)
+    if not (_PARALLEL_RE.match(run_name) or _RATE_RE.match(run_name)):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+    sub_dir = os.path.join(run_dir, run_name)
+    if not os.path.isdir(sub_dir):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+
+    requests = []
+    for position, r in enumerate(RunLoader.load_requests_in_sent_order(sub_dir)):
+        itl = r.inter_token_latencies
+        requests.append(
+            {
+                'index': position,
+                'row_id': r.rowid,
+                'latency_s': r.latency,
+                'ttft_ms': r.first_chunk_latency,
+                'tpot_ms': r.time_per_output_token,
+                'avg_itl_ms': (sum(itl) / len(itl)) if itl else None,
+                'prompt_tokens': r.prompt_tokens,
+                'completion_tokens': r.completion_tokens,
+                # None when the server did not report it; never defaulted to 0.
+                'cached_tokens': r.cached_tokens,
+                'success': r.success,
+            }
+        )
+    return {
+        'run': run_name,
+        'requests': requests,
+        'has_cached_tokens': any(r['cached_tokens'] is not None for r in requests),
+    }
+
+
 # ------------------------------------------------------------------
 # Charts
 # ------------------------------------------------------------------
@@ -545,7 +582,7 @@ def render_chart(
     root: str, rel_path: str, chart_type: str, run_name: Optional[str], theme: str, *, figure_json: bool = False
 ) -> str:
     """Render one chart (sweep or per-run) as standalone Plotly HTML."""
-    known = set(SWEEP_CHARTS) | set(REQUEST_CHARTS) | set(PERCENTILE_CHARTS) | {REQUEST_3D_CHART, REQUEST_CONTEXT_CHART}
+    known = set(SWEEP_CHARTS) | set(REQUEST_CHARTS) | set(PERCENTILE_CHARTS)
     if chart_type not in known:
         raise PerfArchiveError(f'Unknown chart_type: {chart_type}', 400)
 
@@ -560,14 +597,7 @@ def render_chart(
     if not runs:
         raise PerfArchiveError(f'No perf runs found under: {rel_path}', 404)
     input_only = Metrics.is_input_only((runs[0].args or {}).get('api', ''))
-    if input_only and chart_type in (
-        'ttft',
-        'tpot',
-        'req_ttft_tpot',
-        'percentile_token',
-        REQUEST_3D_CHART,
-        REQUEST_CONTEXT_CHART,
-    ):
+    if input_only and chart_type in ('ttft', 'tpot', 'req_ttft_tpot', 'percentile_token'):
         raise PerfArchiveError('Token-generation timings are not applicable to input-only APIs', 404)
 
     if chart_type in SWEEP_CHARTS:
@@ -581,17 +611,7 @@ def render_chart(
         run = _find_run(runs, run_name)
         if run is None:
             raise PerfArchiveError(f'Run not found: {run_name}', 404)
-        if chart_type in (REQUEST_3D_CHART, REQUEST_CONTEXT_CHART):
-            full = RunLoader.load_run(os.path.join(run_dir, run_name), run_name, with_requests=True)
-            if full is None:
-                raise PerfArchiveError(f'Run not found: {run_name}', 404)
-            builder = (
-                perf_charts.build_request_context_chart
-                if chart_type == REQUEST_CONTEXT_CHART
-                else (perf_charts.build_request_3d_chart)
-            )
-            div = builder(full, theme=theme)
-        elif chart_type in PERCENTILE_CHARTS:
+        if chart_type in PERCENTILE_CHARTS:
             charts = perf_charts.build_percentile_chart(run, input_only, theme=theme)
             div = charts[PERCENTILE_CHARTS[chart_type]]
         else:

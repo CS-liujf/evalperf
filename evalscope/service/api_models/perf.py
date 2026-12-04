@@ -115,6 +115,30 @@ class PerfRequestConversationResponse(ApiResponseModel):
     messages: List[PerfConversationMessage]
 
 
+class PerfRequestMetrics(ApiResponseModel):
+    """Timing and token counts of one request of a run."""
+
+    index: int
+    row_id: Optional[int] = None
+    latency_s: MetricValue
+    ttft_ms: MetricValue
+    tpot_ms: MetricValue
+    avg_itl_ms: MetricValue
+    prompt_tokens: int
+    completion_tokens: int
+    cached_tokens: Optional[int]
+    """Prompt tokens the server reported as served from its KV cache; None when it reported nothing."""
+    success: bool
+
+
+class PerfRequestMetricsResponse(ApiResponseModel):
+    """Every request of one run, in the order they were sent."""
+
+    run: str
+    requests: List[PerfRequestMetrics]
+    has_cached_tokens: bool
+
+
 class DeletePerfRunResponse(ApiResponseModel):
     success: bool
     path: str

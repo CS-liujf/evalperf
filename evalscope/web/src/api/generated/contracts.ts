@@ -72,6 +72,8 @@ export interface WebApiContracts {
   perf_figure_response: PerfFigureResponse;
   perf_metrics: PerfMetrics;
   perf_request_conversation_response: PerfRequestConversationResponse;
+  perf_request_metrics: PerfRequestMetrics;
+  perf_request_metrics_response: PerfRequestMetricsResponse;
   perf_requests_response: PerfRequestsResponse;
   perf_run_item: PerfRunItem;
   perf_run_summary: PerfRunSummary;
@@ -580,6 +582,29 @@ export interface PerfRequestConversationResponse {
   index: number;
   messages: PerfConversationMessage[];
   row_id: number;
+}
+/**
+ * Timing and token counts of one request of a run.
+ */
+export interface PerfRequestMetrics {
+  avg_itl_ms: number | null;
+  cached_tokens: number | null;
+  completion_tokens: number;
+  index: number;
+  latency_s: number | null;
+  prompt_tokens: number;
+  row_id?: number | null;
+  success: boolean;
+  tpot_ms: number | null;
+  ttft_ms: number | null;
+}
+/**
+ * Every request of one run, in the order they were sent.
+ */
+export interface PerfRequestMetricsResponse {
+  has_cached_tokens: boolean;
+  requests: PerfRequestMetrics[];
+  run: string;
 }
 export interface PerfRequestsResponse {
   columns: string[];

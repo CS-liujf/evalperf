@@ -1,0 +1,76 @@
+/**
+ * What a chart shows, said without mentioning any plotting library.
+ *
+ * Data is turned into these descriptions (`domain/perf`), a plotting library turns a
+ * description into a drawing (`charts/plotly`), and `ChartCard.vue` shows it. Another
+ * library only needs its own folder next to `charts/plotly` and to be selected in
+ * `charts/view.ts`.
+ */
+
+/** How the values of one series are drawn. */
+export type SeriesKind = 'line' | 'bar' | 'area'
+
+/** The axis of a panel that scales a series. */
+export type AxisSide = 'left' | 'right'
+
+export interface Series {
+  name: string
+  /** Each point is its position on the x axis and its value; a null value leaves a gap. */
+  points: Array<[number | string, number | null]>
+  kind: SeriesKind
+  color: string
+  /** Markers at the points of a line or an area. */
+  markers?: boolean
+  /** The axis of the panel the series is scaled against; the left one when omitted. */
+  side?: AxisSide
+}
+
+export interface Panel {
+  /** Title of the left axis. */
+  left: string
+  /** Title of a second axis, drawn at the right edge of the panel. */
+  right?: string
+  /** Both axes start at zero. */
+  fromZero?: boolean
+  /** Fixed range of the left axis. */
+  range?: [number, number]
+  /** Share of the chart's height, next to those of the other panels; 1 when omitted. */
+  weight?: number
+  series: Series[]
+}
+
+export interface ChartSpec {
+  x: {
+    label: string
+    /**
+     * The positions that get a tick. Numbers make a continuous axis; names make one
+     * with a tick for each name.
+     */
+    ticks: Array<number | string>
+    /** First and last position shown, on a continuous axis. */
+    range?: [number, number]
+  }
+  /** One panel is a single chart; several are stacked and share the x axis. */
+  panels: Panel[]
+}
+
+/** One chart card on a page: its title, what it shows, or why it shows nothing. */
+export interface ChartDef {
+  id: string
+  title: string
+  /** Absent while the data is not there yet. */
+  spec?: ChartSpec
+  /** Shown in place of the chart when there is nothing to draw. */
+  note?: string
+  /** The card takes the whole row instead of sharing it with another card. */
+  wide?: boolean
+}
+
+/** Colors follow the metric they belong to, so a metric keeps its color in every chart. */
+export const CHART_COLORS = {
+  latency: '#63b3ed',
+  purple: '#a78bfa',
+  green: '#34d399',
+  yellow: '#fbbf24',
+  red: '#f87171',
+} as const

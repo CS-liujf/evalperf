@@ -22,6 +22,7 @@ from evalscope.service.api_models import (
     PerfDetailResponse,
     PerfFigureResponse,
     PerfRequestConversationResponse,
+    PerfRequestMetricsResponse,
     PerfRequestsResponse,
     PerfRunsListResponse,
     ProgressResponse,
@@ -425,8 +426,7 @@ def get_perf_chart():
         path       (str): run directory path relative to root
         chart_type (str): sweep (latency|ttft|tpot|rps|throughput|success) or
                           per-run (percentile_latency|percentile_token|
-                          req_latency|req_ttft_tpot|req_tokens|req_success|
-                          req_3d|req_context)
+                          req_latency|req_ttft_tpot|req_tokens|req_success)
         run        (str): required for per-run chart types; the run sub-dir name
         theme      (str): 'dark' (default) or 'light'
     """
@@ -548,6 +548,29 @@ def get_perf_request_conversation():
         return jsonify({'error': e.message}), e.status
     except Exception as e:
         logger.error(f'Failed to load the conversation of request {row_id} for {rel_path}/{run_name}: {e}')
+        return jsonify({'error': str(e)}), 500
+
+
+@bp_perf.route('/request-metrics', methods=['GET'])
+def get_perf_request_metrics():
+    """Return timings and token counts of every request of one run, in sent order.
+
+    Query params:
+        root_path (str): output root directory
+        path      (str): run directory path relative to root
+        run       (str): the run sub-dir name (parallel_*/rate_*)
+    """
+    rel_path = request.args.get('path')
+    run_name = request.args.get('run')
+    if not rel_path or not run_name:
+        return jsonify({'error': 'path and run are required'}), 400
+    try:
+        result = perf_archive.list_request_metrics(_root_path(), rel_path, run_name)
+        return json_response(PerfRequestMetricsResponse, result)
+    except PerfArchiveError as e:
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        logger.error(f'Failed to load the request metrics for {rel_path}/{run_name}: {e}')
         return jsonify({'error': str(e)}), 500
 
 

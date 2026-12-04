@@ -25,6 +25,8 @@ from .perf import (
     PerfDetailResponse,
     PerfFigureResponse,
     PerfRequestConversationResponse,
+    PerfRequestMetrics,
+    PerfRequestMetricsResponse,
     PerfRequestsResponse,
     PerfRunItem,
     PerfRunsListResponse,
@@ -93,6 +95,8 @@ class WebApiContracts(BaseModel):
     perf_requests_response: PerfRequestsResponse
     perf_conversation_message: PerfConversationMessage
     perf_request_conversation_response: PerfRequestConversationResponse
+    perf_request_metrics: PerfRequestMetrics
+    perf_request_metrics_response: PerfRequestMetricsResponse
     delete_perf_run_response: DeletePerfRunResponse
     perf_dataset_entry: PerfDatasetEntry
     list_perf_datasets_response: ListPerfDatasetsResponse
@@ -129,6 +133,8 @@ __all__ = [
     'PerfFigureResponse',
     'PerfConversationMessage',
     'PerfRequestConversationResponse',
+    'PerfRequestMetrics',
+    'PerfRequestMetricsResponse',
     'PerfRequestsResponse',
     'PerfRunsListResponse',
     'PredictionsResponse',

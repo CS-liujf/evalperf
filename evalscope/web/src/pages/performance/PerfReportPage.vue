@@ -4,11 +4,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { NAlert, NButton, NCard, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem, NEmpty, NFlex, NPagination, NSelect, NSpin, NStatistic, NTabPane, NTabs } from 'naive-ui'
 import { api, format } from '../../api/client'
 import { rootPath } from '../../state'
-import type { PerfDetailResponse, PerfRunsListResponse, PerfRunItem, PerfRequestsResponse } from '../../api/generated/contracts'
+import type { PerfDetailResponse, PerfRunsListResponse, PerfRunItem, PerfRequestMetricsResponse, PerfRequestsResponse } from '../../api/generated/contracts'
+import ChartCard from '../../charts/ChartCard.vue'
 import DataGrid from '../../components/DataGrid.vue'
 import PerfChart from '../../components/PerfChart.vue'
 import RequestConversation from '../../components/RequestConversation.vue'
+import { percentileCharts as describePercentileCharts } from '../../domain/perf/percentileCharts'
 import { resolveProvider } from '../../domain/perf/providerResolution'
+import { requestCharts as describeRequestCharts } from '../../domain/perf/requestCharts'
 const route = useRoute()
 const router = useRouter()
 const root = computed(() => typeof route.query.root_path === 'string' ? route.query.root_path : rootPath.value)
@@ -55,12 +58,27 @@ function expandRequest(row: Record<string, unknown>) {
 }
 const summaryColumns = computed(() => detail.value?.summary_columns.map(c => c.label) || [])
 const summaryRows = computed(() => detail.value?.summary_rows.map(row => Object.fromEntries(detail.value!.summary_columns.map(c => [c.label, row.values[c.key]]))) || [])
-const requestCharts = computed(() => inputOnly.value ? [{ id: 'req_latency', title: 'Latency vs Request Index' }, { id: 'req_tokens', title: 'Tokens vs Request Index' }] : [{ id: 'req_latency', title: 'Latency vs Request Index' }, { id: 'req_ttft_tpot', title: 'Time vs Request Index' }, { id: 'req_tokens', title: 'Tokens vs Request Index' }, { id: 'req_3d', title: 'Time vs Context Tokens · 3D' }, { id: 'req_context', title: 'Time vs Context Tokens' }])
+// The request charts are drawn on the page from every request of the run; the table is paged.
+const metrics = ref<PerfRequestMetricsResponse>()
+const metricsError = ref('')
+const loadingMetrics = ref(false)
+let metricsController: AbortController | undefined
+const requestCharts = computed(() => describeRequestCharts(metrics.value?.requests, { inputOnly: inputOnly.value, hasCachedTokens: metrics.value?.has_cached_tokens ?? false }))
+const percentileCharts = computed(() => describePercentileCharts(percentileRows.value, inputOnly.value))
+async function loadMetrics() {
+  metricsController?.abort()
+  if (!selected.value) return
+  const current = new AbortController(); metricsController = current
+  loadingMetrics.value = true; metricsError.value = ''
+  try { metrics.value = await api<PerfRequestMetricsResponse>('/api/v1/perf/request-metrics', { root_path: root.value, path: path.value, run: selected.value }, current.signal) }
+  catch (e) { if (!current.signal.aborted) { metrics.value = undefined; metricsError.value = e instanceof Error ? e.message : String(e) } }
+  finally { if (!current.signal.aborted) loadingMetrics.value = false }
+}
 const sweepCharts = computed(() => [{ id: 'latency', title: 'Latency' }, { id: 'rps', title: 'Request throughput' }, { id: 'throughput', title: 'Token throughput' }, { id: 'success', title: 'Success rate' }, ...(!inputOnly.value ? [{ id: 'ttft', title: 'TTFT' }, { id: 'tpot', title: 'TPOT' }] : [])])
 async function load() {
   detailController?.abort(); requestController?.abort()
   const current = new AbortController(); detailController = current
-  loading.value = true; error.value = ''; detail.value = undefined; runs.value = []; selected.value = ''; requests.value = undefined
+  loading.value = true; error.value = ''; detail.value = undefined; runs.value = []; selected.value = ''; requests.value = undefined; metrics.value = undefined
   if (!path.value) { error.value = 'The URL is missing the path parameter'; loading.value = false; return }
   try {
     const [d, r] = await Promise.all([api<PerfDetailResponse>('/api/v1/perf/detail', { root_path: root.value, path: path.value }, current.signal), api<PerfRunsListResponse>('/api/v1/perf/runs', { root_path: root.value, path: path.value }, current.signal)])
@@ -79,7 +97,7 @@ async function loadRequests() {
   finally { if (!current.signal.aborted) loadingRequests.value = false }
 }
 watch(() => [root.value, path.value], () => { void load() }, { immediate: true })
-watch(selected, () => { page.value = 1; status.value = 'all'; requests.value = undefined; void loadRequests() })
+watch(selected, () => { page.value = 1; status.value = 'all'; requests.value = undefined; metrics.value = undefined; void loadRequests(); void loadMetrics() })
 watch([page, status, pageSize], () => { void loadRequests() })
 function changeStatus(value: string) { page.value = 1; status.value = value }
 function changeSize(value: number) { page.value = 1; pageSize.value = value }
@@ -87,7 +105,7 @@ function readEndpoint(info?: Record<string, string> | null): string {
   return info?.['Endpoint']?.trim() || info?.['API Host']?.trim() || '—'
 }
 function back() { router.push({ path: '/performance', query: { root_path: root.value } }) }
-onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
+onBeforeUnmount(() => { detailController?.abort(); requestController?.abort(); metricsController?.abort() })
 </script>
 <template>
   <n-button text class="back-link" @click="back">← Performance reports</n-button>
@@ -150,11 +168,8 @@ onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
             <n-card title="Percentiles" :bordered="false" class="section">
               <n-collapse v-if="percentileRows.length" :default-expanded-names="['percentile_charts', 'percentile_table']">
                 <n-collapse-item name="percentile_charts" title="Charts">
-                  <div class="charts-grid"><perf-chart :root="root" :path="path" :run="selected"
-                      chart="percentile_latency" title="Latency percentiles" :columns="percentileColumns"
-                      :rows="percentileRows" /><perf-chart v-if="!inputOnly" :root="root" :path="path" :run="selected"
-                      chart="percentile_token" title="TTFT / TPOT / ITL percentiles" :columns="percentileColumns"
-                      :rows="percentileRows" /></div>
+                  <div class="charts-grid"><chart-card v-for="chart in percentileCharts" :key="chart.id" :title="chart.title"
+                      :spec="chart.spec" :columns="percentileColumns" :rows="percentileRows" /></div>
                 </n-collapse-item>
                 <n-collapse-item name="percentile_table" title="Table">
                   <data-grid name="percentiles" :columns="percentileColumns" :rows="percentileRows" />
@@ -165,9 +180,10 @@ onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
               <template v-if="run.has_requests">
                 <n-collapse :default-expanded-names="['request_charts', 'requests_table']">
                   <n-collapse-item name="request_charts" title="Charts">
-                    <div class="charts-grid"><perf-chart v-for="chart in requestCharts" :key="chart.id" :class="{ 'wide-chart': chart.id === 'req_context' }" :root="root"
-                        :path="path" :run="selected" :chart="chart.id" :title="chart.title" :columns="requestColumns"
-                        :rows="requestRows" /></div>
+                    <div class="charts-grid"><chart-card v-for="chart in requestCharts" :key="chart.id" :title="chart.title"
+                        :class="{ 'wide-chart': chart.wide }" :spec="chart.spec" :note="chart.note" :uid="chart.id"
+                        :loading="loadingMetrics" :error="metricsError" :columns="requestColumns" :rows="requestRows"
+                        @retry="loadMetrics" /></div>
                   </n-collapse-item>
                   <n-collapse-item name="requests_table" title="Table">
                     <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="section"><n-select :value="status" @update:value="changeStatus" style="width:180px"

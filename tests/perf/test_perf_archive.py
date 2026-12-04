@@ -328,22 +328,6 @@ class TestPerfArchive(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIn('text/html', res.headers.get('Content-Type', ''))
 
-    def test_request_context_chart_is_served_as_a_figure(self):
-        pytest.importorskip('plotly')
-        res = self.client.get(
-            '/api/v1/perf/figure',
-            query_string={
-                'root_path': self.tmp,
-                'path': self.cli_rel,
-                'run': 'parallel_1_number_2',
-                'chart_type': 'req_context',
-            },
-        )
-        self.assertEqual(res.status_code, 200)
-        figure = res.get_json()
-        self.assertEqual([trace['name'] for trace in figure['data']], ['TPOT', 'TTFT', 'New tokens', 'History tokens'])
-        self.assertEqual(figure['layout']['xaxis3']['range'], [0, self.n_total - 1])
-
     def test_runs_reports_request_count(self):
         res = self.client.get('/api/v1/perf/runs', query_string={'root_path': self.tmp, 'path': self.cli_rel})
         self.assertEqual(res.status_code, 200)
@@ -409,6 +393,42 @@ class TestPerfArchive(unittest.TestCase):
 
         rows = self.client.get('/api/v1/perf/requests', query_string=base).get_json()['rows']
         self.assertEqual([row['_rowid'] for row in rows], [1, 2, 3])
+
+    def test_request_metrics_come_in_sent_order_with_raw_values(self):
+        rel = os.path.join('20260106_120000', 'metrics-model')
+        sub_name = 'parallel_1_number_3'
+        _make_run(os.path.join(self.tmp, rel), with_html=False, sub_name=sub_name)
+        sub_dir = os.path.join(self.tmp, rel, sub_name)
+        _make_dialogue_db(sub_dir)
+        # The database stores timings in seconds; give the second request some, and token counts.
+        conn = sqlite3.connect(os.path.join(sub_dir, 'benchmark_data.db'))
+        try:
+            conn.execute(
+                'UPDATE result SET first_chunk_latency = 0.5, time_per_output_token = 0.02, inter_token_latencies = ?, '
+                'prompt_tokens = 10, completion_tokens = 20 WHERE rowid = 2',
+                (json.dumps([0.01, 0.03]),),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        base = {'root_path': self.tmp, 'path': rel, 'run': sub_name}
+
+        res = self.client.get('/api/v1/perf/request-metrics', query_string=base)
+        self.assertEqual(res.status_code, 200)
+        body = res.get_json()
+        self.assertEqual(body['run'], sub_name)
+        # Requests started one after another, so sent order and storage order agree here.
+        self.assertEqual([(m['index'], m['row_id']) for m in body['requests']], [(0, 1), (1, 2), (2, 3)])
+        second = body['requests'][1]
+        # Timings are reported in milliseconds, token counts as stored.
+        self.assertEqual((second['ttft_ms'], second['tpot_ms'], second['avg_itl_ms']), (500.0, 20.0, 20.0))
+        self.assertEqual((second['prompt_tokens'], second['completion_tokens']), (10, 20))
+        self.assertIsNone(second['cached_tokens'])
+        self.assertFalse(body['has_cached_tokens'])
+        # A request without a timing reports null, never 0.
+        self.assertIsNone(body['requests'][0]['ttft_ms'])
+        self.assertIsNone(body['requests'][0]['avg_itl_ms'])
+        self.assertEqual(self.client.get('/api/v1/perf/request-metrics', query_string={**base, 'run': 'nope'}).status_code, 404)
 
     def test_metadata_only_load_skips_requests(self):
         from evalscope.perf.utils.report.perf_data import RunLoader

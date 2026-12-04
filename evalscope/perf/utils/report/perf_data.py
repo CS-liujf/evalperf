@@ -215,6 +215,31 @@ class RunLoader:
         return records
 
     @staticmethod
+    def load_requests_in_sent_order(run_dir: str) -> List[RequestRecord]:
+        """Return every request of a run in the order they were sent.
+
+        Requests started at the same moment keep their storage order. Unlike
+        ``_load_db``, the row id of each record is set.
+        """
+        db_path = os.path.join(run_dir, 'benchmark_data.db')
+        if not os.path.exists(db_path):
+            return []
+
+        records: List[RequestRecord] = []
+        try:
+            with sqlite3.connect(db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.cursor()
+                select = RunLoader._result_columns(cursor).replace('SELECT ', 'SELECT rowid, ', 1)
+                cursor.execute(f'{select} ORDER BY start_time, rowid')
+                for row in cursor.fetchall():
+                    records.append(RunLoader._row_to_record(dict(row)))
+        except Exception as exc:
+            logger.warning(f'Failed to read DB {db_path}: {exc}')
+
+        return records
+
+    @staticmethod
     def _status_filter(status: Optional[str]) -> str:
         """Return the SQL WHERE clause for a 'success'|'failed'|None *status*."""
         if status == 'success':
