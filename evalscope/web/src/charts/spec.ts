@@ -27,6 +27,12 @@ export interface Series {
   unit?: string
   /** Digits after the decimal point when a value is shown to the user; 2 when omitted. */
   decimals?: number
+  /**
+   * The series is neither drawn nor listed in the legend: it only adds its value at the
+   * pointed position to the tooltip. For a measure that belongs with the others there
+   * but does not need a line of its own.
+   */
+  tooltipOnly?: boolean
 }
 
 export interface Panel {

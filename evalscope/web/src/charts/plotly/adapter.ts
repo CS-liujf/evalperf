@@ -23,12 +23,14 @@ function withAlpha(color: string, alpha: number): string {
 
 /**
  * How one value of a series is written in a tooltip, as a plotly format: thousands
- * separated, the given number of decimals, then the unit. A percent sign is a format
- * character to plotly and is written twice.
+ * separated, the given number of decimals, then the unit.
  */
 function valueFormat(series: Series): string {
   const digits = series.decimals ?? 2
-  const unit = series.unit ? ` ${series.unit.replace(/%/g, '%%')}` : ''
+  // A percent sign follows the number directly; any other unit follows after a space.
+  // The sign is written once: plotly's format strings take "%%" as an escaped percent, but
+  // the unified tooltip does not unescape it and shows both.
+  const unit = series.unit === '%' ? '%' : series.unit ? ` ${series.unit}` : ''
   return `%{y:,.${digits}f}${unit}`
 }
 
@@ -54,6 +56,25 @@ function traceOf(series: Series, yaxis: string): Data {
     line: { color: series.color, width: 1.5 },
     marker: { size: 4 },
     ...(series.kind === 'area' ? { fill: 'tozeroy', fillcolor: withAlpha(series.color, 0.12) } : {}),
+  } as Data
+}
+
+/**
+ * A series that is only in the tooltip: it is drawn with a line of no width, so nothing
+ * of it reaches the chart, and it is kept out of the legend.
+ */
+function tooltipTraceOf(series: Series, yaxis: string): Data {
+  return {
+    type: 'scatter',
+    mode: 'lines',
+    x: series.points.map((point) => point[0]),
+    y: series.points.map((point) => point[1]),
+    name: series.name,
+    xaxis: 'x',
+    yaxis,
+    hovertemplate: tooltip(series),
+    line: { color: series.color, width: 0 },
+    showlegend: false,
   } as Data
 }
 
@@ -86,6 +107,8 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
   // subplots overlaid on it; with "axis" it also takes in the stacked ones that share
   // the x axis, and its one box lists the series of every panel.
   if (panels.length > 1) layout.hoversubplots = 'axis'
+  // Every axis beyond those of the panels gets the next free number as it is needed.
+  let nextAxis = panels.length + 1
   let top = 1
   panels.forEach((panel, index) => {
     const name = suffix(index)
@@ -93,14 +116,43 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
     // Rounded, so that 0.58 does not come out as 0.5800000000000001.
     const domain: [number, number] = [Number((top - height).toFixed(4)), Number(top.toFixed(4))]
     top -= height + PANEL_GAP
-    // The second axis of a panel gets a number of its own, beyond those of the panels.
-    // Traces refer to an axis by "y2"; its settings live in the layout under "yaxis2".
-    const rightNumber = panels.length + 1 + index
-    const rightAxis = panel.right ? `y${rightNumber}` : undefined
+    // A second axis of a panel is drawn at its right edge. Traces refer to an axis by
+    // "y2"; its settings live in the layout under "yaxis2".
+    let rightAxis: string | undefined
+    if (panel.right) {
+      rightAxis = `y${nextAxis}`
+      layout[`yaxis${nextAxis++}`] = {
+        domain,
+        anchor: 'x',
+        overlaying: `y${name}`,
+        side: 'right',
+        title: panel.right,
+        showgrid: false,
+      }
+    }
+    // The series that are only in the tooltip share one axis of their own, which is not
+    // shown: they neither stretch the panel's axis nor leave anything on it.
+    let tooltipAxis: string | undefined
 
     for (const series of panel.series) {
-      const onRight = (series.side ?? 'left') === 'right' && rightAxis
-      data.push(traceOf(series, onRight ? rightAxis : `y${name}`))
+      if (series.tooltipOnly) {
+        if (!tooltipAxis) {
+          tooltipAxis = `y${nextAxis}`
+          layout[`yaxis${nextAxis++}`] = {
+            domain,
+            anchor: 'x',
+            overlaying: `y${name}`,
+            side: 'right',
+            visible: false,
+            showgrid: false,
+          }
+        }
+        data.push(tooltipTraceOf(series, tooltipAxis))
+        continue
+      }
+      // A series on the right goes to the panel's second axis when it has one.
+      const side = (series.side ?? 'left') === 'right' ? rightAxis : undefined
+      data.push(traceOf(series, side ?? `y${name}`))
     }
     layout[`yaxis${name}`] = {
       domain,
@@ -109,16 +161,6 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
       ...(panel.fromZero ? { rangemode: 'tozero' } : {}),
       ...(panel.range ? { range: panel.range } : {}),
       ...grid,
-    }
-    if (panel.right && rightAxis) {
-      layout[`yaxis${rightNumber}`] = {
-        domain,
-        anchor: 'x',
-        overlaying: `y${name}`,
-        side: 'right',
-        title: panel.right,
-        showgrid: false,
-      }
     }
   })
 

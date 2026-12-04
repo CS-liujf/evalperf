@@ -104,21 +104,35 @@ function timeSpec(requests: Requests): ChartSpec {
   }
 }
 
-/** Share of a request's prompt that the server served from its KV cache, in percent. */
-function cacheHitSpec(requests: Requests): ChartSpec {
-  const points = requests.map((request, index): [number, number | null] => [
+/**
+ * Share of each request's prompt that the server served from its KV cache, in percent.
+ * Null where the server reported nothing for that request.
+ */
+function cacheHitRates(requests: Requests): Array<[number, number | null]> {
+  return requests.map((request, index): [number, number | null] => [
     requestNumber(index),
     request.cached_tokens === null || !request.prompt_tokens
       ? null
       : (request.cached_tokens / request.prompt_tokens) * 100,
   ])
+}
+
+function cacheHitSpec(requests: Requests): ChartSpec {
   return {
     x: requestAxis(requests.length),
     panels: [
       {
         left: 'Cache hit rate (%)',
         range: [0, 100],
-        series: [{ name: 'Cache hit rate', kind: 'area', color: CHART_COLORS.green, decimals: 1, points }],
+        series: [
+          {
+            name: 'Cache hit rate',
+            kind: 'area',
+            color: CHART_COLORS.green,
+            decimals: 1,
+            points: cacheHitRates(requests),
+          },
+        ],
       },
     ],
   }
@@ -148,12 +162,37 @@ function tokensSpec(requests: Requests, withCompletion: boolean): ChartSpec {
  * Three stacked panels that share the x axis, so a request sits under the same
  * position in all of them and zooming one zooms the others: timing, the tokens each
  * request adds, and the history tokens it carries.
+ *
+ * How much of that history the server actually served from its cache is said in the
+ * tooltip only, next to the history: a rate of 0 to 100 percent would be a flat line at
+ * the bottom of the history panel, drawn together with it.
  */
-function contextSpec(requests: Requests): ChartSpec {
+function contextSpec(requests: Requests, withCacheHit: boolean): ChartSpec {
   const { history, added } = contextTokens(requests)
   const right: Partial<Series> = { side: 'right', ...SMALL_MILLISECONDS }
   const tokens = (values: number[]): Array<[number, number]> =>
     values.map((value, index) => [requestNumber(index), value])
+  const historySeries: Series[] = [
+    {
+      name: 'History tokens',
+      kind: 'area',
+      color: CHART_COLORS.latency,
+      markers: false,
+      ...TOKENS,
+      points: tokens(history),
+    },
+  ]
+  if (withCacheHit) {
+    historySeries.push({
+      name: 'Cache hit',
+      kind: 'line',
+      color: CHART_COLORS.green,
+      unit: '%',
+      decimals: 1,
+      tooltipOnly: true,
+      points: cacheHitRates(requests),
+    })
+  }
   return {
     x: requestAxis(requests.length),
     panels: [
@@ -172,20 +211,7 @@ function contextSpec(requests: Requests): ChartSpec {
         fromZero: true,
         series: [{ name: 'New tokens', kind: 'bar', color: CHART_COLORS.purple, ...TOKENS, points: tokens(added) }],
       },
-      {
-        left: 'History tokens',
-        fromZero: true,
-        series: [
-          {
-            name: 'History tokens',
-            kind: 'area',
-            color: CHART_COLORS.latency,
-            markers: false,
-            ...TOKENS,
-            points: tokens(history),
-          },
-        ],
-      },
+      { left: 'History tokens', fromZero: true, series: historySeries },
     ],
   }
 }
@@ -215,7 +241,9 @@ export function requestCharts(
     title: 'Tokens vs Request Index',
     spec: requests && tokensSpec(requests, !options.inputOnly),
   })
-  if (!options.inputOnly)
-    charts.push({ id: 'context', title: 'Time vs Context Tokens', wide: true, spec: requests && contextSpec(requests) })
+  if (!options.inputOnly) {
+    const context = requests && contextSpec(requests, options.hasCachedTokens)
+    charts.push({ id: 'context', title: 'Time vs Context Tokens', wide: true, spec: context })
+  }
   return charts
 }
