@@ -3,6 +3,9 @@ declare module 'plotly.js-dist-min' {
   import * as Plotly from 'plotly.js'
   export = Plotly
 }
+// The theme files of ECharts ship no type declarations; importing one only registers
+// the theme, so there is nothing to import by name.
+declare module 'echarts/theme/*'
 // @vicons/ionicons-v5 ships no type declarations; the icons we import are Vue components.
 declare module '@vicons/ionicons-v5' {
   import type { Component } from 'vue'

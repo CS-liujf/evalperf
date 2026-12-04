@@ -145,7 +145,7 @@ function cacheHitSpec(requests: Requests): ChartSpec {
  */
 function tokensSpec(requests: Requests, withCompletion: boolean): ChartSpec {
   const series = [line(requests, 'Prompt Tokens', (request) => request.prompt_tokens, CHART_COLORS.purple, TOKENS)]
-  const panel: ChartSpec['panels'][number] = { left: 'Prompt Tokens', fromZero: true, series }
+  const panel: ChartSpec['panels'][number] = { left: 'Prompt Tokens', series }
   if (withCompletion) {
     series.push(
       line(requests, 'Completion Tokens', (request) => request.completion_tokens, CHART_COLORS.green, {
@@ -170,6 +170,7 @@ function tokensSpec(requests: Requests, withCompletion: boolean): ChartSpec {
 function contextSpec(requests: Requests, withCacheHit: boolean): ChartSpec {
   const { history, added } = contextTokens(requests)
   const right: Partial<Series> = { side: 'right', ...SMALL_MILLISECONDS }
+  // The names of these two say that they are tokens, so their values carry no unit.
   const tokens = (values: number[]): Array<[number, number]> =>
     values.map((value, index) => [requestNumber(index), value])
   const historySeries: Series[] = [
@@ -178,7 +179,7 @@ function contextSpec(requests: Requests, withCacheHit: boolean): ChartSpec {
       kind: 'area',
       color: CHART_COLORS.latency,
       markers: false,
-      ...TOKENS,
+      decimals: 0,
       points: tokens(history),
     },
   ]
@@ -209,7 +210,7 @@ function contextSpec(requests: Requests, withCacheHit: boolean): ChartSpec {
       {
         left: 'New tokens',
         fromZero: true,
-        series: [{ name: 'New tokens', kind: 'bar', color: CHART_COLORS.purple, ...TOKENS, points: tokens(added) }],
+        series: [{ name: 'New tokens', kind: 'bar', color: CHART_COLORS.purple, decimals: 0, points: tokens(added) }],
       },
       { left: 'History tokens', fromZero: true, series: historySeries },
     ],

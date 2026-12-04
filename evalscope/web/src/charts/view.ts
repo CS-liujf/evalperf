@@ -5,4 +5,4 @@
  * with another library, add a folder next to `plotly` that turns a chart description
  * into a drawing, and select it below.
  */
-export { default as ChartView } from './plotly/PlotlyView.vue'
+export { default as ChartView } from './echarts/EChartsView.vue'
