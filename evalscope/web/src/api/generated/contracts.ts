@@ -66,10 +66,12 @@ export interface WebApiContracts {
   metric_identity: MetricIdentity;
   metric_semantics: MetricSemantics;
   percentile_stats: PercentileStats;
+  perf_conversation_message: PerfConversationMessage;
   perf_dataset_entry: PerfDatasetEntry;
   perf_detail_response: PerfDetailResponse;
   perf_figure_response: PerfFigureResponse;
   perf_metrics: PerfMetrics;
+  perf_request_conversation_response: PerfRequestConversationResponse;
   perf_requests_response: PerfRequestsResponse;
   perf_run_item: PerfRunItem;
   perf_run_summary: PerfRunSummary;
@@ -519,6 +521,10 @@ export interface LogResponse {
   text: string;
   total_lines: number;
 }
+export interface PerfConversationMessage {
+  content: string;
+  role: "user" | "assistant";
+}
 export interface PerfDetailResponse {
   alias?: string | null;
   api_type: string;
@@ -566,6 +572,14 @@ export interface PerfFigureResponse {
   layout: {
     [k: string]: any;
   };
+}
+/**
+ * The last two turns of the conversation one request belongs to.
+ */
+export interface PerfRequestConversationResponse {
+  index: number;
+  messages: PerfConversationMessage[];
+  row_id: number;
 }
 export interface PerfRequestsResponse {
   columns: string[];

@@ -1395,6 +1395,26 @@
       ],
       "type": "object"
     },
+    "PerfConversationMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "user",
+            "assistant"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "content"
+      ],
+      "type": "object"
+    },
     "PerfCoverage": {
       "additionalProperties": false,
       "properties": {
@@ -1644,6 +1664,30 @@
         "latency",
         "throughput",
         "usage"
+      ],
+      "type": "object"
+    },
+    "PerfRequestConversationResponse": {
+      "additionalProperties": false,
+      "description": "The last two turns of the conversation one request belongs to.",
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/PerfConversationMessage"
+          },
+          "type": "array"
+        },
+        "row_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "row_id",
+        "index",
+        "messages"
       ],
       "type": "object"
     },
@@ -3197,6 +3241,9 @@
     "percentile_stats": {
       "$ref": "#/$defs/PercentileStats"
     },
+    "perf_conversation_message": {
+      "$ref": "#/$defs/PerfConversationMessage"
+    },
     "perf_dataset_entry": {
       "$ref": "#/$defs/PerfDatasetEntry"
     },
@@ -3208,6 +3255,9 @@
     },
     "perf_metrics": {
       "$ref": "#/$defs/PerfMetrics"
+    },
+    "perf_request_conversation_response": {
+      "$ref": "#/$defs/PerfRequestConversationResponse"
     },
     "perf_requests_response": {
       "$ref": "#/$defs/PerfRequestsResponse"
@@ -3289,6 +3339,8 @@
     "perf_run_item",
     "perf_runs_list_response",
     "perf_requests_response",
+    "perf_conversation_message",
+    "perf_request_conversation_response",
     "delete_perf_run_response",
     "perf_dataset_entry",
     "list_perf_datasets_response",

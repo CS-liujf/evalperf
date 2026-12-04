@@ -21,6 +21,7 @@ from evalscope.service.api_models import (
     LogResponse,
     PerfDetailResponse,
     PerfFigureResponse,
+    PerfRequestConversationResponse,
     PerfRequestsResponse,
     PerfRunsListResponse,
     ProgressResponse,
@@ -425,7 +426,7 @@ def get_perf_chart():
         chart_type (str): sweep (latency|ttft|tpot|rps|throughput|success) or
                           per-run (percentile_latency|percentile_token|
                           req_latency|req_ttft_tpot|req_tokens|req_success|
-                          req_3d)
+                          req_3d|req_context)
         run        (str): required for per-run chart types; the run sub-dir name
         theme      (str): 'dark' (default) or 'light'
     """
@@ -522,6 +523,31 @@ def get_perf_requests():
         return jsonify({'error': e.message}), e.status
     except Exception as e:
         logger.error(f'Failed to load perf requests for {rel_path}/{run_name}: {e}')
+        return jsonify({'error': str(e)}), 500
+
+
+@bp_perf.route('/request-conversation', methods=['GET'])
+def get_perf_request_conversation():
+    """Return the last two turns of the conversation one request belongs to.
+
+    Query params:
+        root_path (str): output root directory
+        path      (str): run directory path relative to root
+        run       (str): the run sub-dir name (parallel_*/rate_*)
+        row_id    (int): the request's ``_rowid`` from the /requests response
+    """
+    rel_path = request.args.get('path')
+    run_name = request.args.get('run')
+    row_id = request.args.get('row_id', type=int)
+    if not rel_path or not run_name or row_id is None:
+        return jsonify({'error': 'path, run and row_id are required'}), 400
+    try:
+        result = perf_archive.query_request_conversation(_root_path(), rel_path, run_name, row_id)
+        return json_response(PerfRequestConversationResponse, result)
+    except PerfArchiveError as e:
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        logger.error(f'Failed to load the conversation of request {row_id} for {rel_path}/{run_name}: {e}')
         return jsonify({'error': str(e)}), 500
 
 

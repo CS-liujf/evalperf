@@ -10,11 +10,14 @@ for backward compatibility.
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import os
+import pickle
 import re
 import sqlite3
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from evalscope.perf.utils.perf_models import BenchmarkSummary, PercentileResult, RequestRecord, RunData
 from evalscope.utils.logger import get_logger
@@ -161,6 +164,7 @@ class RunLoader:
             inter_token_latencies=[v * 1000 for v in itl],
             time_per_output_token=(tpot * 1000) if tpot is not None else None,
             success=bool(d.get('success', 0)),
+            rowid=d.get('rowid'),
             # None when the server did not report it; never defaulted to 0.
             cached_tokens=d.get('cached_tokens'),
         )
@@ -321,10 +325,8 @@ class RunLoader:
                 cursor.execute(f'SELECT COUNT(*) FROM result{where}')
                 count_row = cursor.fetchone()
                 total = int(count_row[0]) if count_row else 0
-                cursor.execute(
-                    f'{RunLoader._result_columns(cursor)}{where} ORDER BY rowid LIMIT ? OFFSET ?',
-                    (limit, offset),
-                )
+                select = RunLoader._result_columns(cursor).replace('SELECT ', 'SELECT rowid, ', 1)
+                cursor.execute(f'{select}{where} ORDER BY rowid LIMIT ? OFFSET ?', (limit, offset))
                 for row in cursor.fetchall():
                     records.append(RunLoader._row_to_record(dict(row)))
         except Exception as exc:
@@ -332,3 +334,142 @@ class RunLoader:
             return [], 0
 
         return records, total
+
+    @staticmethod
+    def load_request_dialogue(run_dir: str, rowid: int) -> Optional[Dict[str, Any]]:
+        """Return what was said in and to one request.
+
+        ``{'index', 'messages', 'reply'}``: the request's position in the table, the
+        messages sent with it, and the text the model replied with. The reply is
+        read from the stored response chunks and is ``''`` when none was stored
+        (a failed request).
+
+        ``None`` when there is nothing to read: no request database, no such row,
+        or a database from before the request text was stored.
+        """
+        db_path = os.path.join(run_dir, 'benchmark_data.db')
+        if not os.path.exists(db_path):
+            return None
+        try:
+            with sqlite3.connect(db_path) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.cursor()
+                columns = {row[1] for row in cursor.execute('PRAGMA table_info(result)')}
+                if not {'request', 'response_messages'} <= columns:
+                    return None
+                cursor.execute('SELECT COUNT(*) FROM result WHERE rowid <= ?', (rowid,))
+                count_row = cursor.fetchone()
+                cursor.execute('SELECT request, response_messages FROM result WHERE rowid = ?', (rowid,))
+                row = cursor.fetchone()
+        except Exception as exc:
+            logger.warning(f'Failed to read request {rowid} from DB {db_path}: {exc}')
+            return None
+        if row is None:
+            return None
+
+        messages: List[Any] = []
+        try:
+            body = json.loads(row['request']) if row['request'] else None
+        except (json.JSONDecodeError, TypeError):
+            body = None
+        # A request that carried no chat messages (a bare prompt) has no dialogue.
+        if isinstance(body, dict) and isinstance(body.get('messages'), list):
+            messages = body['messages']
+        return {
+            'index': int(count_row[0]) if count_row else 0,
+            'messages': messages,
+            'reply': _reply_text(row['response_messages']),
+        }
+
+
+# ---------------------------------------------------------------------------
+# Stored dialogue of a request
+# ---------------------------------------------------------------------------
+
+# The response of a request is stored as pickled, base64-encoded data. Unpickling runs
+# whatever the stream names, so only plain containers and values are accepted here.
+_PLAIN_PICKLE_TYPES = frozenset(
+    {
+        ('builtins', name)
+        for name in (
+            'dict',
+            'list',
+            'tuple',
+            'set',
+            'frozenset',
+            'str',
+            'int',
+            'float',
+            'complex',
+            'bool',
+            'bytes',
+            'bytearray',
+        )
+    }
+) | {('collections', 'OrderedDict'), ('codecs', 'encode')}
+
+
+class _PlainDataUnpickler(pickle.Unpickler):
+    """Unpickler that refuses anything but plain containers and values."""
+
+    def find_class(self, module: str, name: str) -> Any:
+        if (module, name) not in _PLAIN_PICKLE_TYPES:
+            raise pickle.UnpicklingError(f'refusing to load {module}.{name}')
+        return super().find_class(module, name)
+
+
+def _reply_text(encoded: Optional[str]) -> str:
+    """Return the text the model replied with, joined from the stored response chunks.
+
+    Both streamed chunks (``delta``) and complete answers (``message``) are read.
+    Anything that cannot be read as plain data yields an empty string.
+    """
+    if not encoded:
+        return ''
+    try:
+        chunks = _PlainDataUnpickler(io.BytesIO(base64.b64decode(encoded))).load()
+    except Exception:
+        return ''
+    parts: List[str] = []
+    for chunk in chunks if isinstance(chunks, list) else []:
+        choices = chunk.get('choices') if isinstance(chunk, dict) else None
+        first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+        for holder in (first.get('delta'), first.get('message')):
+            if isinstance(holder, dict) and isinstance(holder.get('content'), str):
+                parts.append(holder['content'])
+                break
+    return ''.join(parts)
+
+
+def last_two_turns(messages: List[Any], reply: str) -> List[Dict[str, str]]:
+    """Return the last two turns of a conversation as user / assistant messages.
+
+    A turn is the user messages up to the next assistant message. What a request
+    sent ends with the user messages of its last turn, so the answer to that turn is
+    *reply*. System and tool messages are left out.
+    """
+
+    def text(content: Any) -> str:
+        if content is None:
+            return ''
+        return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+
+    turns: List[Dict[str, Any]] = []
+    for message in messages:
+        if not isinstance(message, dict) or 'content' not in message:
+            continue
+        role = message.get('role')
+        if role == 'user':
+            turns.append({'user': [text(message['content'])], 'answer': None})
+        elif role == 'assistant' and turns:
+            turns[-1]['answer'] = text(message['content'])
+
+    window: List[Dict[str, str]] = []
+    for number, turn in enumerate(turns):
+        if number < len(turns) - 2:
+            continue
+        window.extend({'role': 'user', 'content': content} for content in turn['user'])
+        answer = reply if number == len(turns) - 1 and reply else turn['answer']
+        if answer is not None:
+            window.append({'role': 'assistant', 'content': answer})
+    return window

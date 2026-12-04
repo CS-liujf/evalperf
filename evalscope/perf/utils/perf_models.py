@@ -459,6 +459,12 @@ class RequestRecord(BaseModel):
     inter_token_latencies: List[float] = Field(default_factory=list)
     time_per_output_token: Optional[float] = None
     success: bool = False
+    rowid: Optional[int] = None
+    """Row of the request in the run's ``benchmark_data.db``, set by paged reads.
+
+    Unlike a row's position it does not change when the table is filtered, so it
+    is what identifies a request when more of it is loaded later.
+    """
     cached_tokens: Optional[int] = None
     """Prompt tokens the server reported as served from its KV cache.
 

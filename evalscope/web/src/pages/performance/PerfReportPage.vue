@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, h, ref, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NAlert, NButton, NCard, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem, NEmpty, NFlex, NPagination, NSelect, NSpin, NStatistic, NTabPane, NTabs } from 'naive-ui'
 import { api, format } from '../../api/client'
@@ -7,6 +7,7 @@ import { rootPath } from '../../state'
 import type { PerfDetailResponse, PerfRunsListResponse, PerfRunItem, PerfRequestsResponse } from '../../api/generated/contracts'
 import DataGrid from '../../components/DataGrid.vue'
 import PerfChart from '../../components/PerfChart.vue'
+import RequestConversation from '../../components/RequestConversation.vue'
 import { resolveProvider } from '../../domain/perf/providerResolution'
 const route = useRoute()
 const router = useRouter()
@@ -47,9 +48,14 @@ function exportRequests() {
   requestsTable.value?.exportCsv()
 }
 const requestRows = computed(() => (requests.value?.rows || []).map(row => ({ ...row, Index: row['#'] })))
+// What an expanded request row shows: its conversation, loaded when the row is opened.
+// The row's database id is used rather than its position, which changes with the status filter.
+function expandRequest(row: Record<string, unknown>) {
+  return h(RequestConversation, { root: root.value, path: path.value, run: selected.value, rowId: Number(row._rowid) })
+}
 const summaryColumns = computed(() => detail.value?.summary_columns.map(c => c.label) || [])
 const summaryRows = computed(() => detail.value?.summary_rows.map(row => Object.fromEntries(detail.value!.summary_columns.map(c => [c.label, row.values[c.key]]))) || [])
-const requestCharts = computed(() => inputOnly.value ? [{ id: 'req_latency', title: 'Latency vs Request Index' }, { id: 'req_tokens', title: 'Tokens vs Request Index' }] : [{ id: 'req_latency', title: 'Latency vs Request Index' }, { id: 'req_ttft_tpot', title: 'Time vs Request Index' }, { id: 'req_tokens', title: 'Tokens vs Request Index' }, { id: 'req_3d', title: 'Time vs Context Tokens · 3D' }])
+const requestCharts = computed(() => inputOnly.value ? [{ id: 'req_latency', title: 'Latency vs Request Index' }, { id: 'req_tokens', title: 'Tokens vs Request Index' }] : [{ id: 'req_latency', title: 'Latency vs Request Index' }, { id: 'req_ttft_tpot', title: 'Time vs Request Index' }, { id: 'req_tokens', title: 'Tokens vs Request Index' }, { id: 'req_3d', title: 'Time vs Context Tokens · 3D' }, { id: 'req_context', title: 'Time vs Context Tokens' }])
 const sweepCharts = computed(() => [{ id: 'latency', title: 'Latency' }, { id: 'rps', title: 'Request throughput' }, { id: 'throughput', title: 'Token throughput' }, { id: 'success', title: 'Success rate' }, ...(!inputOnly.value ? [{ id: 'ttft', title: 'TTFT' }, { id: 'tpot', title: 'TPOT' }] : [])])
 async function load() {
   detailController?.abort(); requestController?.abort()
@@ -159,7 +165,7 @@ onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
               <template v-if="run.has_requests">
                 <n-collapse :default-expanded-names="['request_charts', 'requests_table']">
                   <n-collapse-item name="request_charts" title="Charts">
-                    <div class="charts-grid"><perf-chart v-for="chart in requestCharts" :key="chart.id" :root="root"
+                    <div class="charts-grid"><perf-chart v-for="chart in requestCharts" :key="chart.id" :class="{ 'wide-chart': chart.id === 'req_context' }" :root="root"
                         :path="path" :run="selected" :chart="chart.id" :title="chart.title" :columns="requestColumns"
                         :rows="requestRows" /></div>
                   </n-collapse-item>
@@ -171,7 +177,7 @@ onBeforeUnmount(() => { detailController?.abort(); requestController?.abort() })
                     </n-flex>
                     <n-alert v-if="requestError" type="error" class="section">{{ requestError }} <n-button
                         @click="loadRequests">Retry</n-button></n-alert>
-                    <data-grid ref="requestsTable" :exportable="false" name="requests" :columns="requestColumns"
+                    <data-grid ref="requestsTable" :exportable="false" :paged="false" row-key="Index" :expand="expandRequest" name="requests" :columns="requestColumns"
                       :rows="requestRows" :loading="loadingRequests" />
                     <n-pagination class="pagination" v-model:page="page" :page-size="pageSize"
                       :item-count="requests?.total || 0" show-size-picker :page-sizes="[25, 50, 100, 200]"
@@ -251,6 +257,11 @@ p {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
   align-items: start;
+}
+
+/* A chart with stacked panels reads better across the whole row. */
+.charts-grid > .wide-chart {
+  grid-column: 1 / -1;
 }
 
 .pagination {

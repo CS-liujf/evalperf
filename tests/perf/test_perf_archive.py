@@ -89,6 +89,38 @@ def _make_db(sub_dir: str, *, n_success: int, n_failed: int) -> None:
         conn.close()
 
 
+def _make_dialogue_db(sub_dir: str) -> None:
+    """Create a ``benchmark_data.db`` whose requests stored what was sent and answered.
+
+    Three turns of one conversation, in row order; the third request failed and
+    stored no reply.
+    """
+    from evalscope.perf.utils.db_util import encode_data
+
+    os.makedirs(sub_dir, exist_ok=True)
+    conn = sqlite3.connect(os.path.join(sub_dir, 'benchmark_data.db'))
+    try:
+        conn.execute(
+            'CREATE TABLE result ('
+            'request TEXT, response_messages TEXT, start_time REAL, completed_time REAL, latency REAL, '
+            'first_chunk_latency REAL, prompt_tokens INTEGER, completion_tokens INTEGER, '
+            'inter_token_latencies TEXT, time_per_output_token REAL, success INTEGER, is_stream INTEGER)'
+        )
+        history: list = []
+        for turn in range(1, 4):
+            answered = turn < 3
+            history += [{'role': 'user', 'content': f'question {turn}'}]
+            chunks = [{'choices': [{'delta': {'content': f'answer {turn}'}}]}] if answered else []
+            conn.execute(
+                'INSERT INTO result (request, response_messages, start_time, success, is_stream) VALUES (?,?,?,?,?)',
+                (json.dumps({'messages': history}), encode_data(chunks), float(turn), int(answered), 1),
+            )
+            history += [{'role': 'assistant', 'content': f'answer {turn}'}]
+        conn.commit()
+    finally:
+        conn.close()
+
+
 # Avg and p99 columns of the optional generation metrics (PD handoff, steady ITL).
 _OPTIONAL_KEYS = (
     'avg_pd_handoff_latency',
@@ -296,6 +328,22 @@ class TestPerfArchive(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIn('text/html', res.headers.get('Content-Type', ''))
 
+    def test_request_context_chart_is_served_as_a_figure(self):
+        pytest.importorskip('plotly')
+        res = self.client.get(
+            '/api/v1/perf/figure',
+            query_string={
+                'root_path': self.tmp,
+                'path': self.cli_rel,
+                'run': 'parallel_1_number_2',
+                'chart_type': 'req_context',
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        figure = res.get_json()
+        self.assertEqual([trace['name'] for trace in figure['data']], ['TPOT', 'TTFT', 'New tokens', 'History tokens'])
+        self.assertEqual(figure['layout']['xaxis3']['range'], [0, self.n_total - 1])
+
     def test_runs_reports_request_count(self):
         res = self.client.get('/api/v1/perf/runs', query_string={'root_path': self.tmp, 'path': self.cli_rel})
         self.assertEqual(res.status_code, 200)
@@ -334,6 +382,33 @@ class TestPerfArchive(unittest.TestCase):
             },
         )
         self.assertEqual(res.status_code, 404)
+
+    def test_request_conversation_returns_the_last_two_turns(self):
+        rel = os.path.join('20260105_120000', 'chat-model')
+        sub_name = 'parallel_1_number_3'
+        _make_run(os.path.join(self.tmp, rel), with_html=False, sub_name=sub_name)
+        _make_dialogue_db(os.path.join(self.tmp, rel, sub_name))
+        base = {'root_path': self.tmp, 'path': rel, 'run': sub_name}
+
+        def conversation(row_id: int):
+            return self.client.get('/api/v1/perf/request-conversation', query_string={**base, 'row_id': row_id})
+
+        # The first request has no earlier turn to show.
+        first = conversation(1).get_json()
+        self.assertEqual(first['index'], 1)
+        self.assertEqual(
+            first['messages'],
+            [{'role': 'user', 'content': 'question 1'}, {'role': 'assistant', 'content': 'answer 1'}],
+        )
+        second = conversation(2).get_json()
+        self.assertEqual([m['content'] for m in second['messages']], ['question 1', 'answer 1', 'question 2', 'answer 2'])
+        # A failed request stored no reply, so its turn ends with the user message.
+        third = conversation(3).get_json()
+        self.assertEqual([m['content'] for m in third['messages']], ['question 2', 'answer 2', 'question 3'])
+        self.assertEqual(conversation(4).status_code, 404)
+
+        rows = self.client.get('/api/v1/perf/requests', query_string=base).get_json()['rows']
+        self.assertEqual([row['_rowid'] for row in rows], [1, 2, 3])
 
     def test_metadata_only_load_skips_requests(self):
         from evalscope.perf.utils.report.perf_data import RunLoader

@@ -102,6 +102,19 @@ class PerfRequestsResponse(ApiResponseModel):
     has_db: bool
 
 
+class PerfConversationMessage(ApiResponseModel):
+    role: Literal['user', 'assistant']
+    content: str
+
+
+class PerfRequestConversationResponse(ApiResponseModel):
+    """The last two turns of the conversation one request belongs to."""
+
+    row_id: int
+    index: int
+    messages: List[PerfConversationMessage]
+
+
 class DeletePerfRunResponse(ApiResponseModel):
     success: bool
     path: str

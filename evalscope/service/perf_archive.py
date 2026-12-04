@@ -66,6 +66,8 @@ PERCENTILE_CHARTS = {'percentile_latency': 0, 'percentile_token': 1}
 
 # Per-run 3D chart_type rendered by build_request_3d_chart (not a tab).
 REQUEST_3D_CHART = 'req_3d'
+# Per-run stacked 2D chart_type rendered by build_request_context_chart (not a tab).
+REQUEST_CONTEXT_CHART = 'req_context'
 
 
 class PerfArchiveError(Exception):
@@ -475,6 +477,9 @@ def query_request_page(
                 row['Cache hit'] = f'{r.cached_tokens} ({rate:.1f}%)'
         row['Completion'] = r.completion_tokens
         row['Success'] = 'OK' if r.success else 'FAIL'
+        # Identifies the request independently of the table's filter and page.
+        if r.rowid is not None:
+            row['_rowid'] = r.rowid
         rows.append(row)
 
     return {
@@ -484,6 +489,29 @@ def query_request_page(
         'page': page,
         'page_size': page_size,
         'has_db': db_total > 0,
+    }
+
+
+def query_request_conversation(root: str, rel_path: str, run_name: str, row_id: int) -> dict:
+    """Return the last two turns of the conversation one request belongs to."""
+    from evalscope.perf.utils.report.perf_data import RunLoader, last_two_turns
+
+    run_dir = resolve_run_dir(root, rel_path)
+    if run_dir is None:
+        raise PerfArchiveError('Invalid path', 400)
+    if not (_PARALLEL_RE.match(run_name) or _RATE_RE.match(run_name)):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+    sub_dir = os.path.join(run_dir, run_name)
+    if not os.path.isdir(sub_dir):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+
+    stored = RunLoader.load_request_dialogue(sub_dir, row_id)
+    if stored is None:
+        raise PerfArchiveError(f'The request has no stored conversation: {row_id}', 404)
+    return {
+        'row_id': row_id,
+        'index': stored['index'],
+        'messages': last_two_turns(stored['messages'], stored['reply']),
     }
 
 
@@ -517,7 +545,7 @@ def render_chart(
     root: str, rel_path: str, chart_type: str, run_name: Optional[str], theme: str, *, figure_json: bool = False
 ) -> str:
     """Render one chart (sweep or per-run) as standalone Plotly HTML."""
-    known = set(SWEEP_CHARTS) | set(REQUEST_CHARTS) | set(PERCENTILE_CHARTS) | {REQUEST_3D_CHART}
+    known = set(SWEEP_CHARTS) | set(REQUEST_CHARTS) | set(PERCENTILE_CHARTS) | {REQUEST_3D_CHART, REQUEST_CONTEXT_CHART}
     if chart_type not in known:
         raise PerfArchiveError(f'Unknown chart_type: {chart_type}', 400)
 
@@ -532,7 +560,14 @@ def render_chart(
     if not runs:
         raise PerfArchiveError(f'No perf runs found under: {rel_path}', 404)
     input_only = Metrics.is_input_only((runs[0].args or {}).get('api', ''))
-    if input_only and chart_type in ('ttft', 'tpot', 'req_ttft_tpot', 'percentile_token', REQUEST_3D_CHART):
+    if input_only and chart_type in (
+        'ttft',
+        'tpot',
+        'req_ttft_tpot',
+        'percentile_token',
+        REQUEST_3D_CHART,
+        REQUEST_CONTEXT_CHART,
+    ):
         raise PerfArchiveError('Token-generation timings are not applicable to input-only APIs', 404)
 
     if chart_type in SWEEP_CHARTS:
@@ -546,11 +581,16 @@ def render_chart(
         run = _find_run(runs, run_name)
         if run is None:
             raise PerfArchiveError(f'Run not found: {run_name}', 404)
-        if chart_type == REQUEST_3D_CHART:
+        if chart_type in (REQUEST_3D_CHART, REQUEST_CONTEXT_CHART):
             full = RunLoader.load_run(os.path.join(run_dir, run_name), run_name, with_requests=True)
             if full is None:
                 raise PerfArchiveError(f'Run not found: {run_name}', 404)
-            div = perf_charts.build_request_3d_chart(full, theme=theme)
+            builder = (
+                perf_charts.build_request_context_chart
+                if chart_type == REQUEST_CONTEXT_CHART
+                else (perf_charts.build_request_3d_chart)
+            )
+            div = builder(full, theme=theme)
         elif chart_type in PERCENTILE_CHARTS:
             charts = perf_charts.build_percentile_chart(run, input_only, theme=theme)
             div = charts[PERCENTILE_CHARTS[chart_type]]
