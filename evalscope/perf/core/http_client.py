@@ -1,7 +1,7 @@
 import asyncio
 import time
 import urllib.request
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Optional
 
 import aiohttp
 
@@ -179,7 +179,22 @@ class AioHttpClient:
         logger.debug(f'Request received: <{method=},  {url=}, {truncated_chunk=}>')
 
 
-async def test_connection(args: Arguments, api_plugin: 'ApiPluginBase') -> bool:
+def _summarize_error(raw: Any) -> str:
+    text = str(raw or '').strip()
+    if 'Traceback (most recent call last):' in text:
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if lines:
+            return lines[-1]
+    return text
+
+
+async def probe_connection(args: Arguments, api_plugin: 'ApiPluginBase') -> Optional[str]:
+    """Run the preflight connection test.
+
+    Returns:
+        ``None`` when the connection test succeeds, or a human-readable failure
+        reason string when it fails.
+    """
     # Fixed internal preflight policy: a short total deadline, a small attempt cap, and a
     # short retry interval. A misconfigured URL must fail in well under a minute rather than
     # wait for --total-timeout (default 6h). --total-timeout stays scoped to a single request;
@@ -192,11 +207,12 @@ async def test_connection(args: Arguments, api_plugin: 'ApiPluginBase') -> bool:
     messages = [{'role': 'user', 'content': 'hello'}] if args.apply_chat_template else 'hello'
     request = api_plugin.build_request(messages)
     if request is None:
-        logger.error(
+        reason = (
             f'{type(api_plugin).__name__}.build_request() returned None, so the connection test '
             'has nothing to send. Please check the request options this API plugin requires.'
         )
-        return False
+        logger.error(reason)
+        return reason
 
     async def attempt_connection():
         client = AioHttpClient(args, api_plugin)
@@ -204,45 +220,48 @@ async def test_connection(args: Arguments, api_plugin: 'ApiPluginBase') -> bool:
             output = await client.post(request, propagate_unexpected_errors=True)
             return output
 
-    def _log_failure(reason: str) -> None:
+    def _log_failure(reason: str) -> str:
         logger.error(
             f'Connection test failed: {reason}. '
             f'Please check --url, --api and --model (or use --no-test-connection to skip).'
         )
+        return reason
 
+    last_error: Optional[str] = None
     for attempt in range(1, _PREFLIGHT_MAX_ATTEMPTS + 1):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            _log_failure(f'deadline of {_PREFLIGHT_DEADLINE}s exceeded before attempt {attempt}')
-            return False
+            return _log_failure(f'deadline of {_PREFLIGHT_DEADLINE}s exceeded before attempt {attempt}')
         try:
             # Cap each attempt at the remaining time so a pending request is cancelled at the
             # deadline instead of waiting for --total-timeout.
             output = await asyncio.wait_for(attempt_connection(), timeout=remaining)
         except asyncio.TimeoutError:
-            _log_failure(f'request hung past the {_PREFLIGHT_DEADLINE}s deadline')
-            return False
+            return _log_failure(f'request hung past the {_PREFLIGHT_DEADLINE}s deadline')
         except aiohttp.ClientConnectionError as e:
+            last_error = str(e)
             logger.warning(f'Retrying... <{e}>')
         except Exception as e:
-            _log_failure(f'non-retryable {type(e).__name__}: {e}')
-            return False
+            return _log_failure(f'non-retryable {type(e).__name__}: {e}')
         else:
             if output.success:
                 logger.info('Test connection successful.')
-                return True
+                return None
             # Only server-side failures and requests without an HTTP response are retryable.
             if output.status_code is not None and not 500 <= output.status_code < 600:
-                _log_failure(f'non-retryable HTTP {output.status_code}: {output.error}')
-                return False
+                return _log_failure(f'non-retryable HTTP {output.status_code}: {_summarize_error(output.error)}')
+            last_error = _summarize_error(output.error)
             logger.warning(f'Retrying... <{output.error}>')
 
         if attempt < _PREFLIGHT_MAX_ATTEMPTS:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                _log_failure(f'deadline of {_PREFLIGHT_DEADLINE}s exceeded after attempt {attempt}')
-                return False
+                return _log_failure(f'deadline of {_PREFLIGHT_DEADLINE}s exceeded after attempt {attempt}')
             await asyncio.sleep(min(_PREFLIGHT_RETRY_INTERVAL, remaining))
 
-    _log_failure(f'exhausted {_PREFLIGHT_MAX_ATTEMPTS} attempts within {_PREFLIGHT_DEADLINE}s')
-    return False
+    detail = f': {last_error}' if last_error else ''
+    return _log_failure(f'exhausted {_PREFLIGHT_MAX_ATTEMPTS} attempts within {_PREFLIGHT_DEADLINE}s{detail}')
+
+
+async def test_connection(args: Arguments, api_plugin: 'ApiPluginBase') -> bool:
+    return (await probe_connection(args, api_plugin)) is None

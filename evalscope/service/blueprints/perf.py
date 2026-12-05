@@ -1,12 +1,16 @@
+import asyncio
+import copy
 import json
 import math
 import os
+from typing import Optional
 
 from flask import Blueprint, current_app, jsonify, request, send_file
 from tabulate import tabulate
 
 from evalscope.metrics.semantics import resolve_perf_semantics
 from evalscope.perf.arguments import Arguments as PerfArguments
+from evalscope.perf.core.http_client import probe_connection
 from evalscope.perf.plugin.api.base import ApiPluginBase
 from evalscope.perf.plugin.datasets.dataset_args import BaseDatasetArgs
 from evalscope.perf.plugin.registry import ApiRegistry, DatasetRegistry
@@ -135,6 +139,26 @@ def _validate_performance_config(args: PerfArguments) -> None:
         raise ValueError('The random dataset requires tokenizer_path')
 
 
+def _run_preflight_connection_test(perf_args: PerfArguments) -> Optional[str]:
+    """Run the connection test before registering or spawning the benchmark subprocess.
+
+    Returns ``None`` on success (or when skipped), otherwise a failure reason string.
+    """
+    if Metrics.is_input_only(perf_args.api) or perf_args.no_test_connection:
+        return None
+    if perf_args.api in ('local', 'local_vllm') and not perf_args.url:
+        return None
+    probe_args = copy.copy(perf_args)
+    probe_args.parallel = 1
+    probe_args.number = 1
+    probe_args.rate = -1
+    if not probe_args.tokenize_prompt:
+        probe_args.tokenizer_path = None
+    api_plugin_class = ApiRegistry.get_class(probe_args.api)
+    api_plugin = api_plugin_class(probe_args)
+    return asyncio.run(probe_connection(probe_args, api_plugin))
+
+
 @bp_perf.route('/invoke', methods=['POST'])
 def run_performance_test():
     """Run a performance benchmark task (blocking).
@@ -183,10 +207,20 @@ def run_performance_test():
     perf_args.outputs_dir = os.path.join(OUTPUT_DIR, task_id)
     perf_args.name = 'perf'
     perf_args.enable_progress_tracker = True
-    perf_args.no_test_connection = True
 
     logger.info(f'[{task_id}] Running performance benchmark for model: {perf_args.model}')
     logger.info(f'[{task_id}] Endpoint: {sanitize_endpoint(perf_args.url)}')
+
+    try:
+        probe_error = _run_preflight_connection_test(perf_args)
+    except Exception as e:
+        logger.warning(f'[{task_id}] Preflight connection test configuration error: {e}')
+        return jsonify({'error': f'Connection test failed: {e}'}), 400
+    if probe_error is not None:
+        logger.warning(f'[{task_id}] Preflight connection test failed: {probe_error}')
+        return jsonify({'status': 'error', 'task_id': task_id, 'error': f'Connection test failed: {probe_error}'}), 502
+    # Connection already verified; skip repeating the probe inside the benchmark subprocess.
+    perf_args.no_test_connection = True
 
     create_log_file(task_id, os.path.join('perf', 'benchmark.log'))
 
