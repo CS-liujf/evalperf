@@ -13,6 +13,7 @@ import {
   NLayout,
   NLayoutHeader,
   NMessageProvider,
+  NNotificationProvider,
 } from 'naive-ui'
 import type { Component } from 'vue'
 import { watchEffect } from 'vue'
@@ -65,7 +66,7 @@ watchEffect(() => {
 <template>
   <n-config-provider :theme="dark ? darkTheme : null" :theme-overrides="themeOverrides">
     <n-global-style />
-    <n-message-provider><n-dialog-provider>
+    <n-message-provider><n-dialog-provider><n-notification-provider>
         <n-layout position="absolute" class="app-shell" :class="{ dark }">
           <n-layout-header position="absolute" bordered class="app-header">
             <n-flex align="center" :size="18" :wrap="false" class="header-left">
@@ -95,6 +96,6 @@ watchEffect(() => {
             <footer class="app-footer">VEval · Local performance analysis <span>Vue 3 / Naive UI</span></footer>
           </main>
         </n-layout>
-      </n-dialog-provider></n-message-provider>
+      </n-notification-provider></n-dialog-provider></n-message-provider>
   </n-config-provider>
 </template>

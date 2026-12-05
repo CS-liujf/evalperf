@@ -12,6 +12,7 @@ import {
   NIcon,
   NInput,
   NModal,
+  type NotificationReactive,
   NPopconfirm,
   NSelect,
   NSwitch,
@@ -20,6 +21,7 @@ import {
   NTag,
   useDialog,
   useMessage,
+  useNotification,
 } from 'naive-ui'
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -96,6 +98,9 @@ const LEGACY_PRESETS_KEY = 'veval-task-presets-v1'
 
 const route = useRoute()
 const message = useMessage()
+// What comes of starting a task is said with a notification: it stays long enough to
+// be read, unlike a message.
+const notification = useNotification()
 const dialog = useDialog()
 const defaults = (): Connection => ({ model: '', url: '', apiKey: '' })
 const connection = ref<Connection>(defaults())
@@ -379,31 +384,74 @@ function confirm(kind: TaskKind): void {
   confirmStart.value = null
   void launch(kind, request.data)
 }
+// How long a notification about a task stays before it closes on its own.
+const NOTIFIED_FOR = 8000
+// Wait briefly before showing the "testing connection" notice so immediate errors
+// (such as 400 validation failures or an unreachable backend) go straight to an error notice.
+const CHECKING_NOTICE_DELAY = 150
 // The invoke endpoint is blocking: it only returns once the task has finished.
 // The form is therefore unlocked shortly after the request is sent (the backend
 // registers the task immediately, so it appears in Active tasks) instead of
 // staying locked for the whole run. How the run itself ends is visible in
-// Active tasks; only submission problems are reported here as messages.
+// Active tasks; it and how the starting went are reported here as notifications.
 async function launch(kind: TaskKind, data: Record<string, unknown>) {
+  if (kind === 'perf') {
+    await launchPerf(data)
+    return
+  }
   const id = `${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
   submitting.value[kind] = true
   const controller = new AbortController()
   submissions.add(controller)
+  // Set once the starting of the task has been reported, so that it is reported once.
+  let reported = false
+  // The request cannot say that the task was started: it only returns when the run is
+  // over. The task counts as started once the server lists it among the active ones.
+  void (async () => {
+    for (let tries = 0; tries < 20 && !reported && !disposed; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      if (reported || disposed) return
+      try {
+        const response = await activeTasks(controller.signal)
+        if (reported) return
+        if (!response.tasks.some((task) => task.task_id === id)) continue
+        reported = true
+        notification.success({
+          title: `${kind} task started`,
+          content: `Task ${id} is running. Follow it under Active tasks.`,
+          duration: NOTIFIED_FOR,
+        })
+        return
+      } catch {
+        // The list could not be read this time; it is asked for again on the next try.
+      }
+    }
+  })()
   void (async () => {
     try {
       const outcome = await submitTask(kind, id, data, controller.signal)
       if (disposed) return
-      if (outcome.status === 'completed') message.success(`${kind} task ${id} completed`)
-      else if (outcome.status === 'stopped') message.info(`${kind} task ${id} was stopped`)
-      else message.error(`${kind} task ${id} failed: ${outcome.error || 'check its log'}`)
+      // The run is over; whether the task was started is no longer news.
+      reported = true
+      if (outcome.status === 'completed')
+        notification.success({ title: `${kind} task ${id} completed`, duration: NOTIFIED_FOR })
+      else if (outcome.status === 'stopped')
+        notification.info({ title: `${kind} task ${id} was stopped`, duration: NOTIFIED_FOR })
+      else
+        notification.error({
+          title: `${kind} task ${id} failed`,
+          content: outcome.error || 'check its log',
+        })
     } catch (e) {
       if (disposed) return
+      reported = true
       const rejected = e instanceof TaskHttpError && [400, 409, 422].includes(e.status)
-      message.error(
-        rejected
+      notification.error({
+        title: `Starting ${kind} task ${id} failed`,
+        content: rejected
           ? e.message
           : 'The connection to the server was interrupted. The task may still be running; check Active tasks before retrying.',
-      )
+      })
     } finally {
       submissions.delete(controller)
       if (!disposed) void refreshActive()
@@ -412,6 +460,97 @@ async function launch(kind: TaskKind, data: Record<string, unknown>) {
   // Give the backend a moment to register the task before unlocking the form.
   setTimeout(() => {
     submitting.value[kind] = false
+  }, 400)
+  void refreshActive()
+}
+// Performance tasks run a preflight connection test on the backend before being
+// registered in Active tasks. Show an info notice while checking, promote to
+// success only once the task appears in Active tasks, and show an error notice
+// if validation, connection testing, or execution fails.
+async function launchPerf(data: Record<string, unknown>) {
+  const id = `perf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  submitting.value.perf = true
+  const controller = new AbortController()
+  submissions.add(controller)
+  let started = false
+  let settled = false
+  let checkingNotice: NotificationReactive | null = null
+  const checkingTimer = setTimeout(() => {
+    if (started || settled || disposed) return
+    checkingNotice = notification.info({
+      title: 'Testing connection',
+      content: `Checking ${String(data.url || 'endpoint')} before starting perf task ${id}…`,
+    })
+  }, CHECKING_NOTICE_DELAY)
+  const clearChecking = () => {
+    clearTimeout(checkingTimer)
+    checkingNotice?.destroy()
+    checkingNotice = null
+  }
+  controller.signal.addEventListener('abort', clearChecking, { once: true })
+  void (async () => {
+    while (!started && !settled && !disposed) {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      if (started || settled || disposed) return
+      try {
+        const response = await activeTasks(controller.signal)
+        if (started || settled || disposed) return
+        if (!response.tasks.some((task) => task.task_id === id)) continue
+        started = true
+        clearChecking()
+        notification.success({
+          title: 'perf task started',
+          content: `Connection verified. Task ${id} is running. Follow it under Active tasks.`,
+          duration: NOTIFIED_FOR,
+        })
+        void refreshActive()
+        return
+      } catch {
+        // The list could not be read this time; it is asked for again on the next try.
+      }
+    }
+  })()
+  void (async () => {
+    try {
+      const outcome = await submitTask('perf', id, data, controller.signal)
+      if (disposed) return
+      settled = true
+      clearChecking()
+      if (outcome.status === 'completed')
+        notification.success({ title: `perf task ${id} completed`, duration: NOTIFIED_FOR })
+      else if (outcome.status === 'stopped')
+        notification.info({ title: `perf task ${id} was stopped`, duration: NOTIFIED_FOR })
+      else
+        notification.error({
+          title: `perf task ${id} failed`,
+          content: outcome.error || 'check its log',
+        })
+    } catch (e) {
+      if (disposed) return
+      settled = true
+      clearChecking()
+      if (e instanceof TaskHttpError) {
+        notification.error({
+          title: started ? `perf task ${id} failed` : `Starting perf task ${id} failed`,
+          content: e.message,
+        })
+      } else {
+        notification.error({
+          title: started ? `perf task ${id} status unknown` : `Starting perf task ${id} failed`,
+          content: started
+            ? 'The connection to the server was interrupted. The task may still be running; check Active tasks before retrying.'
+            : 'Could not reach the server. Check that the backend service is running.',
+        })
+      }
+    } finally {
+      clearChecking()
+      submissions.delete(controller)
+      if (!disposed) void refreshActive()
+    }
+  })()
+  // Give the backend a moment to accept the request before unlocking the form.
+  setTimeout(() => {
+    submitting.value.perf = false
   }, 400)
   void refreshActive()
 }
@@ -860,7 +999,7 @@ onBeforeUnmount(() => {
                 <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
                   <n-flex :size="12">
                     <n-popconfirm placement="bottom" :style="{ maxWidth: '360px', overflowWrap: 'anywhere' }"
-                      :show="confirmStart === 'eval'" positive-text="Start task" negative-text="Cancel"
+                      :show="confirmStart === 'eval'" positive-text="Start" negative-text="Cancel"
                       @update:show="value => { if (!value) confirmStart = null }" @positive-click="confirm('eval')">
                       <template #trigger><n-button type="info" :loading="submitting.eval" :disabled="submitting.eval"
                           @click="start('eval')">Start task</n-button></template>
@@ -899,7 +1038,7 @@ onBeforeUnmount(() => {
                 <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
                   <n-flex :size="12">
                     <n-popconfirm placement="bottom" :style="{ maxWidth: '360px', overflowWrap: 'anywhere' }"
-                      :show="confirmStart === 'perf'" positive-text="Start task" negative-text="Cancel"
+                      :show="confirmStart === 'perf'" positive-text="Start" negative-text="Cancel"
                       @update:show="value => { if (!value) confirmStart = null }" @positive-click="confirm('perf')">
                       <template #trigger><n-button type="info" :loading="submitting.perf" :disabled="submitting.perf"
                           @click="start('perf')">Start task</n-button></template>
