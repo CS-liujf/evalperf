@@ -233,6 +233,14 @@ function contextSpec(requests: Requests, withCacheHit: boolean): ChartSpec {
       decimals: 0,
       points: tokens(cachedValues),
     },
+    {
+      name: 'Prompt tokens',
+      kind: 'line',
+      color: CHART_COLORS.purple,
+      decimals: 0,
+      tooltipOnly: true,
+      points: tokens(requests.map((request) => request.prompt_tokens)),
+    },
   ]
   if (withCacheHit) {
     bottomSeries.push({
