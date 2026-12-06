@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { HelpCircleOutline } from '@vicons/ionicons-v5'
 import {
   NCollapse,
   NCollapseItem,
@@ -7,13 +8,18 @@ import {
   NFormItem,
   NGi,
   NGrid,
+  NIcon,
   NInput,
   NInputNumber,
+  NModal,
   NSelect,
   NSwitch,
 } from 'naive-ui'
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { PerfDatasetEntry } from '../../api/generated/contracts'
+import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
+import { dark } from '../../state'
+import { PERF_DATASET_GUIDE_MD } from './perfDatasetGuide'
 import { datasetFields, type EvalDraft, needsTokenizer, type PerfDraft, type TaskKind } from './taskConfig'
 
 const props = withDefaults(
@@ -77,6 +83,28 @@ const sandboxEngines = [
   { label: 'Docker', value: 'docker' },
   { label: 'Volcengine', value: 'volcengine' },
 ]
+
+const datasetGuideOpen = ref(false)
+const datasetGuideEl = ref<HTMLElement>()
+function renderDatasetGuide(): void {
+  void nextTick()
+    .then(
+      () =>
+        datasetGuideEl.value &&
+        renderMarkdown(datasetGuideEl.value, PERF_DATASET_GUIDE_MD, {
+          cdn: '/vditor',
+          theme: dark.value ? 'dark' : 'light',
+        }),
+    )
+    .catch((error) => console.warn('[vditor] dataset guide failed:', error))
+}
+function openDatasetGuide(): void {
+  datasetGuideOpen.value = true
+  renderDatasetGuide()
+}
+watch(dark, () => {
+  if (datasetGuideOpen.value) renderDatasetGuide()
+})
 </script>
 
 <template>
@@ -233,10 +261,21 @@ const sandboxEngines = [
         <NGrid cols="1 600:2" responsive="screen" :x-gap="12">
           <NGi>
             <NFormItem label="Dataset">
-              <NSelect
-                :value="performance.dataset || null" :options="datasetOptions" filterable clearable
-                placeholder="openqa (default)" @update:value="updatePerf({ dataset: $event ?? '' })"
-              />
+              <div class="field-with-help">
+                <NSelect
+                  :value="performance.dataset || null" :options="datasetOptions" filterable clearable
+                  placeholder="openqa (default)" @update:value="updatePerf({ dataset: $event ?? '' })"
+                />
+                <button
+                  type="button"
+                  class="field-help-btn"
+                  title="View dataset descriptions"
+                  aria-label="View dataset descriptions"
+                  @click="openDatasetGuide"
+                >
+                  <NIcon :component="HelpCircleOutline" :size="18" />
+                </button>
+              </div>
             </NFormItem>
           </NGi>
           <NGi>
@@ -312,10 +351,80 @@ const sandboxEngines = [
         </NCollapse>
       </NFlex>
     </NForm>
+    <NModal
+      v-model:show="datasetGuideOpen"
+      preset="card"
+      title="Performance Datasets"
+      :style="{ width: '80vw' }"
+    >
+      <div ref="datasetGuideEl" class="dataset-guide" />
+    </NModal>
 </template>
 
 <style scoped>
 .n-input-number { width: 100%; }
 .json-input :deep(textarea) { font-family: ui-monospace, monospace; }
 .form-hint { color: var(--text-3); font-size: 12px; }
+.field-with-help {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.field-with-help > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.field-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  color: var(--muted, #888);
+  cursor: pointer;
+  line-height: 1;
+  transition: color 0.15s ease;
+}
+.field-help-btn:hover {
+  color: #2080f0;
+}
+.dataset-guide {
+  max-height: 70vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.dataset-guide :deep(.vditor-reset) {
+  font-size: 14px;
+  padding: 0;
+}
+.dataset-guide :deep(.vditor-reset > :first-child) {
+  margin-top: 0;
+}
+/* Override vditor's `table { display: block; word-break: keep-all }` + `td { white-space: nowrap }`
+   which forced browsers to break only at `<code>` boundaries (`white-space: pre-wrap`). */
+.dataset-guide :deep(.vditor-reset table) {
+  display: table;
+  width: 100%;
+  word-break: normal;
+}
+.dataset-guide :deep(.vditor-reset table th),
+.dataset-guide :deep(.vditor-reset table td) {
+  white-space: nowrap;
+}
+.dataset-guide :deep(.vditor-reset table th:not(:last-child)),
+.dataset-guide :deep(.vditor-reset table td:not(:last-child)) {
+  width: 1%;
+}
+.dataset-guide :deep(.vditor-reset table th:last-child),
+.dataset-guide :deep(.vditor-reset table td:last-child) {
+  white-space: normal;
+  word-break: normal;
+}
+.dataset-guide :deep(.vditor-reset table code) {
+  white-space: nowrap;
+  word-break: normal;
+}
 </style>

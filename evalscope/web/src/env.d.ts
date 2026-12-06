@@ -20,5 +20,6 @@ declare module '@vicons/ionicons-v5' {
   export const ArrowUndo: Component
   export const ChevronDown: Component
   export const ChevronUp: Component
+  export const HelpCircleOutline: Component
   export const Refresh: Component
 }
