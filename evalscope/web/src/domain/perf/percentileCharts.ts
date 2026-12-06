@@ -6,11 +6,13 @@
  */
 import type { ChartDef, ChartSpec, Series } from '../../charts/spec'
 import { CHART_COLORS } from '../../charts/spec'
-import { LARGE_MILLISECONDS, SECONDS, SMALL_MILLISECONDS, TOKEN_TIME_AXIS, TTFT_AXIS } from './requestCharts'
+import { LARGE_MILLISECONDS, SECONDS, SMALL_MILLISECONDS, TOKEN_TIME_AXIS, TOKENS, TTFT_AXIS } from './requestCharts'
 
 type Row = Record<string, unknown>
 
 const LEVELS = 'Percentiles'
+const THROUGHPUT_PRECISE: Partial<Series> = { unit: 'tok/s', decimals: 2 }
+const THROUGHPUT_TOTAL: Partial<Series> = { unit: 'tok/s', decimals: 1 }
 
 function series(
   rows: Row[],
@@ -22,8 +24,9 @@ function series(
   if (!rows.length || !(column in rows[0])) return undefined
   const points = rows.map((row): [string, number | null] => [
     String(row[LEVELS] ?? ''),
-    typeof row[column] === 'number' ? row[column] : null,
+    typeof row[column] === 'number' && Number.isFinite(row[column]) ? row[column] : null,
   ])
+  if (points.every(([, value]) => value === null)) return undefined
   return { name, kind: 'line', color, ...format, points }
 }
 
@@ -57,5 +60,79 @@ export function percentileCharts(rows: Row[], inputOnly: boolean): ChartDef[] {
         spec: { x, panels: [{ left: TTFT_AXIS, right: TOKEN_TIME_AXIS, series: timing }] },
       })
   }
+
+  // Throughput percentiles: output/decode speeds share the left axis; total throughput
+  // (which includes long prompts) can be orders of magnitude larger and gets the right axis.
+  if (inputOnly) {
+    const inputThroughput =
+      series(rows, 'Input (tok/s)', 'Input', CHART_COLORS.green, THROUGHPUT_TOTAL) ??
+      series(rows, 'Total (tok/s)', 'Total', CHART_COLORS.latency, THROUGHPUT_TOTAL)
+    if (inputThroughput)
+      charts.push({
+        id: 'percentile_throughput',
+        title: 'Throughput percentiles',
+        spec: { x, panels: [{ left: 'Throughput (tok/s)', series: [inputThroughput] }] },
+      })
+  } else {
+    const leftThroughput = [
+      series(rows, 'Output (tok/s)', 'Output', CHART_COLORS.green, THROUGHPUT_PRECISE),
+      series(rows, 'Decode (tok/s)', 'Decode', CHART_COLORS.yellow, THROUGHPUT_PRECISE),
+    ].filter((item): item is Series => item !== undefined)
+    const totalThroughput = series(rows, 'Total (tok/s)', 'Total', CHART_COLORS.latency, THROUGHPUT_TOTAL)
+    if (leftThroughput.length && totalThroughput) {
+      charts.push({
+        id: 'percentile_throughput',
+        title: 'Throughput percentiles',
+        spec: {
+          x,
+          panels: [
+            {
+              left: 'Output / Decode (tok/s)',
+              right: 'Total (tok/s)',
+              series: [...leftThroughput, { ...totalThroughput, side: 'right' }],
+            },
+          ],
+        },
+      })
+    } else if (leftThroughput.length || totalThroughput) {
+      const fallback = leftThroughput.length ? leftThroughput : totalThroughput ? [totalThroughput] : []
+      charts.push({
+        id: 'percentile_throughput',
+        title: 'Throughput percentiles',
+        spec: { x, panels: [{ left: 'Throughput (tok/s)', series: fallback }] },
+      })
+    }
+  }
+
+  // Token length percentiles: input and output tokens typically differ by orders of magnitude,
+  // so each gets its own axis when both are present.
+  const inputTokens = series(rows, 'Input tokens', 'Input tokens', CHART_COLORS.purple, TOKENS)
+  const outputTokens = inputOnly
+    ? undefined
+    : series(rows, 'Output tokens', 'Output tokens', CHART_COLORS.green, TOKENS)
+  if (inputTokens && outputTokens) {
+    charts.push({
+      id: 'percentile_tokens',
+      title: 'Token length percentiles',
+      spec: {
+        x,
+        panels: [
+          {
+            left: 'Input tokens',
+            right: 'Output tokens',
+            series: [inputTokens, { ...outputTokens, side: 'right' }],
+          },
+        ],
+      },
+    })
+  } else if (inputTokens || outputTokens) {
+    const single = (inputTokens ?? outputTokens)!
+    charts.push({
+      id: 'percentile_tokens',
+      title: 'Token length percentiles',
+      spec: { x, panels: [{ left: single.name, series: [single] }] },
+    })
+  }
+
   return charts
 }

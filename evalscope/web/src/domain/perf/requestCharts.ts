@@ -86,18 +86,57 @@ function latencySpec(requests: Requests): ChartSpec {
   }
 }
 
-function timeSpec(requests: Requests): ChartSpec {
-  const right: Partial<Series> = { side: 'right', ...SMALL_MILLISECONDS }
+/**
+ * Total request latency stacked into its two phases: time to first token (Prefill / queue)
+ * and the subsequent decode time (Latency - TTFT). Total latency is included in the tooltip.
+ */
+function latencyBreakdownSpec(requests: Requests): ChartSpec {
+  const ttftPoints: Array<[number, number]> = []
+  const decodePoints: Array<[number, number]> = []
+  const totalPoints: Array<[number, number]> = []
+  requests.forEach((request, index) => {
+    const pos = requestNumber(index)
+    const total = Math.max(orZero(request.latency_s), 0)
+    const rawTtft = request.ttft_ms != null ? request.ttft_ms / 1000 : 0
+    const ttft = Math.min(Math.max(rawTtft, 0), total)
+    const decode = Math.max(total - ttft, 0)
+    ttftPoints.push([pos, ttft])
+    decodePoints.push([pos, decode])
+    totalPoints.push([pos, total])
+  })
   return {
     x: requestAxis(requests.length),
     panels: [
       {
-        left: TTFT_AXIS,
-        right: TOKEN_TIME_AXIS,
+        left: 'Latency (s)',
+        fromZero: true,
         series: [
-          line(requests, 'TTFT', (request) => request.ttft_ms, CHART_COLORS.green, LARGE_MILLISECONDS),
-          line(requests, 'TPOT', (request) => request.tpot_ms, CHART_COLORS.yellow, right),
-          line(requests, 'Avg ITL', (request) => request.avg_itl_ms, CHART_COLORS.purple, right),
+          {
+            name: 'TTFT',
+            kind: 'bar',
+            stack: 'latency',
+            color: '#F0A04B',
+            themeColors: { light: '#F0A04B', dark: '#F4B852' },
+            ...SECONDS,
+            points: ttftPoints,
+          },
+          {
+            name: 'Decode',
+            kind: 'bar',
+            stack: 'latency',
+            color: '#5B9BD5',
+            themeColors: { light: '#5B9BD5', dark: '#4F95FF' },
+            ...SECONDS,
+            points: decodePoints,
+          },
+          {
+            name: 'Total',
+            kind: 'line',
+            color: CHART_COLORS.purple,
+            tooltipOnly: true,
+            ...SECONDS,
+            points: totalPoints,
+          },
         ],
       },
     ],
@@ -160,31 +199,43 @@ function tokensSpec(requests: Requests, withCompletion: boolean): ChartSpec {
 
 /**
  * Three stacked panels that share the x axis, so a request sits under the same
- * position in all of them and zooming one zooms the others: timing, the tokens each
- * request adds, and the history tokens it carries.
+ * position in all of them and zooming one zooms the others: timing, the uncached
+ * (or newly added) prompt tokens, and the cached (or estimated history) tokens.
  *
- * How much of that history the server actually served from its cache is said in the
- * tooltip only, next to the history: a rate of 0 to 100 percent would be a flat line at
- * the bottom of the history panel, drawn together with it.
+ * When the server reported cached_tokens, the middle and bottom panels show the
+ * actual uncached / cached prompt split (accurate for both single- and multi-session
+ * runs). Otherwise they fall back to estimating history / new tokens from the
+ * preceding request.
  */
 function contextSpec(requests: Requests, withCacheHit: boolean): ChartSpec {
-  const { history, added } = contextTokens(requests)
+  const estimated = withCacheHit ? undefined : contextTokens(requests)
+  const uncachedValues = withCacheHit
+    ? requests.map((request) =>
+        request.cached_tokens !== null
+          ? Math.max(request.prompt_tokens - request.cached_tokens, 0)
+          : request.prompt_tokens,
+      )
+    : estimated!.added
+  const cachedValues = withCacheHit ? requests.map((request) => request.cached_tokens ?? 0) : estimated!.history
+  const middleLabel = withCacheHit ? 'Uncached tokens' : 'New tokens'
+  const bottomLabel = withCacheHit ? 'Cached tokens' : 'History tokens'
+
   const right: Partial<Series> = { side: 'right', ...SMALL_MILLISECONDS }
   // The names of these two say that they are tokens, so their values carry no unit.
   const tokens = (values: number[]): Array<[number, number]> =>
     values.map((value, index) => [requestNumber(index), value])
-  const historySeries: Series[] = [
+  const bottomSeries: Series[] = [
     {
-      name: 'History tokens',
+      name: bottomLabel,
       kind: 'area',
       color: CHART_COLORS.latency,
       markers: false,
       decimals: 0,
-      points: tokens(history),
+      points: tokens(cachedValues),
     },
   ]
   if (withCacheHit) {
-    historySeries.push({
+    bottomSeries.push({
       name: 'Cache hit',
       kind: 'line',
       color: CHART_COLORS.green,
@@ -208,11 +259,78 @@ function contextSpec(requests: Requests, withCacheHit: boolean): ChartSpec {
         ],
       },
       {
-        left: 'New tokens',
+        left: middleLabel,
         fromZero: true,
-        series: [{ name: 'New tokens', kind: 'bar', color: CHART_COLORS.purple, decimals: 0, points: tokens(added) }],
+        series: [
+          { name: middleLabel, kind: 'bar', color: CHART_COLORS.purple, decimals: 0, points: tokens(uncachedValues) },
+        ],
       },
-      { left: 'History tokens', fromZero: true, series: historySeries },
+      { left: bottomLabel, fromZero: true, series: bottomSeries },
+    ],
+  }
+}
+
+/** Scatter plot of TTFT against uncached prompt tokens (or total prompt tokens when cache data is absent). */
+function ttftScalingSpec(requests: Requests, withCacheHit: boolean): ChartSpec | undefined {
+  const points: Array<[number, number]> = []
+  const labels: string[] = []
+  requests.forEach((request, index) => {
+    if (request.ttft_ms === null || request.ttft_ms === undefined) return
+    const xValue =
+      withCacheHit && request.cached_tokens !== null
+        ? Math.max(request.prompt_tokens - request.cached_tokens, 0)
+        : request.prompt_tokens
+    points.push([xValue, request.ttft_ms])
+    labels.push(`Request #${requestNumber(index)}`)
+  })
+  if (!points.length) return undefined
+  return {
+    x: { label: withCacheHit ? 'Uncached Prompt Tokens' : 'Prompt Tokens', unit: 'tokens', decimals: 0 },
+    panels: [
+      {
+        left: TTFT_AXIS,
+        fromZero: true,
+        series: [
+          {
+            name: 'TTFT',
+            kind: 'scatter',
+            color: CHART_COLORS.green,
+            ...LARGE_MILLISECONDS,
+            points,
+            labels,
+          },
+        ],
+      },
+    ],
+  }
+}
+
+/** Scatter plot of TPOT against total context length (prompt + completion tokens). */
+function tpotScalingSpec(requests: Requests): ChartSpec | undefined {
+  const points: Array<[number, number]> = []
+  const labels: string[] = []
+  requests.forEach((request, index) => {
+    if (request.tpot_ms === null || request.tpot_ms === undefined || request.tpot_ms <= 0) return
+    points.push([request.prompt_tokens + request.completion_tokens, request.tpot_ms])
+    labels.push(`Request #${requestNumber(index)}`)
+  })
+  if (!points.length) return undefined
+  return {
+    x: { label: 'Context Length (Prompt + Completion)', unit: 'tokens', decimals: 0 },
+    panels: [
+      {
+        left: 'TPOT (ms)',
+        series: [
+          {
+            name: 'TPOT',
+            kind: 'scatter',
+            color: CHART_COLORS.yellow,
+            ...SMALL_MILLISECONDS,
+            points,
+            labels,
+          },
+        ],
+      },
     ],
   }
 }
@@ -227,10 +345,15 @@ export function requestCharts(
   options: { inputOnly: boolean; hasCachedTokens: boolean },
 ): ChartDef[] {
   const charts: ChartDef[] = [
-    { id: 'latency', title: 'Latency vs Request Index', spec: requests && latencySpec(requests) },
+    options.inputOnly
+      ? { id: 'latency', title: 'Latency vs Request Index', spec: requests && latencySpec(requests) }
+      : {
+          id: 'latency',
+          title: 'Latency breakdown vs Request Index',
+          wide: true,
+          spec: requests && latencyBreakdownSpec(requests),
+        },
   ]
-  if (!options.inputOnly)
-    charts.push({ id: 'time', title: 'Time vs Request Index', spec: requests && timeSpec(requests) })
   charts.push({
     id: 'cache',
     title: 'Cache hit rate vs Request Index',
@@ -245,6 +368,22 @@ export function requestCharts(
   if (!options.inputOnly) {
     const context = requests && contextSpec(requests, options.hasCachedTokens)
     charts.push({ id: 'context', title: 'Time vs Context Tokens', wide: true, spec: context })
+
+    const ttftScaling = requests ? ttftScalingSpec(requests, options.hasCachedTokens) : undefined
+    charts.push({
+      id: 'ttft_scaling',
+      title: options.hasCachedTokens ? 'TTFT vs Uncached Prompt Tokens' : 'TTFT vs Prompt Tokens',
+      spec: ttftScaling,
+      note: requests && !ttftScaling ? 'No completed requests with TTFT measurements in this run.' : undefined,
+    })
+
+    const tpotScaling = requests ? tpotScalingSpec(requests) : undefined
+    charts.push({
+      id: 'tpot_scaling',
+      title: 'TPOT vs Context Length',
+      spec: tpotScaling,
+      note: requests && !tpotScaling ? 'No completed requests with TPOT measurements in this run.' : undefined,
+    })
   }
   return charts
 }
