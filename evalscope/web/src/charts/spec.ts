@@ -8,7 +8,7 @@
  */
 
 /** How the values of one series are drawn. */
-export type SeriesKind = 'line' | 'bar' | 'area'
+export type SeriesKind = 'line' | 'bar' | 'area' | 'scatter'
 
 /** The axis of a panel that scales a series. */
 export type AxisSide = 'left' | 'right'
@@ -19,8 +19,14 @@ export interface Series {
   points: Array<[number | string, number | null]>
   kind: SeriesKind
   color: string
+  /** Optional per-mode color override; when set, replaces the chart library's default theme palette. */
+  themeColors?: { light: string; dark: string }
   /** Markers at the points of a line or an area. */
   markers?: boolean
+  /** Stack group name; series sharing a stack name accumulate on top of each other. */
+  stack?: string
+  /** Optional per-point labels (parallel to points), shown in item tooltips such as scatter plots. */
+  labels?: string[]
   /** The axis of the panel the series is scaled against; the left one when omitted. */
   side?: AxisSide
   /** What the values are measured in, e.g. 'ms'; shown next to a value in a tooltip. */
@@ -54,11 +60,15 @@ export interface ChartSpec {
     label: string
     /**
      * The positions that get a tick. Numbers make a continuous axis; names make one
-     * with a tick for each name.
+     * with a tick for each name. Omit for a continuous numeric axis with automatic ticks.
      */
-    ticks: Array<number | string>
+    ticks?: Array<number | string>
     /** First and last position shown, on a continuous axis. */
     range?: [number, number]
+    /** What the x values are measured in, e.g. 'tokens'; shown in item tooltips. */
+    unit?: string
+    /** Digits after the decimal point for numeric x values in item tooltips; 0 when omitted. */
+    decimals?: number
   }
   /**
    * One panel is a single chart. Several are stacked above each other over the same x

@@ -27,6 +27,14 @@ async function library(): Promise<typeof import('echarts')> {
   return echarts
 }
 
+function enableBoxZoom() {
+  chart?.dispatchAction({
+    type: 'takeGlobalCursor',
+    key: 'dataZoomSelect',
+    dataZoomSelectActive: true,
+  })
+}
+
 async function draw() {
   const sequence = ++latest
   const loaded = await library()
@@ -37,9 +45,17 @@ async function draw() {
     chart.dispose()
     chart = undefined
   }
-  chart ??= loaded.init(el.value, theme.value, { renderer: 'canvas' })
+  if (!chart) {
+    chart = loaded.init(el.value, theme.value, { renderer: 'canvas' })
+    // Clicking the toolbox "Reset view" button recreates internal components and clears
+    // the active cursor mode; re-arm box zoom so drag-to-zoom remains the default.
+    chart.on('restore', () => {
+      queueMicrotask(enableBoxZoom)
+    })
+  }
   chartTheme = theme.value
   chart.setOption(option.value, true)
+  enableBoxZoom()
 }
 watch([option, theme], () => {
   void draw()

@@ -39,7 +39,8 @@ function tooltip(series: Series): string {
   return `${valueFormat(series)}<extra>${series.name}</extra>`
 }
 
-function traceOf(series: Series, yaxis: string): Data {
+function traceOf(series: Series, yaxis: string, theme: ChartTheme): Data {
+  const color = series.themeColors?.[theme] ?? series.color
   const common = {
     x: series.points.map((point) => point[0]),
     y: series.points.map((point) => point[1]),
@@ -48,14 +49,16 @@ function traceOf(series: Series, yaxis: string): Data {
     yaxis,
     hovertemplate: tooltip(series),
   }
-  if (series.kind === 'bar') return { ...common, type: 'bar', marker: { color: series.color } } as Data
+  if (series.kind === 'bar') return { ...common, type: 'bar', marker: { color } } as Data
+  if (series.kind === 'scatter')
+    return { ...common, type: 'scatter', mode: 'markers', marker: { color, size: 6 } } as Data
   return {
     ...common,
     type: 'scatter',
     mode: series.markers === false ? 'lines' : 'lines+markers',
-    line: { color: series.color, width: 1.5 },
+    line: { color, width: 1.5 },
     marker: { size: 4 },
-    ...(series.kind === 'area' ? { fill: 'tozeroy', fillcolor: withAlpha(series.color, 0.12) } : {}),
+    ...(series.kind === 'area' ? { fill: 'tozeroy', fillcolor: withAlpha(color, 0.12) } : {}),
   } as Data
 }
 
@@ -85,7 +88,7 @@ export interface PlotlyFigure {
 
 export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
   const grid = { gridcolor: GRID[theme], zerolinecolor: GRID[theme] }
-  const continuous = spec.x.ticks.every((tick) => typeof tick === 'number')
+  const continuous = !spec.x.ticks || spec.x.ticks.every((tick) => typeof tick === 'number')
   const panels = spec.panels
   // plotly names the axis of the first panel "y" and numbers the others.
   const suffix = (panel: number) => (panel === 0 ? '' : String(panel + 1))
@@ -93,7 +96,13 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
 
   const data: Data[] = []
   // One tooltip for everything at the pointed position, and a guide line through it.
-  const layout: Record<string, unknown> = { hovermode: 'x unified', showlegend: true, bargap: 0.2 }
+  const stackedBars = panels.some((panel) => panel.series.some((s) => s.kind === 'bar' && s.stack))
+  const layout: Record<string, unknown> = {
+    hovermode: 'x unified',
+    showlegend: true,
+    bargap: 0.2,
+    ...(stackedBars ? { barmode: 'stack' } : {}),
+  }
 
   const weights = panels.map((panel) => panel.weight ?? 1)
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0)
@@ -152,7 +161,7 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
       }
       // A series on the right goes to the panel's second axis when it has one.
       const side = (series.side ?? 'left') === 'right' ? rightAxis : undefined
-      data.push(traceOf(series, side ?? `y${name}`))
+      data.push(traceOf(series, side ?? `y${name}`, theme))
     }
     layout[`yaxis${name}`] = {
       domain,
@@ -172,7 +181,7 @@ export function toPlotly(spec: ChartSpec, theme: ChartTheme): PlotlyFigure {
     title: spec.x.label,
     unifiedhovertitle: { text: `${spec.x.label}: %{x}` },
     ...(continuous
-      ? { tickvals: spec.x.ticks, ...(spec.x.range ? { range: spec.x.range } : {}) }
+      ? { ...(spec.x.ticks ? { tickvals: spec.x.ticks } : {}), ...(spec.x.range ? { range: spec.x.range } : {}) }
       : { type: 'category', categoryorder: 'array', categoryarray: spec.x.ticks }),
     ...grid,
   }

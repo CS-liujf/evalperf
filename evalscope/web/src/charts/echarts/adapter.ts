@@ -15,6 +15,7 @@ import type {
   EChartsOption,
   GridComponentOption,
   LineSeriesOption,
+  ScatterSeriesOption,
   TooltipComponentOption,
   XAXisComponentOption,
   YAXisComponentOption,
@@ -75,13 +76,22 @@ function valueAt(item: TooltipItem): number | undefined {
   return typeof raw === 'number' ? raw : undefined
 }
 
+/** How one x value is written in an item tooltip (e.g. scatter plots). */
+function formatX(x: ChartSpec['x'], value: unknown): string {
+  if (typeof value !== 'number') return String(value ?? '')
+  const digits = x.decimals ?? 0
+  const number = value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+  const unit = x.unit === '%' ? '%' : x.unit ? ` ${x.unit}` : ''
+  return number + unit
+}
+
 /**
  * The tooltip lists every series at the pointed position, under a heading that
  * names the position: "Request Index: 20". A series without a value there is left
  * out of the list.
  */
 function tooltipOf(spec: ChartSpec, series: Series[]): (items: TooltipItem | TooltipItem[]) => string {
-  const continuous = spec.x.ticks.every((tick) => typeof tick === 'number')
+  const continuous = !spec.x.ticks || spec.x.ticks.every((tick) => typeof tick === 'number')
   return (items) => {
     const list = Array.isArray(items) ? items : [items]
     const first: unknown = list[0]?.value
@@ -91,7 +101,7 @@ function tooltipOf(spec: ChartSpec, series: Series[]): (items: TooltipItem | Too
       ? Array.isArray(first)
         ? first[0]
         : ''
-      : String(spec.x.ticks[list[0]?.dataIndex] ?? '')
+      : String(spec.x.ticks?.[list[0]?.dataIndex] ?? '')
     // In the order of the series. ECharts lists the panel under the pointer first,
     // so the order would change from one panel to the next.
     const ordered = [...list].sort((one, other) => (one.seriesIndex ?? 0) - (other.seriesIndex ?? 0))
@@ -110,6 +120,25 @@ function tooltipOf(spec: ChartSpec, series: Series[]): (items: TooltipItem | Too
       `<div ${LINE_STYLE}>${spec.x.label}: ${position}</div>`,
       ...lines.map((line) => `<div ${LINE_STYLE}>${line}</div>`),
     ].join('')
+  }
+}
+
+/** Tooltip for a single scatter point: optional point label, x value, and y value. */
+function scatterTooltipOf(spec: ChartSpec, series: Series[]): (item: TooltipItem | TooltipItem[]) => string {
+  return (raw) => {
+    const item = Array.isArray(raw) ? raw[0] : raw
+    if (!item) return ''
+    const description = item.seriesIndex === undefined ? undefined : series[item.seriesIndex]
+    const value = valueAt(item)
+    if (!description || value === undefined) return ''
+    const xValue = Array.isArray(item.value) ? item.value[0] : ''
+    const label = description.labels?.[item.dataIndex]
+    const marker = typeof item.marker === 'string' ? item.marker : ''
+    const rows: string[] = []
+    if (label) rows.push(`<div ${LINE_STYLE}><strong>${label}</strong></div>`)
+    rows.push(`<div ${LINE_STYLE}>${spec.x.label}: ${formatX(spec.x, xValue)}</div>`)
+    rows.push(`<div ${LINE_STYLE}>${marker}${description.name}: ${formatValue(description, value)}</div>`)
+    return rows.join('')
   }
 }
 
@@ -139,12 +168,29 @@ function commonOf(description: Series, continuous: boolean, placement: Placement
   return { name: description.name, ...pointsOf(description, continuous), ...placement }
 }
 
-function drawn(description: Series, continuous: boolean, placement: Placement): LineSeriesOption | BarSeriesOption {
-  const common = commonOf(description, continuous, placement)
-  if (description.kind === 'bar') return { type: 'bar', barMaxWidth: 28, ...common }
+function drawn(
+  description: Series,
+  continuous: boolean,
+  placement: Placement,
+  theme: ChartTheme,
+): LineSeriesOption | BarSeriesOption | ScatterSeriesOption {
+  const explicitColor = description.themeColors?.[theme === 'dark' ? 'dark' : 'light']
+  const common = {
+    ...commonOf(description, continuous, placement),
+    ...(explicitColor ? { itemStyle: { color: explicitColor } } : {}),
+  }
+  if (description.kind === 'bar')
+    return {
+      type: 'bar',
+      barMaxWidth: 28,
+      ...(description.stack ? { stack: description.stack } : {}),
+      ...common,
+    }
+  if (description.kind === 'scatter') return { type: 'scatter', symbolSize: 7, ...common }
   return {
     type: 'line',
     ...common,
+    ...(description.stack ? { stack: description.stack } : {}),
     // Measured points are joined by straight lines: a smoothed one would leave the values.
     smooth: false,
     // A missing value leaves a gap in the line.
@@ -184,13 +230,18 @@ function leftScale(panel: Panel): Scale {
 
 export function toECharts(spec: ChartSpec, height: number, theme: ChartTheme): EChartsOption {
   const panels = spec.panels
-  const continuous = spec.x.ticks.every((tick) => typeof tick === 'number')
+  const continuous = !spec.x.ticks || spec.x.ticks.every((tick) => typeof tick === 'number')
+  const scatterOnly = panels.every((panel) =>
+    panel.series.every((description) => description.tooltipOnly || description.kind === 'scatter'),
+  )
   const last = panels.length - 1
 
   const grid: GridComponentOption[] = []
   const xAxis: XAXisComponentOption[] = []
   const yAxis: YAXisComponentOption[] = []
-  const series: Array<LineSeriesOption | BarSeriesOption> = []
+  // Track visible y-axes so 2D box zoom excludes hidden tooltip-only axes.
+  const visibleYAxes: number[] = []
+  const series: Array<LineSeriesOption | BarSeriesOption | ScatterSeriesOption> = []
   // The series in the order ECharts numbers them; the tooltip looks them up by that number.
   const numbered: Series[] = []
   const legend: string[] = []
@@ -213,7 +264,7 @@ export function toECharts(spec: ChartSpec, height: number, theme: ChartTheme): E
     // bottom one only, since they all say the same thing.
     const placement = {
       gridIndex: index,
-      axisPointer: { type: 'line' as const },
+      ...(scatterOnly ? {} : { axisPointer: { type: 'line' as const } }),
       // A panel with bars would have its x axis stretched by half a bar on each side
       // so that the bars at the ends are whole; stretched, the panel would no longer
       // line up with the others.
@@ -223,26 +274,27 @@ export function toECharts(spec: ChartSpec, height: number, theme: ChartTheme): E
         : { axisLabel: { show: false }, axisTick: { show: false } }),
     }
     if (continuous) {
-      const ticks = spec.x.ticks as number[]
+      const ticks = spec.x.ticks as number[] | undefined
       xAxis.push({
         type: 'value',
         ...placement,
         ...(spec.x.range ? { min: spec.x.range[0], max: spec.x.range[1] } : {}),
-        axisLabel: { show: bottom, customValues: ticks },
-        axisTick: { show: bottom, customValues: ticks },
+        axisLabel: ticks ? { show: bottom, customValues: ticks } : { show: bottom },
+        axisTick: ticks ? { show: bottom, customValues: ticks } : { show: bottom },
       })
     } else {
       const hasBars = panel.series.some((description) => description.kind === 'bar' && !description.tooltipOnly)
       xAxis.push({
         type: 'category',
         ...placement,
-        data: spec.x.ticks.map(String),
+        data: (spec.x.ticks ?? []).map(String),
         // A bar needs room on both sides of its position; a line ends on its first and last one.
         boundaryGap: hasBars,
       })
     }
 
     const leftIndex = yAxis.length
+    visibleYAxes.push(leftIndex)
     yAxis.push({
       type: 'value',
       gridIndex: index,
@@ -256,6 +308,7 @@ export function toECharts(spec: ChartSpec, height: number, theme: ChartTheme): E
     let rightIndex: number | undefined
     if (panel.right) {
       rightIndex = yAxis.length
+      visibleYAxes.push(rightIndex)
       yAxis.push({
         type: 'value',
         gridIndex: index,
@@ -284,14 +337,36 @@ export function toECharts(spec: ChartSpec, height: number, theme: ChartTheme): E
       legend.push(description.name)
       // A series on the right goes to the panel's second axis when it has one.
       const yAxisIndex = (description.side ?? 'left') === 'right' && rightIndex !== undefined ? rightIndex : leftIndex
-      series.push(drawn(description, continuous, { xAxisIndex: index, yAxisIndex }))
+      series.push(drawn(description, continuous, { xAxisIndex: index, yAxisIndex }, theme))
     }
   })
 
   return {
     animation: false,
-    legend: { data: legend, top: 8 },
-    tooltip: { trigger: 'axis', formatter: tooltipOf(spec, numbered), ...TOOLTIP[theme] },
+    legend: { data: legend, top: 8, left: LEFT, right: 125 },
+    toolbox: {
+      right: 12,
+      top: 4,
+      itemSize: 14,
+      itemGap: 10,
+      feature: {
+        dataZoom: {
+          xAxisIndex: 'all',
+          yAxisIndex: visibleYAxes,
+          filterMode: 'none',
+          title: { zoom: 'Box zoom', back: 'Undo zoom' },
+        },
+        restore: { title: 'Reset view' },
+        saveAsImage: {
+          title: 'Save as PNG',
+          backgroundColor: theme === 'dark' ? '#100c2a' : '#ffffff',
+          pixelRatio: 2,
+        },
+      },
+    },
+    tooltip: scatterOnly
+      ? { trigger: 'item', formatter: scatterTooltipOf(spec, numbered), ...TOOLTIP[theme] }
+      : { trigger: 'axis', formatter: tooltipOf(spec, numbered), ...TOOLTIP[theme] },
     // One guide line and one tooltip over all the stacked panels.
     ...(panels.length > 1 ? { axisPointer: { link: [{ xAxisIndex: 'all' }] } } : {}),
     grid,
