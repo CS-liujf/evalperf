@@ -590,10 +590,13 @@ export interface PerfRequestMetrics {
   avg_itl_ms: number | null;
   cached_tokens: number | null;
   completion_tokens: number;
+  first_output_type?: ("text" | "reasoning" | "tool_call") | null;
   index: number;
   latency_s: number | null;
+  median_itl_ms?: number | null;
   prompt_tokens: number;
   row_id?: number | null;
+  sse_chunks?: number | null;
   success: boolean;
   tpot_ms: number | null;
   ttft_ms: number | null;

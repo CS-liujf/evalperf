@@ -3,7 +3,7 @@ import json
 import sys
 import time
 import traceback
-from typing import Any, Dict
+from typing import Any, Dict, Literal, Optional
 
 import aiohttp
 
@@ -13,6 +13,44 @@ from evalscope.perf.utils.benchmark_util import BenchmarkData, is_stream_body
 from evalscope.utils.logger import get_logger
 
 logger = get_logger()
+
+
+def _classify_chat_delta(delta: Any) -> Optional[Literal['text', 'reasoning', 'tool_call']]:
+    """Classify the first observable output type carried by a chat delta/message."""
+    if not isinstance(delta, dict):
+        return None
+
+    content_value = delta.get('content')
+    if (isinstance(content_value, str) and content_value) or (isinstance(content_value, list) and content_value):
+        return 'text'
+
+    reasoning_value = delta.get('reasoning_content')
+    if not isinstance(reasoning_value, str) or not reasoning_value:
+        reasoning_value = delta.get('reasoning')
+    if isinstance(reasoning_value, str) and reasoning_value:
+        return 'reasoning'
+
+    reasoning_details = delta.get('reasoning_details')
+    if isinstance(reasoning_details, list):
+        for detail in reasoning_details:
+            if isinstance(detail, dict) and any(
+                isinstance(detail.get(key), str) and detail[key] for key in ('text', 'summary')
+            ):
+                return 'reasoning'
+
+    tool_calls = delta.get('tool_calls')
+    if isinstance(tool_calls, list):
+        for call in tool_calls:
+            function = call.get('function') if isinstance(call, dict) else None
+            if isinstance(function, dict) and any(
+                isinstance(function.get(key), str) and function[key] for key in ('name', 'arguments')
+            ):
+                return 'tool_call'
+
+    if delta.get('function_call'):
+        return 'tool_call'
+
+    return None
 
 
 def _parse_chat_delta(delta: Any) -> tuple[str, bool]:
@@ -209,13 +247,16 @@ class DefaultApiPlugin(ApiPluginBase):
                                     if data.get('object') == 'text_completion':
                                         content = choices[0].get('text') or ''
                                         has_output = bool(content)
+                                        output_type = 'text' if has_output else None
                                     else:
                                         delta = choices[0].get('delta', {})
                                         content, has_output = _parse_chat_delta(delta)
+                                        output_type = _classify_chat_delta(delta) if has_output else None
                                     if has_output:
                                         # First token
                                         if last_output_timestamp is None:
                                             output.first_chunk_latency = timestamp - st
+                                            output.first_output_type = output_type
 
                                         # Decoding phase
                                         else:
@@ -274,11 +315,15 @@ class DefaultApiPlugin(ApiPluginBase):
                                 first = choices[0] if choices else {}
                                 # Chat Completions format
                                 msg = first.get('message') or {}
-                                if isinstance(msg, dict) and msg.get('content') is not None:
-                                    text = (msg.get('content') or '') + (msg.get('reasoning_content') or '')
+                                if isinstance(msg, dict) and msg:
+                                    output.first_output_type = _classify_chat_delta(msg)
+                                    if msg.get('content') is not None:
+                                        text = (msg.get('content') or '') + (msg.get('reasoning_content') or '')
                                 else:
                                     # Legacy Completions format
                                     text = first.get('text') or ''
+                                    if text:
+                                        output.first_output_type = 'text'
                             generated_text = text
 
                             # Extract usage if provided

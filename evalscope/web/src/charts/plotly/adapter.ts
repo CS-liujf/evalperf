@@ -48,6 +48,7 @@ function traceOf(series: Series, yaxis: string, theme: ChartTheme): Data {
     xaxis: 'x',
     yaxis,
     hovertemplate: tooltip(series),
+    ...(series.hidden ? { visible: 'legendonly' as const } : {}),
   }
   if (series.kind === 'bar') return { ...common, type: 'bar', marker: { color } } as Data
   if (series.kind === 'scatter')

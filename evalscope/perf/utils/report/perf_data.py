@@ -17,7 +17,7 @@ import os
 import pickle
 import re
 import sqlite3
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from evalscope.perf.utils.perf_models import BenchmarkSummary, PercentileResult, RequestRecord, RunData
 from evalscope.utils.logger import get_logger
@@ -154,6 +154,15 @@ class RunLoader:
 
         fcl = d.get('first_chunk_latency')
         tpot = d.get('time_per_output_token')
+        is_stream_raw = d.get('is_stream')
+        is_stream = bool(is_stream_raw) if is_stream_raw is not None else None
+        raw_first_type = d.get('first_output_type')
+        if raw_first_type in ('text', 'reasoning', 'tool_call'):
+            first_output_type = raw_first_type
+        elif 'response_messages' in d:
+            first_output_type = _first_output_type(d.get('response_messages'))
+        else:
+            first_output_type = None
         return RequestRecord(
             start_time=float(d.get('start_time') or 0),
             completed_time=float(d.get('completed_time') or 0),
@@ -167,11 +176,13 @@ class RunLoader:
             rowid=d.get('rowid'),
             # None when the server did not report it; never defaulted to 0.
             cached_tokens=d.get('cached_tokens'),
+            is_stream=is_stream,
+            first_output_type=first_output_type,
         )
 
     # Columns selected for a per-request record (shared by full + paged reads).
-    # `cached_tokens` is NOT listed here unconditionally: databases written before
-    # that column existed do not have it, and reading must never fail on them.
+    # Optional columns are NOT listed here unconditionally: databases written
+    # before they existed do not have them, and reading must never fail on them.
     # Use `_result_columns(cursor)` instead.
     _RESULT_COLUMNS_BASE = (
         'SELECT start_time, completed_time, latency, first_chunk_latency, '
@@ -179,20 +190,31 @@ class RunLoader:
         'time_per_output_token, success'
     )
     _CACHED_TOKENS_COLUMN = 'cached_tokens'
+    _IS_STREAM_COLUMN = 'is_stream'
+    _FIRST_OUTPUT_TYPE_COLUMN = 'first_output_type'
+    _RESPONSE_MESSAGES_COLUMN = 'response_messages'
 
     @staticmethod
-    def _result_columns(cursor: sqlite3.Cursor) -> str:
+    def _result_columns(cursor: sqlite3.Cursor, *, include_response_messages: bool = False) -> str:
         """Return the per-request SELECT list that is valid for this database.
 
-        ``cached_tokens`` is only selected when the ``result`` table actually has
-        that column. Runs recorded before the column existed are opened read-only
-        by the dashboard, so they are migrated on write (see ``create_result_table``)
-        but not here; on such databases every record simply reports ``None``.
+        Optional columns (``cached_tokens``, ``is_stream``, ``first_output_type``)
+        are selected whenever present. ``response_messages`` is only pulled as a
+        legacy fallback when ``include_response_messages`` is requested on a DB
+        written before ``first_output_type`` was stored directly, avoiding costly
+        blob reads on newer runs.
         """
         columns = {row[1] for row in cursor.execute('PRAGMA table_info(result)')}
         select = RunLoader._RESULT_COLUMNS_BASE
         if RunLoader._CACHED_TOKENS_COLUMN in columns:
             select += f', {RunLoader._CACHED_TOKENS_COLUMN}'
+        if RunLoader._IS_STREAM_COLUMN in columns:
+            select += f', {RunLoader._IS_STREAM_COLUMN}'
+        has_first_type = RunLoader._FIRST_OUTPUT_TYPE_COLUMN in columns
+        if has_first_type:
+            select += f', {RunLoader._FIRST_OUTPUT_TYPE_COLUMN}'
+        elif include_response_messages and RunLoader._RESPONSE_MESSAGES_COLUMN in columns:
+            select += f', {RunLoader._RESPONSE_MESSAGES_COLUMN}'
         return f'{select} FROM result'
 
     @staticmethod
@@ -215,7 +237,11 @@ class RunLoader:
         return records
 
     @staticmethod
-    def load_requests_in_sent_order(run_dir: str) -> List[RequestRecord]:
+    def load_requests_in_sent_order(
+        run_dir: str,
+        *,
+        include_first_output_type: bool = False,
+    ) -> List[RequestRecord]:
         """Return every request of a run in the order they were sent.
 
         Requests started at the same moment keep their storage order. Unlike
@@ -230,7 +256,9 @@ class RunLoader:
             with sqlite3.connect(db_path) as conn:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.cursor()
-                select = RunLoader._result_columns(cursor).replace('SELECT ', 'SELECT rowid, ', 1)
+                select = RunLoader._result_columns(
+                    cursor, include_response_messages=include_first_output_type
+                ).replace('SELECT ', 'SELECT rowid, ', 1)
                 cursor.execute(f'{select} ORDER BY start_time, rowid')
                 for row in cursor.fetchall():
                     records.append(RunLoader._row_to_record(dict(row)))
@@ -441,6 +469,55 @@ class _PlainDataUnpickler(pickle.Unpickler):
         if (module, name) not in _PLAIN_PICKLE_TYPES:
             raise pickle.UnpicklingError(f'refusing to load {module}.{name}')
         return super().find_class(module, name)
+
+
+def _first_output_type(encoded: Optional[str]) -> Optional[Literal['text', 'reasoning', 'tool_call']]:
+    """Classify the first non-empty output chunk of a stored OpenAI response.
+
+    Inspects standard OpenAI SSE ``delta`` (or non-stream ``message`` / ``text``)
+    fields in arrival order and returns ``'text'``, ``'reasoning'``, or
+    ``'tool_call'``. Returns ``None`` when no output chunk is found.
+    """
+    if not encoded:
+        return None
+    try:
+        chunks = _PlainDataUnpickler(io.BytesIO(base64.b64decode(encoded))).load()
+    except Exception:
+        return None
+    for raw in chunks if isinstance(chunks, list) else []:
+        chunk = raw
+        if isinstance(chunk, str):
+            try:
+                chunk = json.loads(chunk)
+            except (json.JSONDecodeError, TypeError):
+                continue
+        if not isinstance(chunk, dict):
+            continue
+        choices = chunk.get('choices')
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            continue
+        first = choices[0]
+        if isinstance(first.get('text'), str) and first['text']:
+            return 'text'
+        for holder in (first.get('delta'), first.get('message')):
+            if not isinstance(holder, dict):
+                continue
+            content = holder.get('content')
+            if (isinstance(content, str) and content) or (isinstance(content, list) and content):
+                return 'text'
+            reasoning = holder.get('reasoning_content') or holder.get('reasoning')
+            if isinstance(reasoning, str) and reasoning:
+                return 'reasoning'
+            reasoning_details = holder.get('reasoning_details')
+            if isinstance(reasoning_details, list) and any(
+                isinstance(detail, dict)
+                and any(isinstance(detail.get(key), str) and detail[key] for key in ('text', 'summary'))
+                for detail in reasoning_details
+            ):
+                return 'reasoning'
+            if holder.get('tool_calls') or holder.get('function_call'):
+                return 'tool_call'
+    return None
 
 
 def _reply_text(encoded: Optional[str]) -> str:

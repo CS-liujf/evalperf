@@ -15,7 +15,7 @@ Public classes
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from tabulate import tabulate
@@ -474,6 +474,9 @@ class RequestRecord(BaseModel):
     before this was stored, or against a server started without
     ``--enable-prompt-tokens-details``.
     """
+    is_stream: Optional[bool] = None
+    first_output_type: Optional[Literal['text', 'reasoning', 'tool_call']] = None
+    """Kind of the first non-empty SSE delta/message ('text', 'reasoning', or 'tool_call')."""
 
 
 # ---------------------------------------------------------------------------

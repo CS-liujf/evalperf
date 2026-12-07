@@ -1718,6 +1718,22 @@
         "completion_tokens": {
           "type": "integer"
         },
+        "first_output_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "text",
+                "reasoning",
+                "tool_call"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "index": {
           "type": "integer"
         },
@@ -1731,10 +1747,32 @@
             }
           ]
         },
+        "median_itl_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "prompt_tokens": {
           "type": "integer"
         },
         "row_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sse_chunks": {
           "anyOf": [
             {
               "type": "integer"

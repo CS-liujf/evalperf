@@ -56,6 +56,8 @@ class BenchmarkData:
     status_code: Optional[int] = None  # HTTP status code; set for non-200 responses
     prompt_tokens: Optional[int] = None
     completion_tokens: Optional[int] = None
+    first_output_type: Optional[str] = None
+    """Kind of the first observable output chunk ('text', 'reasoning', or 'tool_call')."""
 
     # --- Multi-turn specific (only populated in multi-turn benchmark mode) ---
     input_num_turns: int = 0

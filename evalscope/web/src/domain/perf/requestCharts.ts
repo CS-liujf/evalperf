@@ -7,7 +7,7 @@
  */
 
 import type { PerfRequestMetrics } from '../../api/generated/contracts'
-import type { ChartDef, ChartSpec, Series } from '../../charts/spec'
+import type { ChartDef, ChartSpec, Series, TooltipDetail } from '../../charts/spec'
 import { CHART_COLORS } from '../../charts/spec'
 
 type Requests = PerfRequestMetrics[]
@@ -74,6 +74,46 @@ function contextTokens(requests: Requests): { history: number[]; added: number[]
   return { history, added }
 }
 
+/** Concise SSE stream summary for axis tooltips (only when chunk or first-output metadata is present). */
+function streamDetails(requests: Requests): Array<TooltipDetail[] | undefined> | undefined {
+  let hasAny = false
+  const rows = requests.map((request): TooltipDetail[] | undefined => {
+    const chunkSummary =
+      request.sse_chunks != null
+        ? `${request.sse_chunks.toLocaleString('en-US')} chunks / ${request.completion_tokens.toLocaleString('en-US')} tokens`
+        : undefined
+    if (request.first_output_type) {
+      hasAny = true
+      return [
+        {
+          label: 'First output:',
+          code: request.first_output_type,
+          ...(chunkSummary ? { lines: [chunkSummary] } : {}),
+        },
+      ]
+    }
+    if (chunkSummary) {
+      hasAny = true
+      return [`Stream: ${chunkSummary}`]
+    }
+    return undefined
+  })
+  return hasAny ? rows : undefined
+}
+
+/** Completion token + SSE chunk line for scatter point tooltips. */
+function completionDetail(request: PerfRequestMetrics): string {
+  const tokens = request.completion_tokens.toLocaleString('en-US')
+  return request.sse_chunks != null
+    ? `Completion: ${tokens} tokens (${request.sse_chunks.toLocaleString('en-US')} SSE chunks)`
+    : `Completion: ${tokens} tokens`
+}
+
+const TOOL_FIRST_COLORS = { light: '#EA580C', dark: '#FB923C' } as const
+const TEXT_TTFT_COLORS = { light: '#16A34A', dark: '#34D399' } as const
+const TEXT_TPOT_COLORS = { light: '#2563EB', dark: '#60A5FA' } as const
+const MEDIAN_ITL_COLORS = { light: '#0D9488', dark: '#2DD4BF' } as const
+
 function latencySpec(requests: Requests): ChartSpec {
   return {
     x: requestAxis(requests.length),
@@ -104,8 +144,9 @@ function latencyBreakdownSpec(requests: Requests): ChartSpec {
     decodePoints.push([pos, decode])
     totalPoints.push([pos, total])
   })
+  const pointDetails = streamDetails(requests)
   return {
-    x: requestAxis(requests.length),
+    x: { ...requestAxis(requests.length), ...(pointDetails ? { pointDetails } : {}) },
     panels: [
       {
         left: 'Latency (s)',
@@ -253,18 +294,29 @@ function contextSpec(requests: Requests, withCacheHit: boolean): ChartSpec {
       points: cacheHitRates(requests),
     })
   }
+  const hasMedianItl = requests.some((request) => request.median_itl_ms != null)
+  const topSeries: Series[] = [
+    line(requests, 'TTFT', (request) => request.ttft_ms, CHART_COLORS.green, LARGE_MILLISECONDS),
+    line(requests, 'TPOT', (request) => request.tpot_ms, CHART_COLORS.yellow, right),
+  ]
+  if (hasMedianItl) {
+    topSeries.push(
+      line(requests, 'Median ITL', (request) => request.median_itl_ms, MEDIAN_ITL_COLORS.dark, {
+        ...right,
+        themeColors: MEDIAN_ITL_COLORS,
+      }),
+    )
+  }
+  topSeries.push(line(requests, 'Avg ITL', (request) => request.avg_itl_ms, CHART_COLORS.purple, right))
+  const pointDetails = streamDetails(requests)
   return {
-    x: requestAxis(requests.length),
+    x: { ...requestAxis(requests.length), ...(pointDetails ? { pointDetails } : {}) },
     panels: [
       {
         left: TTFT_AXIS,
         right: TOKEN_TIME_AXIS,
         weight: 2,
-        series: [
-          line(requests, 'TTFT', (request) => request.ttft_ms, CHART_COLORS.green, LARGE_MILLISECONDS),
-          line(requests, 'TPOT', (request) => request.tpot_ms, CHART_COLORS.yellow, right),
-          line(requests, 'Avg ITL', (request) => request.avg_itl_ms, CHART_COLORS.purple, right),
-        ],
+        series: topSeries,
       },
       {
         left: middleLabel,
@@ -280,66 +332,169 @@ function contextSpec(requests: Requests, withCacheHit: boolean): ChartSpec {
 
 /** Scatter plot of TTFT against uncached prompt tokens (or total prompt tokens when cache data is absent). */
 function ttftScalingSpec(requests: Requests, withCacheHit: boolean): ChartSpec | undefined {
-  const points: Array<[number, number]> = []
-  const labels: string[] = []
+  const hasToolFirst = requests.some((request) => request.first_output_type === 'tool_call')
+  const regularPoints: Array<[number, number]> = []
+  const regularLabels: string[] = []
+  const regularDetails: string[][] = []
+  const toolPoints: Array<[number, number]> = []
+  const toolLabels: string[] = []
+  const toolDetails: string[][] = []
+
   requests.forEach((request, index) => {
     if (request.ttft_ms === null || request.ttft_ms === undefined) return
     const xValue =
       withCacheHit && request.cached_tokens !== null
         ? Math.max(request.prompt_tokens - request.cached_tokens, 0)
         : request.prompt_tokens
-    points.push([xValue, request.ttft_ms])
-    labels.push(`Request #${requestNumber(index)}`)
+    const label = `Request #${requestNumber(index)}`
+    const detail = [completionDetail(request)]
+    if (hasToolFirst && request.first_output_type === 'tool_call') {
+      toolPoints.push([xValue, request.ttft_ms])
+      toolLabels.push(label)
+      toolDetails.push(detail)
+    } else {
+      regularPoints.push([xValue, request.ttft_ms])
+      regularLabels.push(label)
+      regularDetails.push(detail)
+    }
   })
-  if (!points.length) return undefined
+
+  const series: Series[] = []
+  if (hasToolFirst) {
+    if (regularPoints.length) {
+      series.push({
+        name: 'TTFT (Text / Reasoning first)',
+        kind: 'scatter',
+        color: TEXT_TTFT_COLORS.dark,
+        themeColors: TEXT_TTFT_COLORS,
+        ...LARGE_MILLISECONDS,
+        points: regularPoints,
+        labels: regularLabels,
+        details: regularDetails,
+      })
+    }
+    if (toolPoints.length) {
+      series.push({
+        name: 'TTFT (Tool-call first)',
+        kind: 'scatter',
+        color: TOOL_FIRST_COLORS.dark,
+        themeColors: TOOL_FIRST_COLORS,
+        ...LARGE_MILLISECONDS,
+        points: toolPoints,
+        labels: toolLabels,
+        details: toolDetails,
+      })
+    }
+  } else if (regularPoints.length) {
+    series.push({
+      name: 'TTFT',
+      kind: 'scatter',
+      color: CHART_COLORS.green,
+      ...LARGE_MILLISECONDS,
+      points: regularPoints,
+      labels: regularLabels,
+      details: regularDetails,
+    })
+  }
+  if (!series.length) return undefined
   return {
     x: { label: withCacheHit ? 'Uncached Prompt Tokens' : 'Prompt Tokens', unit: 'tokens', decimals: 0 },
-    panels: [
-      {
-        left: TTFT_AXIS,
-        fromZero: true,
-        series: [
-          {
-            name: 'TTFT',
-            kind: 'scatter',
-            color: CHART_COLORS.green,
-            ...LARGE_MILLISECONDS,
-            points,
-            labels,
-          },
-        ],
-      },
-    ],
+    panels: [{ left: TTFT_AXIS, fromZero: true, series }],
   }
 }
 
 /** Scatter plot of TPOT against total context length (prompt + completion tokens). */
 function tpotScalingSpec(requests: Requests): ChartSpec | undefined {
-  const points: Array<[number, number]> = []
-  const labels: string[] = []
+  const hasToolFirst = requests.some((request) => request.first_output_type === 'tool_call')
+  const regularPoints: Array<[number, number]> = []
+  const regularLabels: string[] = []
+  const regularDetails: string[][] = []
+  const toolPoints: Array<[number, number]> = []
+  const toolLabels: string[] = []
+  const toolDetails: string[][] = []
+  const medianPoints: Array<[number, number]> = []
+  const medianLabels: string[] = []
+  const medianDetails: string[][] = []
+
   requests.forEach((request, index) => {
-    if (request.tpot_ms === null || request.tpot_ms === undefined || request.tpot_ms <= 0) return
-    points.push([request.prompt_tokens + request.completion_tokens, request.tpot_ms])
-    labels.push(`Request #${requestNumber(index)}`)
+    const contextLen = request.prompt_tokens + request.completion_tokens
+    const label = `Request #${requestNumber(index)}`
+    if (request.tpot_ms !== null && request.tpot_ms !== undefined && request.tpot_ms > 0) {
+      const detail = [completionDetail(request)]
+      if (request.median_itl_ms != null) detail.push(`Median ITL: ${request.median_itl_ms.toFixed(1)} ms`)
+      if (hasToolFirst && request.first_output_type === 'tool_call') {
+        toolPoints.push([contextLen, request.tpot_ms])
+        toolLabels.push(label)
+        toolDetails.push(detail)
+      } else {
+        regularPoints.push([contextLen, request.tpot_ms])
+        regularLabels.push(label)
+        regularDetails.push(detail)
+      }
+    }
+    if (request.median_itl_ms != null && request.median_itl_ms > 0) {
+      const detail = [completionDetail(request)]
+      if (request.tpot_ms != null && request.tpot_ms > 0) detail.push(`TPOT: ${request.tpot_ms.toFixed(1)} ms`)
+      medianPoints.push([contextLen, request.median_itl_ms])
+      medianLabels.push(label)
+      medianDetails.push(detail)
+    }
   })
-  if (!points.length) return undefined
+
+  const series: Series[] = []
+  if (hasToolFirst) {
+    if (regularPoints.length) {
+      series.push({
+        name: 'TPOT (Text / Reasoning first)',
+        kind: 'scatter',
+        color: TEXT_TPOT_COLORS.dark,
+        themeColors: TEXT_TPOT_COLORS,
+        ...SMALL_MILLISECONDS,
+        points: regularPoints,
+        labels: regularLabels,
+        details: regularDetails,
+      })
+    }
+    if (toolPoints.length) {
+      series.push({
+        name: 'TPOT (Tool-call first)',
+        kind: 'scatter',
+        color: TOOL_FIRST_COLORS.dark,
+        themeColors: TOOL_FIRST_COLORS,
+        ...SMALL_MILLISECONDS,
+        points: toolPoints,
+        labels: toolLabels,
+        details: toolDetails,
+      })
+    }
+  } else if (regularPoints.length) {
+    series.push({
+      name: 'TPOT',
+      kind: 'scatter',
+      color: CHART_COLORS.yellow,
+      ...SMALL_MILLISECONDS,
+      points: regularPoints,
+      labels: regularLabels,
+      details: regularDetails,
+    })
+  }
+  if (medianPoints.length) {
+    series.push({
+      name: 'Median ITL',
+      kind: 'scatter',
+      color: MEDIAN_ITL_COLORS.dark,
+      themeColors: MEDIAN_ITL_COLORS,
+      hidden: series.length > 0,
+      ...SMALL_MILLISECONDS,
+      points: medianPoints,
+      labels: medianLabels,
+      details: medianDetails,
+    })
+  }
+  if (!series.length) return undefined
   return {
     x: { label: 'Context Length (Prompt + Completion)', unit: 'tokens', decimals: 0 },
-    panels: [
-      {
-        left: 'TPOT (ms)',
-        series: [
-          {
-            name: 'TPOT',
-            kind: 'scatter',
-            color: CHART_COLORS.yellow,
-            ...SMALL_MILLISECONDS,
-            points,
-            labels,
-          },
-        ],
-      },
-    ],
+    panels: [{ left: 'TPOT / ITL (ms)', series }],
   }
 }
 

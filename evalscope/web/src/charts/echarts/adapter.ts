@@ -20,7 +20,7 @@ import type {
   XAXisComponentOption,
   YAXisComponentOption,
 } from 'echarts'
-import type { ChartSpec, Panel, Series } from '../spec'
+import type { ChartSpec, Panel, Series, TooltipDetail } from '../spec'
 
 /** The ECharts themes the charts are drawn with: a light one by day, the built-in dark one by night. */
 export type ChartTheme = 'infographic' | 'dark'
@@ -116,9 +116,11 @@ function tooltipOf(spec: ChartSpec, series: Series[]): (items: TooltipItem | Too
     })
     // Each line is a block of its own, so that one series is shown per line, and
     // the lines are set apart: with the dots before them they would run together.
+    const extra = list[0] ? (spec.x.pointDetails?.[list[0].dataIndex] ?? []) : []
     return [
       `<div ${LINE_STYLE}>${spec.x.label}: ${position}</div>`,
       ...lines.map((line) => `<div ${LINE_STYLE}>${line}</div>`),
+      ...extra.map(formatDetail),
     ].join('')
   }
 }
@@ -133,11 +135,13 @@ function scatterTooltipOf(spec: ChartSpec, series: Series[]): (item: TooltipItem
     if (!description || value === undefined) return ''
     const xValue = Array.isArray(item.value) ? item.value[0] : ''
     const label = description.labels?.[item.dataIndex]
+    const extra = description.details?.[item.dataIndex] ?? []
     const marker = typeof item.marker === 'string' ? item.marker : ''
     const rows: string[] = []
     if (label) rows.push(`<div ${LINE_STYLE}><strong>${label}</strong></div>`)
     rows.push(`<div ${LINE_STYLE}>${spec.x.label}: ${formatX(spec.x, xValue)}</div>`)
     rows.push(`<div ${LINE_STYLE}>${marker}${description.name}: ${formatValue(description, value)}</div>`)
+    for (const line of extra) rows.push(`<div ${LINE_STYLE}>${line}</div>`)
     return rows.join('')
   }
 }
@@ -145,6 +149,21 @@ function scatterTooltipOf(spec: ChartSpec, series: Series[]): (item: TooltipItem
 /** How far apart two lines of the tooltip are, as a multiple of the text height. */
 const TOOLTIP_LINE_HEIGHT = 2
 const LINE_STYLE = `style="line-height: ${TOOLTIP_LINE_HEIGHT}"`
+const CODE_PILL_STYLE =
+  'display:inline-block;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.4;padding:1px 6px;border-radius:4px;background:rgba(128,128,128,0.16);border:1px solid rgba(128,128,128,0.28)'
+
+function formatDetail(detail: TooltipDetail): string {
+  if (typeof detail === 'string') return `<div ${LINE_STYLE}>${detail}</div>`
+  const valueRows: string[] = []
+  if (detail.code) valueRows.push(`<code style="${CODE_PILL_STYLE}">${detail.code}</code>`)
+  for (const line of detail.lines ?? []) valueRows.push(`<span style="line-height:1.6">${line}</span>`)
+  return (
+    `<div style="display:flex;align-items:flex-start;gap:6px;margin-top:4px">` +
+    `<span style="line-height:1.5;white-space:nowrap">${detail.label}</span>` +
+    `<div style="display:flex;flex-direction:column;align-items:flex-start;gap:2px">${valueRows.join('')}</div>` +
+    `</div>`
+  )
+}
 
 /** The panel a series is drawn in: its x axis and the y axis that scales it. */
 interface Placement {
@@ -245,6 +264,7 @@ export function toECharts(spec: ChartSpec, height: number, theme: ChartTheme): E
   // The series in the order ECharts numbers them; the tooltip looks them up by that number.
   const numbered: Series[] = []
   const legend: string[] = []
+  const legendSelected: Record<string, boolean> = {}
 
   const weights = panels.map((panel) => panel.weight ?? 1)
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0)
@@ -335,6 +355,7 @@ export function toECharts(spec: ChartSpec, height: number, theme: ChartTheme): E
         continue
       }
       legend.push(description.name)
+      if (description.hidden) legendSelected[description.name] = false
       // A series on the right goes to the panel's second axis when it has one.
       const yAxisIndex = (description.side ?? 'left') === 'right' && rightIndex !== undefined ? rightIndex : leftIndex
       series.push(drawn(description, continuous, { xAxisIndex: index, yAxisIndex }, theme))
@@ -343,7 +364,13 @@ export function toECharts(spec: ChartSpec, height: number, theme: ChartTheme): E
 
   return {
     animation: false,
-    legend: { data: legend, top: 8, left: LEFT, right: 125 },
+    legend: {
+      data: legend,
+      ...(Object.keys(legendSelected).length ? { selected: legendSelected } : {}),
+      top: 8,
+      left: LEFT,
+      right: 125,
+    },
     toolbox: {
       right: 12,
       top: 4,

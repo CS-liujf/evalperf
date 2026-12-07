@@ -7,6 +7,15 @@
  * `charts/view.ts`.
  */
 
+/** Structured tooltip row: a left label with a stacked value column (optional inline code badge + follow-up lines). */
+export interface StructuredTooltipDetail {
+  label: string
+  code?: string
+  lines?: string[]
+}
+
+export type TooltipDetail = string | StructuredTooltipDetail
+
 /** How the values of one series are drawn. */
 export type SeriesKind = 'line' | 'bar' | 'area' | 'scatter'
 
@@ -27,6 +36,10 @@ export interface Series {
   stack?: string
   /** Optional per-point labels (parallel to points), shown in item tooltips such as scatter plots. */
   labels?: string[]
+  /** Optional per-point extra lines (parallel to points), shown below the value in item tooltips. */
+  details?: string[][]
+  /** Start hidden in the legend (clickable to show); ignored for tooltipOnly series. */
+  hidden?: boolean
   /** The axis of the panel the series is scaled against; the left one when omitted. */
   side?: AxisSide
   /** What the values are measured in, e.g. 'ms'; shown next to a value in a tooltip. */
@@ -69,6 +82,8 @@ export interface ChartSpec {
     unit?: string
     /** Digits after the decimal point for numeric x values in item tooltips; 0 when omitted. */
     decimals?: number
+    /** Optional per-index extra lines appended to axis tooltips (parallel to x positions). */
+    pointDetails?: Array<TooltipDetail[] | undefined>
   }
   /**
    * One panel is a single chart. Several are stacked above each other over the same x

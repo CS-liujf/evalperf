@@ -38,6 +38,7 @@ class DatabaseColumns:
     REQUEST_ID = 'request_id'
     IS_STREAM = 'is_stream'
     CACHED_TOKENS = 'cached_tokens'
+    FIRST_OUTPUT_TYPE = 'first_output_type'
 
 
 def load_prompt(prompt_path_or_text):
@@ -76,15 +77,18 @@ def create_result_table(cursor: sqlite3.Cursor, *, table: Literal['result', 'tra
                       {DatabaseColumns.TIME_PER_OUTPUT_TOKEN} REAL,
                       {DatabaseColumns.REQUEST_ID} TEXT,
                       {DatabaseColumns.IS_STREAM} INTEGER,
-                      {DatabaseColumns.CACHED_TOKENS} INTEGER
+                      {DatabaseColumns.CACHED_TOKENS} INTEGER,
+                      {DatabaseColumns.FIRST_OUTPUT_TYPE} TEXT
                    )"""
     )
     # `CREATE TABLE IF NOT EXISTS` leaves an existing table untouched, so a database
-    # written before this column existed has to be brought up to date here.
-    # Existing rows keep NULL: the server did not report a cached-token count.
+    # written before these columns existed has to be brought up to date here.
+    # Existing rows keep NULL.
     existing = {row[1] for row in cursor.execute(f'PRAGMA table_info({table})')}
     if DatabaseColumns.CACHED_TOKENS not in existing:
         cursor.execute(f'ALTER TABLE {table} ADD COLUMN {DatabaseColumns.CACHED_TOKENS} INTEGER')
+    if DatabaseColumns.FIRST_OUTPUT_TYPE not in existing:
+        cursor.execute(f'ALTER TABLE {table} ADD COLUMN {DatabaseColumns.FIRST_OUTPUT_TYPE} TEXT')
 
 
 def insert_benchmark_data(
@@ -118,6 +122,7 @@ def insert_benchmark_data(
             benchmark_data.time_per_output_token,
             # Only what the server actually reported; NULL when it did not.
             benchmark_data.real_cached_tokens,
+            benchmark_data.first_output_type,
         )
         query = f"""INSERT INTO {table}(
                       {DatabaseColumns.REQUEST}, {DatabaseColumns.START_TIME}, {DatabaseColumns.INTER_TOKEN_LATENCIES},
@@ -125,8 +130,9 @@ def insert_benchmark_data(
                       {DatabaseColumns.REQUEST_ID}, {DatabaseColumns.IS_STREAM},
                       {DatabaseColumns.LATENCY}, {DatabaseColumns.FIRST_CHUNK_LATENCY}, {DatabaseColumns.PROMPT_TOKENS},
                       {DatabaseColumns.COMPLETION_TOKENS}, {DatabaseColumns.MAX_GPU_MEMORY_COST},
-                      {DatabaseColumns.TIME_PER_OUTPUT_TOKEN}, {DatabaseColumns.CACHED_TOKENS}
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+                      {DatabaseColumns.TIME_PER_OUTPUT_TOKEN}, {DatabaseColumns.CACHED_TOKENS},
+                      {DatabaseColumns.FIRST_OUTPUT_TYPE}
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
         cursor.execute(query, common_columns + additional_columns)
     else:
         query = f"""INSERT INTO {table}(

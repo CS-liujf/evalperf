@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Dict, List, Optional
@@ -528,8 +529,9 @@ def list_request_metrics(root: str, rel_path: str, run_name: str) -> dict:
         raise PerfArchiveError(f'Run not found: {run_name}', 404)
 
     requests = []
-    for position, r in enumerate(RunLoader.load_requests_in_sent_order(sub_dir)):
+    for position, r in enumerate(RunLoader.load_requests_in_sent_order(sub_dir, include_first_output_type=True)):
         itl = r.inter_token_latencies
+        sse_chunks = (len(itl) + 1) if itl else (1 if (r.is_stream and r.first_chunk_latency is not None) else None)
         requests.append(
             {
                 'index': position,
@@ -538,6 +540,9 @@ def list_request_metrics(root: str, rel_path: str, run_name: str) -> dict:
                 'ttft_ms': r.first_chunk_latency,
                 'tpot_ms': r.time_per_output_token,
                 'avg_itl_ms': (sum(itl) / len(itl)) if itl else None,
+                'median_itl_ms': statistics.median(itl) if itl else None,
+                'sse_chunks': sse_chunks,
+                'first_output_type': r.first_output_type,
                 'prompt_tokens': r.prompt_tokens,
                 'completion_tokens': r.completion_tokens,
                 # None when the server did not report it; never defaulted to 0.

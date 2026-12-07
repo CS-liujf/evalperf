@@ -124,6 +124,11 @@ class PerfRequestMetrics(ApiResponseModel):
     ttft_ms: MetricValue
     tpot_ms: MetricValue
     avg_itl_ms: MetricValue
+    median_itl_ms: MetricValue = None
+    sse_chunks: Optional[int] = None
+    """Number of output-bearing SSE chunks received for streaming requests; None when unavailable."""
+    first_output_type: Optional[Literal['text', 'reasoning', 'tool_call']] = None
+    """Kind of the first non-empty output chunk ('text', 'reasoning', or 'tool_call')."""
     prompt_tokens: int
     completion_tokens: int
     cached_tokens: Optional[int]
