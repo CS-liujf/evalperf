@@ -21,6 +21,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, format } from '../../api/client'
 import type {
   PerfDetailResponse,
+  PerfInlineAccuracyResponse,
   PerfRequestMetricsResponse,
   PerfRequestsResponse,
   PerfRunItem,
@@ -34,6 +35,7 @@ import { percentileCharts as describePercentileCharts } from '../../domain/perf/
 import { resolveProvider } from '../../domain/perf/providerResolution'
 import { requestCharts as describeRequestCharts } from '../../domain/perf/requestCharts'
 import { rootPath } from '../../state'
+import InlineAccuracyCard from './InlineAccuracyCard.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -105,6 +107,10 @@ const metrics = ref<PerfRequestMetricsResponse>()
 const metricsError = ref('')
 const loadingMetrics = ref(false)
 let metricsController: AbortController | undefined
+const inlineAccuracy = ref<PerfInlineAccuracyResponse>()
+const inlineAccuracyError = ref('')
+const loadingInlineAccuracy = ref(false)
+let inlineAccuracyController: AbortController | undefined
 const requestCharts = computed(() =>
   describeRequestCharts(metrics.value?.requests, {
     inputOnly: inputOnly.value,
@@ -134,6 +140,33 @@ async function loadMetrics() {
     if (!current.signal.aborted) loadingMetrics.value = false
   }
 }
+async function loadInlineAccuracy() {
+  inlineAccuracyController?.abort()
+  if (!selected.value || !run.value?.has_inline_accuracy) {
+    inlineAccuracy.value = undefined
+    inlineAccuracyError.value = ''
+    loadingInlineAccuracy.value = false
+    return
+  }
+  const current = new AbortController()
+  inlineAccuracyController = current
+  loadingInlineAccuracy.value = true
+  inlineAccuracyError.value = ''
+  try {
+    inlineAccuracy.value = await api<PerfInlineAccuracyResponse>(
+      '/api/v1/perf/inline-accuracy',
+      { root_path: root.value, path: path.value, run: selected.value },
+      current.signal,
+    )
+  } catch (e) {
+    if (!current.signal.aborted) {
+      inlineAccuracy.value = undefined
+      inlineAccuracyError.value = e instanceof Error ? e.message : String(e)
+    }
+  } finally {
+    if (!current.signal.aborted) loadingInlineAccuracy.value = false
+  }
+}
 const sweepCharts = computed(() => [
   { id: 'latency', title: 'Latency' },
   { id: 'rps', title: 'Request throughput' },
@@ -149,6 +182,8 @@ const sweepCharts = computed(() => [
 async function load() {
   detailController?.abort()
   requestController?.abort()
+  metricsController?.abort()
+  inlineAccuracyController?.abort()
   const current = new AbortController()
   detailController = current
   loading.value = true
@@ -158,6 +193,8 @@ async function load() {
   selected.value = ''
   requests.value = undefined
   metrics.value = undefined
+  inlineAccuracy.value = undefined
+  inlineAccuracyError.value = ''
   if (!path.value) {
     error.value = 'The URL is missing the path parameter'
     loading.value = false
@@ -220,8 +257,11 @@ watch(selected, () => {
   status.value = 'all'
   requests.value = undefined
   metrics.value = undefined
+  inlineAccuracy.value = undefined
+  inlineAccuracyError.value = ''
   void loadRequests()
   void loadMetrics()
+  void loadInlineAccuracy()
 })
 watch([page, status, pageSize], () => {
   void loadRequests()
@@ -244,6 +284,7 @@ onBeforeUnmount(() => {
   detailController?.abort()
   requestController?.abort()
   metricsController?.abort()
+  inlineAccuracyController?.abort()
 })
 </script>
 <template>
@@ -304,6 +345,8 @@ onBeforeUnmount(() => {
                 }}</n-statistic></n-flex></n-flex>
           </n-card>
           <template v-if="run">
+            <inline-accuracy-card v-if="run.has_inline_accuracy" class="section" :report="inlineAccuracy"
+              :loading="loadingInlineAccuracy" :error="inlineAccuracyError" @retry="loadInlineAccuracy" />
             <n-card title="Percentiles" :bordered="false" class="section">
               <n-collapse v-if="percentileRows.length" :default-expanded-names="['percentile_charts', 'percentile_table']">
                 <n-collapse-item name="percentile_charts" title="Charts">

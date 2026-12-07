@@ -70,6 +70,11 @@ export interface WebApiContracts {
   perf_dataset_entry: PerfDatasetEntry;
   perf_detail_response: PerfDetailResponse;
   perf_figure_response: PerfFigureResponse;
+  perf_inline_accuracy_domain: PerfInlineAccuracyDomain;
+  perf_inline_accuracy_excluded_turn: PerfInlineAccuracyExcludedTurn;
+  perf_inline_accuracy_response: PerfInlineAccuracyResponse;
+  perf_inline_accuracy_turn: PerfInlineAccuracyTurn;
+  perf_inline_accuracy_turns: PerfInlineAccuracyTurns;
   perf_metrics: PerfMetrics;
   perf_request_conversation_response: PerfRequestConversationResponse;
   perf_request_metrics: PerfRequestMetrics;
@@ -575,6 +580,51 @@ export interface PerfFigureResponse {
     [k: string]: any;
   };
 }
+export interface PerfInlineAccuracyDomain {
+  score?: number | null;
+  scored: number;
+}
+export interface PerfInlineAccuracyExcludedTurn {
+  conversation_id: string;
+  domain: string;
+  exclude_reason: string;
+  repeat?: number;
+  turn: number;
+}
+/**
+ * Inline accuracy report loaded from ``inline_accuracy.json`` for one run.
+ */
+export interface PerfInlineAccuracyResponse {
+  domains: {
+    [k: string]: PerfInlineAccuracyDomain;
+  };
+  excluded_turns?: PerfInlineAccuracyExcludedTurn[];
+  per_turn: PerfInlineAccuracyTurn[];
+  run: string;
+  score?: number | null;
+  turns: PerfInlineAccuracyTurns;
+}
+export interface PerfInlineAccuracyTurn {
+  client_turn?: number | null;
+  conversation_id: string;
+  domain: string;
+  gt_actions?: string[] | null;
+  gt_intents?: string[] | null;
+  missing?: boolean;
+  model_actions?: string[] | null;
+  model_intent?: string | null;
+  repeat?: number;
+  score: number;
+  turn: number;
+}
+export interface PerfInlineAccuracyTurns {
+  excluded: number;
+  expected: number;
+  issued: number;
+  missing: number;
+  observed: number;
+  scored: number;
+}
 /**
  * The last two turns of the conversation one request belongs to.
  */
@@ -621,6 +671,7 @@ export interface PerfRequestsResponse {
 }
 export interface PerfRunItem {
   dir_name: string;
+  has_inline_accuracy?: boolean;
   has_requests: boolean;
   name: string;
   num_requests: number;

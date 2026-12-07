@@ -84,6 +84,7 @@ class PerfRunItem(ApiResponseModel):
     success_rate: float
     num_requests: int
     has_requests: bool
+    has_inline_accuracy: bool = False
     percentile_columns: List[str]
     percentile_rows: List[List[TableCell]]
 
@@ -142,6 +143,53 @@ class PerfRequestMetricsResponse(ApiResponseModel):
     run: str
     requests: List[PerfRequestMetrics]
     has_cached_tokens: bool
+
+
+class PerfInlineAccuracyTurns(ApiResponseModel):
+    issued: int
+    expected: int
+    observed: int
+    missing: int
+    scored: int
+    excluded: int
+
+
+class PerfInlineAccuracyDomain(ApiResponseModel):
+    score: Optional[float] = None
+    scored: int
+
+
+class PerfInlineAccuracyTurn(ApiResponseModel):
+    conversation_id: str
+    repeat: int = 1
+    turn: int
+    client_turn: Optional[int] = None
+    domain: str
+    score: float
+    missing: bool = False
+    gt_actions: Optional[List[str]] = None
+    model_actions: Optional[List[str]] = None
+    gt_intents: Optional[List[str]] = None
+    model_intent: Optional[str] = None
+
+
+class PerfInlineAccuracyExcludedTurn(ApiResponseModel):
+    conversation_id: str
+    repeat: int = 1
+    turn: int
+    domain: str
+    exclude_reason: str
+
+
+class PerfInlineAccuracyResponse(ApiResponseModel):
+    """Inline accuracy report loaded from ``inline_accuracy.json`` for one run."""
+
+    run: str
+    score: Optional[float] = None
+    turns: PerfInlineAccuracyTurns
+    domains: Dict[str, PerfInlineAccuracyDomain]
+    per_turn: List[PerfInlineAccuracyTurn]
+    excluded_turns: List[PerfInlineAccuracyExcludedTurn] = Field(default_factory=list)
 
 
 class DeletePerfRunResponse(ApiResponseModel):

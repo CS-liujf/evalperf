@@ -164,6 +164,14 @@ PERF_SEMANTICS: Dict[str, MetricEntry] = {
         baseline='diagnostic.parse_status.ratio',
         metric_name=Metrics.APPROX_SPECULATIVE_ACCEPTANCE_RATE,
     ),
+    #: Already expressed as a 0-100 percentage in benchmark_summary.json.
+    Metrics.INLINE_ACCURACY: MetricEntry(
+        baseline='quality.accuracy.ratio',
+        metric_name=Metrics.INLINE_ACCURACY,
+        value_range={'min': 0.0, 'max': 100.0},
+        display_multiplier=1.0,
+        display_precision=2,
+    ),
     # --- percentile table: same directions as their summary counterparts ------------------
     PercentileMetrics.TTFT: MetricEntry(
         baseline='perf.latency.milliseconds',

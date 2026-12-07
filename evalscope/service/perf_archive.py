@@ -410,6 +410,7 @@ def list_run_items(root: str, rel_path: str) -> List[dict]:
                 'success_rate': r.success_rate,
                 'num_requests': num_requests,
                 'has_requests': num_requests > 0,
+                'has_inline_accuracy': os.path.isfile(os.path.join(run_dir, r.dir_name, 'inline_accuracy.json')),
                 'percentile_columns': list(pct[0].keys()) if pct else [],
                 'percentile_rows': [list(p.values()) for p in pct],
             }
@@ -554,6 +555,36 @@ def list_request_metrics(root: str, rel_path: str, run_name: str) -> dict:
         'run': run_name,
         'requests': requests,
         'has_cached_tokens': any(r['cached_tokens'] is not None for r in requests),
+    }
+
+
+def load_inline_accuracy(root: str, rel_path: str, run_name: str) -> dict:
+    """Load ``inline_accuracy.json`` for a single perf run sub-directory."""
+    run_dir = resolve_run_dir(root, rel_path)
+    if run_dir is None:
+        raise PerfArchiveError('Invalid path', 400)
+    if not (_PARALLEL_RE.match(run_name) or _RATE_RE.match(run_name)):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+    sub_dir = os.path.join(run_dir, run_name)
+    if not os.path.isdir(sub_dir):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+    report_path = os.path.join(sub_dir, 'inline_accuracy.json')
+    if not os.path.isfile(report_path):
+        raise PerfArchiveError(f'Inline accuracy report not found for run: {run_name}', 404)
+    try:
+        with open(report_path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except Exception as exc:
+        raise PerfArchiveError(f'Failed to read inline_accuracy.json: {exc}', 500) from exc
+    if not isinstance(data, dict):
+        raise PerfArchiveError('Invalid inline_accuracy.json format', 500)
+    return {
+        'run': run_name,
+        'score': data.get('score'),
+        'turns': data.get('turns') or {},
+        'domains': data.get('domains') or {},
+        'per_turn': data.get('per_turn') or [],
+        'excluded_turns': data.get('excluded_turns') or [],
     }
 
 

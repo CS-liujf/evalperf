@@ -24,6 +24,11 @@ from .perf import (
     PerfDatasetEntry,
     PerfDetailResponse,
     PerfFigureResponse,
+    PerfInlineAccuracyDomain,
+    PerfInlineAccuracyExcludedTurn,
+    PerfInlineAccuracyResponse,
+    PerfInlineAccuracyTurn,
+    PerfInlineAccuracyTurns,
     PerfRequestConversationResponse,
     PerfRequestMetrics,
     PerfRequestMetricsResponse,
@@ -97,6 +102,11 @@ class WebApiContracts(BaseModel):
     perf_request_conversation_response: PerfRequestConversationResponse
     perf_request_metrics: PerfRequestMetrics
     perf_request_metrics_response: PerfRequestMetricsResponse
+    perf_inline_accuracy_turns: PerfInlineAccuracyTurns
+    perf_inline_accuracy_domain: PerfInlineAccuracyDomain
+    perf_inline_accuracy_turn: PerfInlineAccuracyTurn
+    perf_inline_accuracy_excluded_turn: PerfInlineAccuracyExcludedTurn
+    perf_inline_accuracy_response: PerfInlineAccuracyResponse
     delete_perf_run_response: DeletePerfRunResponse
     perf_dataset_entry: PerfDatasetEntry
     list_perf_datasets_response: ListPerfDatasetsResponse
@@ -131,6 +141,11 @@ __all__ = [
     'PerfDatasetEntry',
     'PerfDetailResponse',
     'PerfFigureResponse',
+    'PerfInlineAccuracyDomain',
+    'PerfInlineAccuracyExcludedTurn',
+    'PerfInlineAccuracyResponse',
+    'PerfInlineAccuracyTurn',
+    'PerfInlineAccuracyTurns',
     'PerfConversationMessage',
     'PerfRequestConversationResponse',
     'PerfRequestMetrics',

@@ -43,14 +43,16 @@ _GENERATION_METRIC_COLUMNS = [
     ('avg_pd_handoff_overhead', 'Avg PD Overhead(ms)', Metrics.AVERAGE_PD_HANDOFF_OVERHEAD),
     ('p99_pd_handoff_overhead', 'P99 PD Overhead(ms)', PercentileMetrics.PD_HANDOFF_OVERHEAD),
     ('output_token_throughput', 'Gen. tok/s', Metrics.OUTPUT_TOKEN_THROUGHPUT),
+    ('inline_accuracy', 'Inline Acc.(%)', Metrics.INLINE_ACCURACY),
 ]
 _SUCCESS_COLUMN = ('success_rate', 'Success Rate', 'success_rate')
 # Optional generation metrics a run reports only when measured: summary attribute
-# -> the (avg, p99) column keys it owns.
+# -> the (avg, p99) or single column keys it owns.
 _OPTIONAL_SUMMARY_COLUMNS = {
     'avg_pd_handoff_latency': ('avg_pd_handoff_latency', 'p99_pd_handoff_latency'),
     'avg_pd_handoff_overhead': ('avg_pd_handoff_overhead', 'p99_pd_handoff_overhead'),
     'avg_steady_itl': ('avg_steady_itl', 'p99_steady_itl'),
+    'inline_accuracy': ('inline_accuracy',),
 }
 
 
@@ -160,6 +162,7 @@ def _summary_values(run: Any, is_embedding_flag: bool) -> Dict[str, float]:
                 'avg_pd_handoff_overhead': summary.avg_pd_handoff_overhead,
                 'p99_pd_handoff_overhead': run.get_p99('pd_handoff_overhead'),
                 'output_token_throughput': summary.output_token_throughput,
+                'inline_accuracy': summary.inline_accuracy,
             }
         )
     values['success_rate'] = run.success_rate
@@ -194,6 +197,7 @@ def _summary_sample_counts(run: Any, request_counts: Optional[Dict[str, int]] = 
         'avg_pd_handoff_overhead': generation_successful,
         'p99_pd_handoff_overhead': generation_successful,
         'output_token_throughput': successful,
+        'inline_accuracy': summary.inline_scored_turns or 0,
         'success_rate': total,
     }
 

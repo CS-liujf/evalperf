@@ -25,6 +25,7 @@ from evalscope.service.api_models import (
     LogResponse,
     PerfDetailResponse,
     PerfFigureResponse,
+    PerfInlineAccuracyResponse,
     PerfRequestConversationResponse,
     PerfRequestMetricsResponse,
     PerfRequestsResponse,
@@ -609,6 +610,29 @@ def get_perf_request_metrics():
         return jsonify({'error': e.message}), e.status
     except Exception as e:
         logger.error(f'Failed to load the request metrics for {rel_path}/{run_name}: {e}')
+        return jsonify({'error': str(e)}), 500
+
+
+@bp_perf.route('/inline-accuracy', methods=['GET'])
+def get_perf_inline_accuracy():
+    """Return the post-run inline accuracy report for one run (agentic_replay_verified).
+
+    Query params:
+        root_path (str): output root directory
+        path      (str): run directory path relative to root
+        run       (str): the run sub-dir name (parallel_*/rate_*)
+    """
+    rel_path = request.args.get('path')
+    run_name = request.args.get('run')
+    if not rel_path or not run_name:
+        return jsonify({'error': 'path and run are required'}), 400
+    try:
+        result = perf_archive.load_inline_accuracy(_root_path(), rel_path, run_name)
+        return json_response(PerfInlineAccuracyResponse, result)
+    except PerfArchiveError as e:
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        logger.error(f'Failed to load inline accuracy for {rel_path}/{run_name}: {e}')
         return jsonify({'error': str(e)}), 500
 
 

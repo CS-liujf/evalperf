@@ -1587,6 +1587,233 @@
       ],
       "type": "object"
     },
+    "PerfInlineAccuracyDomain": {
+      "additionalProperties": false,
+      "properties": {
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "scored": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "scored"
+      ],
+      "type": "object"
+    },
+    "PerfInlineAccuracyExcludedTurn": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_id": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "exclude_reason": {
+          "type": "string"
+        },
+        "repeat": {
+          "default": 1,
+          "type": "integer"
+        },
+        "turn": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "conversation_id",
+        "turn",
+        "domain",
+        "exclude_reason"
+      ],
+      "type": "object"
+    },
+    "PerfInlineAccuracyResponse": {
+      "additionalProperties": false,
+      "description": "Inline accuracy report loaded from ``inline_accuracy.json`` for one run.",
+      "properties": {
+        "domains": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PerfInlineAccuracyDomain"
+          },
+          "type": "object"
+        },
+        "excluded_turns": {
+          "items": {
+            "$ref": "#/$defs/PerfInlineAccuracyExcludedTurn"
+          },
+          "type": "array"
+        },
+        "per_turn": {
+          "items": {
+            "$ref": "#/$defs/PerfInlineAccuracyTurn"
+          },
+          "type": "array"
+        },
+        "run": {
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "turns": {
+          "$ref": "#/$defs/PerfInlineAccuracyTurns"
+        }
+      },
+      "required": [
+        "run",
+        "turns",
+        "domains",
+        "per_turn"
+      ],
+      "type": "object"
+    },
+    "PerfInlineAccuracyTurn": {
+      "additionalProperties": false,
+      "properties": {
+        "client_turn": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "conversation_id": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "gt_actions": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "gt_intents": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "missing": {
+          "default": false,
+          "type": "boolean"
+        },
+        "model_actions": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "model_intent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "repeat": {
+          "default": 1,
+          "type": "integer"
+        },
+        "score": {
+          "type": "number"
+        },
+        "turn": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "conversation_id",
+        "turn",
+        "domain",
+        "score"
+      ],
+      "type": "object"
+    },
+    "PerfInlineAccuracyTurns": {
+      "additionalProperties": false,
+      "properties": {
+        "excluded": {
+          "type": "integer"
+        },
+        "expected": {
+          "type": "integer"
+        },
+        "issued": {
+          "type": "integer"
+        },
+        "missing": {
+          "type": "integer"
+        },
+        "observed": {
+          "type": "integer"
+        },
+        "scored": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "issued",
+        "expected",
+        "observed",
+        "missing",
+        "scored",
+        "excluded"
+      ],
+      "type": "object"
+    },
     "PerfMetrics": {
       "additionalProperties": false,
       "properties": {
@@ -1888,6 +2115,10 @@
       "properties": {
         "dir_name": {
           "type": "string"
+        },
+        "has_inline_accuracy": {
+          "default": false,
+          "type": "boolean"
         },
         "has_requests": {
           "type": "boolean"
@@ -3406,6 +3637,21 @@
     "perf_figure_response": {
       "$ref": "#/$defs/PerfFigureResponse"
     },
+    "perf_inline_accuracy_domain": {
+      "$ref": "#/$defs/PerfInlineAccuracyDomain"
+    },
+    "perf_inline_accuracy_excluded_turn": {
+      "$ref": "#/$defs/PerfInlineAccuracyExcludedTurn"
+    },
+    "perf_inline_accuracy_response": {
+      "$ref": "#/$defs/PerfInlineAccuracyResponse"
+    },
+    "perf_inline_accuracy_turn": {
+      "$ref": "#/$defs/PerfInlineAccuracyTurn"
+    },
+    "perf_inline_accuracy_turns": {
+      "$ref": "#/$defs/PerfInlineAccuracyTurns"
+    },
     "perf_metrics": {
       "$ref": "#/$defs/PerfMetrics"
     },
@@ -3502,6 +3748,11 @@
     "perf_request_conversation_response",
     "perf_request_metrics",
     "perf_request_metrics_response",
+    "perf_inline_accuracy_turns",
+    "perf_inline_accuracy_domain",
+    "perf_inline_accuracy_turn",
+    "perf_inline_accuracy_excluded_turn",
+    "perf_inline_accuracy_response",
     "delete_perf_run_response",
     "perf_dataset_entry",
     "list_perf_datasets_response",
