@@ -1,12 +1,16 @@
 import asyncio
+import hashlib
 import time
-from typing import TYPE_CHECKING, List, Optional
+from collections import defaultdict
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import numpy as np
 
 from evalscope.perf.arguments import Arguments
 from evalscope.perf.core.strategies.base import BenchmarkStrategy
 from evalscope.perf.plugin.datasets.base import Conversation, Message
+from evalscope.perf.utils.agentic_inline_scorer import reconstruct_assistant_message
+from evalscope.perf.utils.body_meta import BODY_META_HEADERS
 from evalscope.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -14,6 +18,30 @@ if TYPE_CHECKING:
     from evalscope.perf.plugin.api.base import ApiPluginBase
 
 logger = get_logger()
+
+
+def _apply_trajectory_salt(messages: List[Message], repeat_id: int, conversation_id: str) -> List[Message]:
+    """Inject MLPerf-style 4-hex-char salt markers around the system prompt.
+
+    Within a single trajectory repeat, KV cache reuse is preserved across turns;
+    across repeats of the same dataset, repeat_salt changes to prevent cross-pass
+    cache hits; across conversations in the same pass, conv_salt after the system
+    prompt isolates conversation-specific prefixes while keeping the shared system
+    prompt reusable.
+    """
+    salted = [dict(m) for m in messages]
+    repeat_salt = hashlib.blake2b(str(repeat_id).encode('utf-8'), digest_size=2).hexdigest()
+    conv_salt = hashlib.blake2b(conversation_id.encode('utf-8'), digest_size=2).hexdigest()
+    for msg in salted:
+        if msg.get('role') == 'system' and isinstance(msg.get('content'), str):
+            msg['content'] = f'[salt: {repeat_salt}]\n\n{msg["content"]}\n\n[salt: {conv_salt}]'
+            return salted
+    # Fallback when a custom conversation has no system prompt: prefix the first string message.
+    for msg in salted:
+        if isinstance(msg.get('content'), str):
+            msg['content'] = f'[salt: {repeat_salt}] [salt: {conv_salt}]\n\n{msg["content"]}'
+            return salted
+    return salted
 
 
 class MultiTurnStrategy(BenchmarkStrategy):
@@ -68,6 +96,10 @@ class MultiTurnStrategy(BenchmarkStrategy):
         # Trace identity:  monotonic across phases; each claimed conversation
         # gets a unique ``trace_id`` string for trace-level metric aggregation.
         self._next_trace_seq = 0
+        # Per-conversation repeat count (1-indexed) for trajectory salting & inline scoring.
+        self._conv_repeat_counts: Dict[str, int] = defaultdict(int)
+        # Collected per-turn records for fixed-history verified replay datasets.
+        self.inline_eval_records: List[Dict[str, Any]] = []
 
         if self._warmup_count > 0:
             logger.info(f'Warmup enabled: {self._warmup_count} warmup conversations (benchmark: {self.args.number})')
@@ -114,10 +146,13 @@ class MultiTurnStrategy(BenchmarkStrategy):
 
             # Accumulated context sent with each turn.  Real assistant responses
             # are appended after each successful turn so the next turn sees the
-            # growing history.
+            # growing history (unless ``turn.fixed_history`` is True).
             context: List[Message] = []
             total_turns = len(conversation)
             rid = conversation[0].rid
+            conv_id = conversation[0].conversation_id or rid or trace_id
+            self._conv_repeat_counts[conv_id] += 1
+            repeat_id = self._conv_repeat_counts[conv_id]
 
             for turn_idx, turn in enumerate(conversation):
                 # turn: Turn – delta messages plus optional per-turn overrides.
@@ -135,8 +170,14 @@ class MultiTurnStrategy(BenchmarkStrategy):
                 if turn.tool_call_latency:
                     await asyncio.sleep(turn.tool_call_latency)
 
-                # Append this turn's delta to the growing context.
-                context.extend([m.copy() for m in turn.messages])
+                if turn.fixed_history:
+                    messages_to_send = [m.copy() for m in turn.messages]
+                    if turn.enable_salt:
+                        messages_to_send = _apply_trajectory_salt(messages_to_send, repeat_id, conv_id)
+                else:
+                    # Append this turn's delta to the growing context.
+                    context.extend([m.copy() for m in turn.messages])
+                    messages_to_send = list(context)
 
                 # Rate limiting: apply a Poisson inter-request sleep so
                 # multi-turn runs honour the configured arrival rate.
@@ -150,12 +191,19 @@ class MultiTurnStrategy(BenchmarkStrategy):
 
                 # Send the turn.  Per-turn ``max_tokens`` (from trace replay)
                 # overrides the global ``--max-tokens`` when set.
-                request = self.api_plugin.build_request(list(context))
+                request = self.api_plugin.build_request(messages_to_send)
                 if request is None:
                     logger.error(
                         f'worker={worker_id} turn={turn_idx}: build_request returned None; abandoning conversation.'
                     )
                     break
+                if turn.tools:
+                    request['tools'] = turn.tools
+                if turn.extra_headers:
+                    existing_headers = request.get(BODY_META_HEADERS)
+                    merged_headers = dict(existing_headers) if isinstance(existing_headers, dict) else {}
+                    merged_headers.update(turn.extra_headers)
+                    request[BODY_META_HEADERS] = merged_headers
                 if turn.max_tokens is not None:
                     self.api_plugin.set_request_max_tokens(request, turn.max_tokens)
                 if rid:
@@ -174,6 +222,23 @@ class MultiTurnStrategy(BenchmarkStrategy):
                 # called.  finalize() is idempotent.
                 if benchmark_data.success:
                     benchmark_data.finalize(self.api_plugin)
+
+                # Record measured turns for inline accuracy verification when paired ground truth exists.
+                if not is_warmup and turn.expected_assistant is not None:
+                    model_message = (
+                        reconstruct_assistant_message(benchmark_data.response_messages, benchmark_data.is_stream)
+                        if benchmark_data.success
+                        else None
+                    )
+                    self.inline_eval_records.append(
+                        {
+                            'conversation_id': turn.conversation_id or conv_id,
+                            'repeat': repeat_id,
+                            'client_turn': turn.turn_number if turn.turn_number is not None else (turn_idx + 1),
+                            'expected_assistant': turn.expected_assistant,
+                            'model_message': model_message,
+                        }
+                    )
 
                 # Determine whether this is the last turn of the conversation:
                 # • normal completion: final index in the dataset
@@ -195,13 +260,14 @@ class MultiTurnStrategy(BenchmarkStrategy):
                     )
                     break
 
-                # Append real response to context for next turn.
-                context.append(
-                    {
-                        'role': 'assistant',
-                        'content': benchmark_data.generated_text,
-                    }
-                )
+                # Append real response to context for next turn (only for non-fixed-history datasets).
+                if not turn.fixed_history:
+                    context.append(
+                        {
+                            'role': 'assistant',
+                            'content': benchmark_data.generated_text,
+                        }
+                    )
 
     async def run(self) -> None:
         self._log_warmup_handoff()

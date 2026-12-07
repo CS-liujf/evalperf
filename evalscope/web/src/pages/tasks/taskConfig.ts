@@ -275,7 +275,10 @@ function perfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[]): JsonObject
   if (needsTokenizer(dataset, datasets) && !draft.tokenizerPath.trim()) {
     throw new Error(`${dataset} requires a tokenizer path.`)
   }
-  if (dataset.endsWith('_multi_turn') && !draft.multiTurn)
+  if (fields.path === 'required' && !draft.datasetPath.trim()) {
+    throw new Error(`${dataset} requires a dataset path.`)
+  }
+  if ((dataset.endsWith('_multi_turn') || dataset === 'agentic_replay_verified') && !draft.multiTurn)
     throw new Error('Enable multi-turn mode for a multi-turn dataset.')
   if (draft.multiTurn) {
     const min = numeric(draft.minTurns, 'Min turns', 1, Infinity, true) ?? 1

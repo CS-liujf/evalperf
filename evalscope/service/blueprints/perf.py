@@ -121,7 +121,11 @@ def _validate_performance_config(args: PerfArguments) -> None:
     plugin = ApiRegistry.get_class(args.api)
     if plugin.process_request is ApiPluginBase.process_request:
         raise ValueError('This API protocol does not implement HTTP benchmarking; use a supported protocol')
-    DatasetRegistry.get_class(args.dataset)
+    dataset_cls = DatasetRegistry.get_class(args.dataset)
+    if getattr(dataset_cls, 'requires_multi_turn', False) and not args.multi_turn:
+        raise ValueError(f'{args.dataset} requires multi_turn=True; enable multi-turn mode.')
+    if dataset_cls.dataset_path_usage == 'required' and not args.dataset_path:
+        raise ValueError(f'{args.dataset} requires dataset_path')
     if any(not math.isfinite(rate) or (rate != -1 and rate <= 0) for rate in args.rate):
         raise ValueError('Rate must be -1 (unlimited) or positive')
     if any(number <= 0 for number in args.number):

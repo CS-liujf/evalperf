@@ -331,12 +331,19 @@ def summary_result(
     result_db_path: str,
     trace_summary: 'TraceLevelSummary' = None,
     workload_timeline: 'WorkloadTimeline' = None,
+    inline_accuracy: Optional[Dict] = None,
 ) -> Tuple['BenchmarkSummary', 'PercentileResult', Optional['TraceLevelSummary'], Optional['WorkloadThroughput']]:
     result_path = os.path.dirname(result_db_path)
     write_json_file(args.to_dict(), os.path.join(result_path, 'benchmark_args.json'))
 
     # Build BenchmarkSummary from the legacy create_message dict
     raw_metrics_dict = metrics.create_message(api_type=args.api, enable_pd_metrics=args.enable_pd_metrics)
+    if inline_accuracy is not None:
+        if isinstance(inline_accuracy.get('score'), (int, float)):
+            raw_metrics_dict[Metrics.INLINE_ACCURACY] = round(inline_accuracy['score'] * 100, 2)
+        turns_info = inline_accuracy.get('turns') or {}
+        if 'scored' in turns_info:
+            raw_metrics_dict[Metrics.INLINE_SCORED_TURNS] = int(turns_info['scored'])
     summary = BenchmarkSummary.from_dict(raw_metrics_dict)
     write_json_file(summary.to_dict(), os.path.join(result_path, 'benchmark_summary.json'))
 
@@ -372,6 +379,12 @@ def summary_result(
             write_json_file(throughput.to_dict(), os.path.join(result_path, 'workload_throughput.json'))
             write_json_file(workload_timeline.to_raw_points_dict(), os.path.join(result_path, 'workload_timeline.json'))
             logger.info(f'\nWorkload throughput ({throughput.n_samples} samples):\n' + throughput.to_table())
+
+    if inline_accuracy is not None:
+        from evalscope.perf.utils.agentic_inline_scorer import format_inline_accuracy_table
+
+        write_json_file(inline_accuracy, os.path.join(result_path, 'inline_accuracy.json'))
+        logger.info('\nInline accuracy verification:\n' + format_inline_accuracy_table(inline_accuracy))
 
     if args.dataset.startswith('speed_benchmark'):
         speed_benchmark_result(result_db_path)

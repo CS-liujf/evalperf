@@ -49,6 +49,7 @@ from evalscope.perf.core.pipeline import run_benchmark_pipeline
 from evalscope.perf.core.strategies import MultiTurnStrategy
 from evalscope.perf.plugin import ApiRegistry, DatasetRegistry
 from evalscope.perf.plugin.datasets.base import Conversation
+from evalscope.perf.utils.agentic_inline_scorer import score_agentic_replay
 from evalscope.perf.utils.db_util import summary_result
 from evalscope.perf.utils.handler import exception_handler
 
@@ -127,10 +128,13 @@ async def run_multi_turn_benchmark(
             strategy.run(), queue, args, api_plugin
         )
 
+    inline_accuracy = score_agentic_replay(strategy.inline_eval_records) if strategy.inline_eval_records else None
+
     return summary_result(
         args,
         metrics,
         result_db_path,
         trace_summary=trace_summary,
         workload_timeline=workload_timeline,
+        inline_accuracy=inline_accuracy,
     )

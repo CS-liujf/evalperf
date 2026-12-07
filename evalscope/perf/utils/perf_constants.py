@@ -57,6 +57,8 @@ class Metrics:
     CACHE_TOKEN_COVERAGE_PERCENT = 'KV Cache Reporting Coverage - Input Tokens (%)'
     AVERAGE_FIRST_TURN_TTFT = 'Avg First-Turn TTFT (ms)'
     AVERAGE_SUBSEQUENT_TURN_TTFT = 'Avg Subsequent-Turn TTFT (ms)'
+    INLINE_ACCURACY = 'Inline Accuracy (%)'
+    INLINE_SCORED_TURNS = 'Inline Scored Turns'
 
     # Speculative decoding specific
     AVERAGE_DECODED_TOKENS_PER_ITER = 'Avg Decoded Tok/Iter'

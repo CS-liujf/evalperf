@@ -39,6 +39,14 @@ class Turn:
     tool_call_latency: Optional[float] = None
     is_final: bool = False
     rid: Optional[str] = None
+    # Fixed-history replay & inline verification fields (optional; unused by legacy plugins).
+    fixed_history: bool = False
+    tools: Optional[List[Dict[str, Any]]] = None
+    extra_headers: Optional[Dict[str, str]] = None
+    expected_assistant: Optional[Dict[str, Any]] = None
+    conversation_id: Optional[str] = None
+    turn_number: Optional[int] = None
+    enable_salt: bool = False
 
 
 # Type alias for a full conversation (list of turn deltas).
@@ -61,6 +69,9 @@ class DatasetPluginBase:
 
     requires_tokenizer: bool = False
     """True if the dataset cannot build its requests without ``--tokenizer-path``."""
+
+    requires_multi_turn: ClassVar[bool] = False
+    """True if the dataset only runs under ``--multi-turn`` mode."""
 
     dataset_path_usage: ClassVar[Literal['required', 'optional', 'unused']] = 'unused'
     """How the plugin uses ``--dataset-path``: it has no data without it (``required``), the path

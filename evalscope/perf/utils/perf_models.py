@@ -74,6 +74,8 @@ class BenchmarkSummary(BaseModel):
     cache_token_coverage_percent: Optional[float] = Field(None, alias=Metrics.CACHE_TOKEN_COVERAGE_PERCENT)
     avg_first_turn_ttft: Optional[float] = Field(None, alias=Metrics.AVERAGE_FIRST_TURN_TTFT)
     avg_subsequent_turn_ttft: Optional[float] = Field(None, alias=Metrics.AVERAGE_SUBSEQUENT_TURN_TTFT)
+    inline_accuracy: Optional[float] = Field(None, alias=Metrics.INLINE_ACCURACY)
+    inline_scored_turns: Optional[int] = Field(None, alias=Metrics.INLINE_SCORED_TURNS)
 
     # --- Speculative decoding (optional) ---
     avg_decoded_tokens_per_iter: Optional[float] = Field(None, alias=Metrics.AVERAGE_DECODED_TOKENS_PER_ITER)

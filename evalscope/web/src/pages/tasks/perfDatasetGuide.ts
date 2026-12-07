@@ -40,6 +40,7 @@ export const PERF_DATASET_GUIDE_MD = `
 | \`trie_code_qa\` | 是 | 不用 | 同上，内置代码问答轨迹（~8k 上下文）。 |
 | \`trie_office_work\` | 是 | 不用 | 同上，内置办公 Agent 轨迹（~8k 上下文）。 |
 | \`trie_custom\` | 是 | 必填 | 按同样 trie 格式回放本地自定义轨迹文件（如 \`swe_smith_xml_60k_trie.jsonl\`）。 |
+| \`agentic_replay_verified\` | 否 | 必填 | 固定历史多轮 Agent 回放与内联校验：兼容 MLPerf Agentic JSONL（如 \`agentic_combined.jsonl\`、\`agentic_coding_2.5h.jsonl\`），透传 \`tools\` / \`X-Session-ID\`，跑完后按轨迹域对含可评分标签的轮次计算 Inline Accuracy 并落盘 \`inline_accuracy.json\`；\`dataset_args\` 支持 \`enable_salt\`（默认 \`false\`）、\`inject_tool_delay\`（默认 \`false\`）、\`shuffle\`（默认 \`true\`）、\`seed\`（默认 \`42\`）。 |
 
 ### 5. 多模态（视觉-语言）
 
