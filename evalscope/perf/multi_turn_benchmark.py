@@ -128,7 +128,11 @@ async def run_multi_turn_benchmark(
             strategy.run(), queue, args, api_plugin
         )
 
-    inline_accuracy = score_agentic_replay(strategy.inline_eval_records) if strategy.inline_eval_records else None
+    inline_accuracy = (
+        score_agentic_replay(strategy.inline_eval_records, tokenizer=getattr(api_plugin, 'tokenizer', None))
+        if strategy.inline_eval_records
+        else None
+    )
 
     return summary_result(
         args,

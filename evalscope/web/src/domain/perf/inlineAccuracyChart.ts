@@ -4,13 +4,17 @@
 import type { PerfInlineAccuracyTurn } from '../../api/generated/contracts'
 import type { ChartSpec, TooltipDetail } from '../../charts/spec'
 
-function expectedItems(turn: PerfInlineAccuracyTurn): string[] {
+export type InlineScoreMode = 'semantic' | 'iou'
+
+function expectedItems(turn: PerfInlineAccuracyTurn, mode: InlineScoreMode): string[] {
   if (turn.domain === 'workflow') return turn.gt_intents ?? []
+  if (mode === 'semantic' && turn.gt_semantic_actions) return turn.gt_semantic_actions
   return turn.gt_actions ?? []
 }
 
-function modelItems(turn: PerfInlineAccuracyTurn): string[] {
+function modelItems(turn: PerfInlineAccuracyTurn, mode: InlineScoreMode): string[] {
   if (turn.domain === 'workflow') return turn.model_intent ? [turn.model_intent] : []
+  if (mode === 'semantic' && turn.model_semantic_actions) return turn.model_semantic_actions
   return turn.model_actions ?? []
 }
 
@@ -31,25 +35,46 @@ function turnAxisTicks(count: number): number[] {
   return ticks
 }
 
-export function inlineAccuracyChartSpec(turns: PerfInlineAccuracyTurn[]): ChartSpec | undefined {
+export function inlineAccuracyChartSpec(
+  turns: PerfInlineAccuracyTurn[],
+  mode: InlineScoreMode = 'iou',
+): ChartSpec | undefined {
   if (!turns.length) return undefined
 
   const points: Array<[number, number]> = []
   const pointDetails: Array<TooltipDetail[] | undefined> = []
 
   turns.forEach((turn, index) => {
-    points.push([index + 1, Number((turn.score * 100).toFixed(2))])
-    const expected = formatList(expectedItems(turn), '(none)')
-    const actual = turn.missing ? 'MISSING' : formatList(modelItems(turn), '(none)')
+    const activeScore = mode === 'semantic' && turn.semantic_score != null ? turn.semantic_score : turn.score
+    points.push([index + 1, Number((activeScore * 100).toFixed(2))])
+
+    const expected = formatList(expectedItems(turn, mode), '(none)')
+    const actual = turn.missing ? 'MISSING' : formatList(modelItems(turn, mode), '(none)')
     const turnRef = turn.client_turn != null ? `${turn.conversation_id} (turn ${turn.turn})` : turn.conversation_id
-    pointDetails.push([
+
+    const details: TooltipDetail[] = [
       `Conversation: ${turnRef}`,
       { label: 'Domain:', code: turn.domain },
       `Expected: ${expected}`,
       `Model: ${actual}`,
-    ])
+    ]
+    if (mode === 'semantic' && (turn.gt_targets?.length || turn.model_targets?.length)) {
+      details.push(`Targets: ${formatList(turn.gt_targets ?? [], '—')} → ${formatList(turn.model_targets ?? [], '—')}`)
+    }
+    if (turn.semantic_score != null) {
+      if (mode === 'semantic') {
+        details.push(`Raw IoU: ${(turn.score * 100).toFixed(1)}%`)
+      } else {
+        details.push(`Semantic Score: ${(turn.semantic_score * 100).toFixed(1)}%`)
+      }
+    }
+    if (turn.completion_tokens != null) {
+      details.push(`OSL: ${turn.completion_tokens.toLocaleString('en-US')} tokens`)
+    }
+    pointDetails.push(details)
   })
 
+  const seriesName = mode === 'semantic' ? 'Semantic Score' : 'Raw IoU'
   return {
     x: {
       label: 'Scored Turn',
@@ -63,7 +88,7 @@ export function inlineAccuracyChartSpec(turns: PerfInlineAccuracyTurn[]): ChartS
         range: [0, 100],
         series: [
           {
-            name: 'Inline Score',
+            name: seriesName,
             kind: 'bar',
             color: '#27727B',
             themeColors: { light: '#27727B', dark: '#34D399' },

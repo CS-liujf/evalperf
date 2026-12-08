@@ -72,6 +72,7 @@ export interface WebApiContracts {
   perf_figure_response: PerfFigureResponse;
   perf_inline_accuracy_domain: PerfInlineAccuracyDomain;
   perf_inline_accuracy_excluded_turn: PerfInlineAccuracyExcludedTurn;
+  perf_inline_accuracy_osl: PerfInlineAccuracyOsl;
   perf_inline_accuracy_response: PerfInlineAccuracyResponse;
   perf_inline_accuracy_turn: PerfInlineAccuracyTurn;
   perf_inline_accuracy_turns: PerfInlineAccuracyTurns;
@@ -583,6 +584,7 @@ export interface PerfFigureResponse {
 export interface PerfInlineAccuracyDomain {
   score?: number | null;
   scored: number;
+  semantic_score?: number | null;
 }
 export interface PerfInlineAccuracyExcludedTurn {
   conversation_id: string;
@@ -590,6 +592,16 @@ export interface PerfInlineAccuracyExcludedTurn {
   exclude_reason: string;
   repeat?: number;
   turn: number;
+}
+export interface PerfInlineAccuracyOsl {
+  char_length_ratio?: number | null;
+  mean_completion_tokens?: number | null;
+  mean_expected_completion_tokens?: number | null;
+  mean_gt_chars?: number | null;
+  mean_model_chars?: number | null;
+  median_completion_tokens?: number | null;
+  median_expected_completion_tokens?: number | null;
+  token_length_ratio?: number | null;
 }
 /**
  * Inline accuracy report loaded from ``inline_accuracy.json`` for one run.
@@ -599,22 +611,35 @@ export interface PerfInlineAccuracyResponse {
     [k: string]: PerfInlineAccuracyDomain;
   };
   excluded_turns?: PerfInlineAccuracyExcludedTurn[];
+  osl?: PerfInlineAccuracyOsl | null;
   per_turn: PerfInlineAccuracyTurn[];
   run: string;
   score?: number | null;
+  semantic_score?: number | null;
+  tool_call_validity_rate?: number | null;
   turns: PerfInlineAccuracyTurns;
 }
 export interface PerfInlineAccuracyTurn {
   client_turn?: number | null;
+  completion_tokens?: number | null;
   conversation_id: string;
   domain: string;
+  expected_completion_tokens?: number | null;
   gt_actions?: string[] | null;
+  gt_chars?: number | null;
   gt_intents?: string[] | null;
+  gt_semantic_actions?: string[] | null;
+  gt_targets?: string[] | null;
   missing?: boolean;
   model_actions?: string[] | null;
+  model_chars?: number | null;
   model_intent?: string | null;
+  model_semantic_actions?: string[] | null;
+  model_targets?: string[] | null;
   repeat?: number;
   score: number;
+  semantic_score?: number | null;
+  tool_call_valid?: boolean | null;
   turn: number;
 }
 export interface PerfInlineAccuracyTurns {

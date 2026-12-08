@@ -237,6 +237,7 @@ class MultiTurnStrategy(BenchmarkStrategy):
                             'client_turn': turn.turn_number if turn.turn_number is not None else (turn_idx + 1),
                             'expected_assistant': turn.expected_assistant,
                             'model_message': model_message,
+                            'completion_tokens': benchmark_data.completion_tokens if benchmark_data.success else None,
                         }
                     )
 

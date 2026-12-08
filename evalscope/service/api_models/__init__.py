@@ -26,6 +26,7 @@ from .perf import (
     PerfFigureResponse,
     PerfInlineAccuracyDomain,
     PerfInlineAccuracyExcludedTurn,
+    PerfInlineAccuracyOsl,
     PerfInlineAccuracyResponse,
     PerfInlineAccuracyTurn,
     PerfInlineAccuracyTurns,
@@ -104,6 +105,7 @@ class WebApiContracts(BaseModel):
     perf_request_metrics_response: PerfRequestMetricsResponse
     perf_inline_accuracy_turns: PerfInlineAccuracyTurns
     perf_inline_accuracy_domain: PerfInlineAccuracyDomain
+    perf_inline_accuracy_osl: PerfInlineAccuracyOsl
     perf_inline_accuracy_turn: PerfInlineAccuracyTurn
     perf_inline_accuracy_excluded_turn: PerfInlineAccuracyExcludedTurn
     perf_inline_accuracy_response: PerfInlineAccuracyResponse
@@ -143,6 +145,7 @@ __all__ = [
     'PerfFigureResponse',
     'PerfInlineAccuracyDomain',
     'PerfInlineAccuracyExcludedTurn',
+    'PerfInlineAccuracyOsl',
     'PerfInlineAccuracyResponse',
     'PerfInlineAccuracyTurn',
     'PerfInlineAccuracyTurns',

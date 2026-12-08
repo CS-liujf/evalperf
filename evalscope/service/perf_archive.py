@@ -581,6 +581,9 @@ def load_inline_accuracy(root: str, rel_path: str, run_name: str) -> dict:
     return {
         'run': run_name,
         'score': data.get('score'),
+        'semantic_score': data.get('semantic_score'),
+        'tool_call_validity_rate': data.get('tool_call_validity_rate'),
+        'osl': data.get('osl'),
         'turns': data.get('turns') or {},
         'domains': data.get('domains') or {},
         'per_turn': data.get('per_turn') or [],

@@ -1603,6 +1603,17 @@
         },
         "scored": {
           "type": "integer"
+        },
+        "semantic_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -1638,6 +1649,100 @@
       ],
       "type": "object"
     },
+    "PerfInlineAccuracyOsl": {
+      "additionalProperties": false,
+      "properties": {
+        "char_length_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mean_completion_tokens": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mean_expected_completion_tokens": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mean_gt_chars": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mean_model_chars": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "median_completion_tokens": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "median_expected_completion_tokens": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "token_length_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
     "PerfInlineAccuracyResponse": {
       "additionalProperties": false,
       "description": "Inline accuracy report loaded from ``inline_accuracy.json`` for one run.",
@@ -1654,6 +1759,17 @@
           },
           "type": "array"
         },
+        "osl": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PerfInlineAccuracyOsl"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "per_turn": {
           "items": {
             "$ref": "#/$defs/PerfInlineAccuracyTurn"
@@ -1664,6 +1780,28 @@
           "type": "string"
         },
         "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "semantic_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tool_call_validity_rate": {
           "anyOf": [
             {
               "type": "number"
@@ -1700,11 +1838,33 @@
           ],
           "default": null
         },
+        "completion_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "conversation_id": {
           "type": "string"
         },
         "domain": {
           "type": "string"
+        },
+        "expected_completion_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "gt_actions": {
           "anyOf": [
@@ -1720,7 +1880,46 @@
           ],
           "default": null
         },
+        "gt_chars": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "gt_intents": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "gt_semantic_actions": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "gt_targets": {
           "anyOf": [
             {
               "items": {
@@ -1752,10 +1951,49 @@
           ],
           "default": null
         },
+        "model_chars": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "model_intent": {
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "model_semantic_actions": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "model_targets": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             {
               "type": "null"
@@ -1769,6 +2007,28 @@
         },
         "score": {
           "type": "number"
+        },
+        "semantic_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tool_call_valid": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "turn": {
           "type": "integer"
@@ -3643,6 +3903,9 @@
     "perf_inline_accuracy_excluded_turn": {
       "$ref": "#/$defs/PerfInlineAccuracyExcludedTurn"
     },
+    "perf_inline_accuracy_osl": {
+      "$ref": "#/$defs/PerfInlineAccuracyOsl"
+    },
     "perf_inline_accuracy_response": {
       "$ref": "#/$defs/PerfInlineAccuracyResponse"
     },
@@ -3750,6 +4013,7 @@
     "perf_request_metrics_response",
     "perf_inline_accuracy_turns",
     "perf_inline_accuracy_domain",
+    "perf_inline_accuracy_osl",
     "perf_inline_accuracy_turn",
     "perf_inline_accuracy_excluded_turn",
     "perf_inline_accuracy_response",

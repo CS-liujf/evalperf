@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { HelpCircleOutline } from '@vicons/ionicons-v5'
 import type { DataTableColumns } from 'naive-ui'
 import {
   NAlert,
@@ -9,17 +10,24 @@ import {
   NDataTable,
   NEmpty,
   NFlex,
+  NIcon,
   NInput,
+  NPopover,
+  NRadioButton,
+  NRadioGroup,
   NSelect,
   NSpin,
   NStatistic,
   NTag,
 } from 'naive-ui'
-import { computed, h, ref, watch } from 'vue'
+import { computed, h, nextTick, ref, watch } from 'vue'
 import type { PerfInlineAccuracyResponse, PerfInlineAccuracyTurn } from '../../api/generated/contracts'
 import ChartCard from '../../charts/ChartCard.vue'
 import DataGrid from '../../components/DataGrid.vue'
-import { inlineAccuracyChartSpec } from '../../domain/perf/inlineAccuracyChart'
+import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
+import { type InlineScoreMode, inlineAccuracyChartSpec } from '../../domain/perf/inlineAccuracyChart'
+import { SEMANTIC_PATH_GUIDE_MD } from '../../domain/perf/semanticGuide'
+import { dark } from '../../state'
 
 const props = defineProps<{
   report?: PerfInlineAccuracyResponse
@@ -33,28 +41,73 @@ type OutcomeFilter = 'all' | 'perfect' | 'partial' | 'zero' | 'missing'
 
 interface TurnRow extends PerfInlineAccuracyTurn {
   index: number
-  expectedList: string[]
-  modelList: string[]
+  rawExpectedList: string[]
+  rawModelList: string[]
+  semExpectedList: string[]
+  semModelList: string[]
+  gtTargetsList: string[]
+  modelTargetsList: string[]
 }
 
+const hasSemantic = computed(() => props.report?.semantic_score != null)
+const hasOslColumn = computed(() =>
+  (props.report?.per_turn ?? []).some(
+    (t) => t.completion_tokens != null || (t.model_chars != null && t.gt_chars != null),
+  ),
+)
+const scoreMode = ref<InlineScoreMode>('semantic')
 const outcomeFilter = ref<OutcomeFilter>('all')
 const domainFilter = ref<string>('all')
 const searchQuery = ref('')
 
+const semanticGuideOpen = ref(false)
+const semanticGuideEl = ref<HTMLElement | null>(null)
+
+function renderSemanticGuide(): void {
+  void nextTick()
+    .then(
+      () =>
+        semanticGuideEl.value &&
+        renderMarkdown(semanticGuideEl.value, SEMANTIC_PATH_GUIDE_MD, {
+          cdn: '/vditor',
+          theme: dark.value ? 'dark' : 'light',
+        }),
+    )
+    .catch((err) => console.warn('[vditor] semantic guide failed:', err))
+}
+
+function handleSemanticGuideShow(show: boolean): void {
+  semanticGuideOpen.value = show
+  if (show) renderSemanticGuide()
+}
+
+watch(dark, () => {
+  if (semanticGuideOpen.value) renderSemanticGuide()
+})
+
 watch(
-  () => props.report?.run,
-  () => {
+  () => [props.report?.run, hasSemantic.value] as const,
+  ([, semanticAvailable]) => {
+    scoreMode.value = semanticAvailable ? 'semantic' : 'iou'
     outcomeFilter.value = 'all'
     domainFilter.value = 'all'
     searchQuery.value = ''
+    semanticGuideOpen.value = false
   },
+  { immediate: true },
 )
 
-function expectedOf(turn: PerfInlineAccuracyTurn): string[] {
+const activeMode = computed<InlineScoreMode>(() => (hasSemantic.value ? scoreMode.value : 'iou'))
+
+function activeScoreOf(turn: PerfInlineAccuracyTurn): number {
+  return activeMode.value === 'semantic' && turn.semantic_score != null ? turn.semantic_score : turn.score
+}
+
+function rawExpectedOf(turn: PerfInlineAccuracyTurn): string[] {
   return turn.domain === 'workflow' ? (turn.gt_intents ?? []) : (turn.gt_actions ?? [])
 }
 
-function modelOf(turn: PerfInlineAccuracyTurn): string[] {
+function rawModelOf(turn: PerfInlineAccuracyTurn): string[] {
   if (turn.domain === 'workflow') return turn.model_intent ? [turn.model_intent] : []
   return turn.model_actions ?? []
 }
@@ -63,8 +116,13 @@ const allRows = computed<TurnRow[]>(() =>
   (props.report?.per_turn ?? []).map((turn, idx) => ({
     ...turn,
     index: idx + 1,
-    expectedList: expectedOf(turn),
-    modelList: modelOf(turn),
+    rawExpectedList: rawExpectedOf(turn),
+    rawModelList: rawModelOf(turn),
+    semExpectedList: turn.domain === 'workflow' ? (turn.gt_intents ?? []) : (turn.gt_semantic_actions ?? []),
+    semModelList:
+      turn.domain === 'workflow' ? (turn.model_intent ? [turn.model_intent] : []) : (turn.model_semantic_actions ?? []),
+    gtTargetsList: turn.gt_targets ?? [],
+    modelTargetsList: turn.model_targets ?? [],
   })),
 )
 
@@ -75,8 +133,9 @@ const counts = computed(() => {
   let missing = 0
   for (const row of allRows.value) {
     if (row.missing) missing += 1
-    if (row.score >= 1) perfect += 1
-    else if (row.score > 0) partial += 1
+    const s = activeScoreOf(row)
+    if (s >= 1) perfect += 1
+    else if (s > 0) partial += 1
     else zero += 1
   }
   return { perfect, partial, zero, missing }
@@ -108,32 +167,61 @@ const domainOptions = computed(() => [
 const filteredRows = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
   return allRows.value.filter((row) => {
-    if (outcomeFilter.value === 'perfect' && row.score < 1) return false
-    if (outcomeFilter.value === 'partial' && !(row.score > 0 && row.score < 1)) return false
-    if (outcomeFilter.value === 'zero' && row.score !== 0) return false
+    const s = activeScoreOf(row)
+    if (outcomeFilter.value === 'perfect' && s < 1) return false
+    if (outcomeFilter.value === 'partial' && !(s > 0 && s < 1)) return false
+    if (outcomeFilter.value === 'zero' && s !== 0) return false
     if (outcomeFilter.value === 'missing' && !row.missing) return false
     if (domainFilter.value !== 'all' && row.domain !== domainFilter.value) return false
     if (query) {
-      const haystack = [row.conversation_id, row.domain, ...row.expectedList, ...row.modelList].join(' ').toLowerCase()
+      const haystack = [
+        row.conversation_id,
+        row.domain,
+        ...row.rawExpectedList,
+        ...row.rawModelList,
+        ...row.semExpectedList,
+        ...row.semModelList,
+        ...row.gtTargetsList,
+        ...row.modelTargetsList,
+      ]
+        .join(' ')
+        .toLowerCase()
       if (!haystack.includes(query)) return false
     }
     return true
   })
 })
 
-const chartSpec = computed(() => (props.report ? inlineAccuracyChartSpec(props.report.per_turn) : undefined))
+const chartSpec = computed(() =>
+  props.report ? inlineAccuracyChartSpec(props.report.per_turn, activeMode.value) : undefined,
+)
 
-const chartTableColumns = ['#', 'Conversation', 'Turn', 'Domain', 'Expected', 'Model', 'Score (%)']
+const chartTableColumns = computed(() => [
+  '#',
+  'Conversation',
+  'Turn',
+  'Domain',
+  'Expected',
+  'Model',
+  'Score (%)',
+  ...(hasOslColumn.value ? ['OSL (tok)'] : []),
+])
+
 const chartTableRows = computed(() =>
-  allRows.value.map((row) => ({
-    '#': row.index,
-    Conversation: row.conversation_id,
-    Turn: row.turn,
-    Domain: row.domain,
-    Expected: row.expectedList.join(', ') || '—',
-    Model: row.missing ? 'MISSING' : row.modelList.join(', ') || '—',
-    'Score (%)': Number((row.score * 100).toFixed(2)),
-  })),
+  allRows.value.map((row) => {
+    const expected = activeMode.value === 'semantic' ? row.semExpectedList : row.rawExpectedList
+    const actual = activeMode.value === 'semantic' ? row.semModelList : row.rawModelList
+    return {
+      '#': row.index,
+      Conversation: row.conversation_id,
+      Turn: row.turn,
+      Domain: row.domain,
+      Expected: expected.join(', ') || '—',
+      Model: row.missing ? 'MISSING' : actual.join(', ') || '—',
+      'Score (%)': Number((activeScoreOf(row) * 100).toFixed(2)),
+      ...(hasOslColumn.value ? { 'OSL (tok)': row.completion_tokens ?? null } : {}),
+    }
+  }),
 )
 
 const excludedColumns = ['Conversation', 'Repeat', 'Turn', 'Domain', 'Reason']
@@ -153,38 +241,161 @@ function buildMultisetCounts(items: string[]): Map<string, number> {
   return map
 }
 
-function renderActionBadges(items: string[], counterpart: string[], role: 'expected' | 'model', row: TurnRow) {
+function pathMatches(path: string, counterparts: string[]): 'exact' | 'prefix' | 'none' {
+  if (counterparts.includes(path)) return 'exact'
+  if (counterparts.some((other) => path.startsWith(`${other}/`) || other.startsWith(`${path}/`))) return 'prefix'
+  return 'none'
+}
+
+function renderActionCell(role: 'expected' | 'model', row: TurnRow, mode: InlineScoreMode) {
   if (role === 'model' && row.missing) {
-    return h(NTag, { size: 'small', type: 'error', bordered: false }, () => 'MISSING')
+    return h(NTag, { size: 'small', type: 'error' }, () => 'MISSING')
   }
+  if (role === 'model' && row.tool_call_valid === false) {
+    return h(NTag, { size: 'small', type: 'error' }, () => 'INVALID TOOL CALL')
+  }
+
+  const useSemantic = mode === 'semantic' && row.domain !== 'workflow'
+  const items = useSemantic
+    ? role === 'expected'
+      ? row.semExpectedList
+      : row.semModelList
+    : role === 'expected'
+      ? row.rawExpectedList
+      : row.rawModelList
+  const counterpart = useSemantic
+    ? role === 'expected'
+      ? row.semModelList
+      : row.semExpectedList
+    : role === 'expected'
+      ? row.rawModelList
+      : row.rawExpectedList
+
+  const children = []
+
   if (!items.length) {
-    return h('span', { class: 'muted' }, role === 'model' ? '(no tool call)' : '—')
+    children.push(h('span', { class: 'muted' }, role === 'model' ? '(no tool call)' : '—'))
+  } else {
+    const isSetMode = row.domain === 'workflow' || useSemantic
+    const remaining = isSetMode ? new Set(counterpart) : buildMultisetCounts(counterpart)
+    children.push(
+      h(
+        'div',
+        { class: 'action-badges' },
+        items.map((item) => {
+          let matched = false
+          if (isSetMode) {
+            matched = (remaining as Set<string>).has(item)
+          } else {
+            const countsMap = remaining as Map<string, number>
+            const left = countsMap.get(item) ?? 0
+            if (left > 0) {
+              matched = true
+              countsMap.set(item, left - 1)
+            }
+          }
+          const cls = matched
+            ? 'code-pill pill-match'
+            : role === 'model'
+              ? 'code-pill pill-extra'
+              : 'code-pill pill-missed'
+          return h('code', { class: cls }, item)
+        }),
+      ),
+    )
   }
 
-  // Workflow matches a single model intent against the set of valid gt_intents;
-  // coding compares multisets of bash executables.
-  const isWorkflow = row.domain === 'workflow'
-  const remaining = isWorkflow ? new Set(counterpart) : buildMultisetCounts(counterpart)
+  if (useSemantic) {
+    const targets = role === 'expected' ? row.gtTargetsList : row.modelTargetsList
+    const otherTargets = role === 'expected' ? row.modelTargetsList : row.gtTargetsList
+    if (targets.length) {
+      children.push(
+        h(
+          'div',
+          { class: 'target-badges' },
+          targets.map((target) => {
+            const m = pathMatches(target, otherTargets)
+            const cls =
+              m === 'exact'
+                ? 'path-pill pill-match'
+                : m === 'prefix'
+                  ? 'path-pill pill-missed'
+                  : role === 'model'
+                    ? 'path-pill pill-extra'
+                    : 'path-pill pill-missed'
+            return h('code', { class: cls }, target)
+          }),
+        ),
+      )
+    }
+  }
 
-  return h(
-    'div',
-    { class: 'action-badges' },
-    items.map((item) => {
-      let matched = false
-      if (isWorkflow) {
-        matched = (remaining as Set<string>).has(item)
-      } else {
-        const countsMap = remaining as Map<string, number>
-        const left = countsMap.get(item) ?? 0
-        if (left > 0) {
-          matched = true
-          countsMap.set(item, left - 1)
-        }
-      }
-      const cls = matched ? 'code-pill pill-match' : role === 'model' ? 'code-pill pill-extra' : 'code-pill pill-missed'
-      return h('code', { class: cls }, item)
-    }),
-  )
+  return h('div', { class: 'cell-stack' }, children)
+}
+
+function renderOslCell(row: TurnRow) {
+  const actualTok = row.completion_tokens
+  const expectedTok = row.expected_completion_tokens
+  if (actualTok != null && expectedTok != null) {
+    const ratio = expectedTok > 0 ? `${(actualTok / expectedTok).toFixed(2)}×` : '—'
+    return h('div', { class: 'osl-cell' }, [
+      h('span', { class: 'osl-main' }, `${actualTok} / ${expectedTok} tok`),
+      h('span', { class: 'osl-sub' }, ratio),
+    ])
+  }
+  const hasChars = row.model_chars != null && row.gt_chars != null && row.gt_chars > 0
+  const charLine = hasChars
+    ? `${row.model_chars} / ${row.gt_chars} ch (${(row.model_chars! / row.gt_chars!).toFixed(2)}×)`
+    : undefined
+  if (actualTok != null) {
+    return h('div', { class: 'osl-cell' }, [
+      h('span', { class: 'osl-main' }, `${actualTok} tok`),
+      ...(charLine ? [h('span', { class: 'osl-sub' }, charLine)] : []),
+    ])
+  }
+  return charLine ? h('span', { class: 'osl-sub' }, charLine) : '—'
+}
+
+function renderSemanticExpectedHeader() {
+  return h('span', { class: 'header-with-help' }, [
+    h('span', 'Expected (Semantic + Path)'),
+    h(
+      NPopover,
+      {
+        trigger: 'hover',
+        placement: 'bottom-start',
+        delay: 100,
+        duration: 200,
+        keepAliveOnHover: true,
+        'onUpdate:show': handleSemanticGuideShow,
+        style: { maxWidth: '620px', width: '560px' },
+      },
+      {
+        trigger: () =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'header-help-btn',
+              'aria-label': 'Semantic + Path scoring explanation',
+              onClick: (event: MouseEvent) => event.stopPropagation(),
+            },
+            [h(NIcon, { size: 15 }, { default: () => h(HelpCircleOutline) })],
+          ),
+        default: () =>
+          h('div', { class: 'veval-semantic-guide' }, [
+            h('div', {
+              ref: (el: unknown) => {
+                const nextEl = el instanceof HTMLElement ? el : null
+                const changed = nextEl !== semanticGuideEl.value
+                semanticGuideEl.value = nextEl
+                if (changed && nextEl && semanticGuideOpen.value) renderSemanticGuide()
+              },
+            }),
+          ]),
+      },
+    ),
+  ])
 }
 
 function scoreTagType(score: number): 'success' | 'warning' | 'error' {
@@ -193,60 +404,81 @@ function scoreTagType(score: number): 'success' | 'warning' | 'error' {
   return 'error'
 }
 
-const tableColumns = computed<DataTableColumns<TurnRow>>(() => [
-  {
-    key: 'index',
-    title: '#',
-    width: 56,
-    sorter: (a, b) => a.index - b.index,
-  },
-  {
-    key: 'conversation_id',
-    title: 'Conversation',
-    minWidth: 170,
-    ellipsis: { tooltip: true },
-  },
-  {
-    key: 'turn',
-    title: 'Turn',
-    width: 88,
-    sorter: (a, b) => a.turn - b.turn,
-    render: (row) => ((row.repeat ?? 1) > 1 ? `r${row.repeat} · #${row.turn}` : `#${row.turn}`),
-  },
-  {
-    key: 'domain',
-    title: 'Domain',
-    width: 96,
-    render: (row) => h(NTag, { size: 'small', bordered: false }, () => row.domain),
-  },
-  {
-    key: 'expected',
-    title: 'Expected Actions',
-    minWidth: 180,
-    render: (row) => renderActionBadges(row.expectedList, row.modelList, 'expected', row),
-  },
-  {
-    key: 'model',
-    title: 'Model Actions',
-    minWidth: 180,
-    render: (row) => renderActionBadges(row.modelList, row.expectedList, 'model', row),
-  },
-  {
-    key: 'score',
-    title: 'Score',
-    width: 98,
-    sorter: (a, b) => a.score - b.score,
-    render: (row) =>
-      h(
-        NTag,
-        { size: 'small', type: scoreTagType(row.score), bordered: false },
-        () => `${(row.score * 100).toFixed(1)}%`,
-      ),
-  },
-])
+const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
+  const mode = activeMode.value
+  const scoreFor = (row: TurnRow) =>
+    mode === 'semantic' && row.semantic_score != null ? row.semantic_score : row.score
+  const cols: DataTableColumns<TurnRow> = [
+    {
+      key: 'index',
+      title: '#',
+      width: 54,
+      sorter: (a, b) => a.index - b.index,
+    },
+    {
+      key: 'conversation_id',
+      title: 'Conversation',
+      minWidth: 165,
+      ellipsis: { tooltip: true },
+    },
+    {
+      key: 'turn',
+      title: 'Turn',
+      width: 84,
+      sorter: (a, b) => a.turn - b.turn,
+      render: (row) => ((row.repeat ?? 1) > 1 ? `r${row.repeat} · #${row.turn}` : `#${row.turn}`),
+    },
+    {
+      key: 'domain',
+      title: 'Domain',
+      width: 90,
+      render: (row) => h(NTag, { size: 'small', bordered: false }, () => row.domain),
+    },
+    {
+      key: `expected_${mode}`,
+      title: mode === 'semantic' ? () => renderSemanticExpectedHeader() : 'Expected Actions',
+      minWidth: 210,
+      render: (row) => renderActionCell('expected', row, mode),
+    },
+    {
+      key: `model_${mode}`,
+      title: mode === 'semantic' ? 'Model (Semantic + Path)' : 'Model Actions',
+      minWidth: 205,
+      render: (row) => renderActionCell('model', row, mode),
+    },
+  ]
 
-function formatPct(value: number | null | undefined): string {
-  return value == null ? '—' : `${(value * 100).toFixed(2)}%`
+  if (hasOslColumn.value) {
+    cols.push({
+      key: 'osl',
+      title: 'OSL (Actual / GT)',
+      width: 148,
+      sorter: (a, b) => (a.completion_tokens ?? a.model_chars ?? -1) - (b.completion_tokens ?? b.model_chars ?? -1),
+      render: renderOslCell,
+    })
+  }
+
+  cols.push({
+    key: `score_${mode}`,
+    title: 'Score',
+    width: 96,
+    sorter: (a, b) => scoreFor(a) - scoreFor(b),
+    render: (row) => {
+      const s = scoreFor(row)
+      return h(NTag, { size: 'small', type: scoreTagType(s) }, () => `${(s * 100).toFixed(1)}%`)
+    },
+  })
+
+  return cols
+})
+
+const oslRatioLabel = computed(() =>
+  props.report?.osl?.token_length_ratio != null ? 'Output / GT (Tokens)' : 'Output / GT (Chars)',
+)
+const oslRatioValue = computed(() => props.report?.osl?.token_length_ratio ?? props.report?.osl?.char_length_ratio)
+
+function formatPct(value: number | null | undefined, digits = 2): string {
+  return value == null ? '—' : `${(value * 100).toFixed(digits)}%`
 }
 
 function capitalize(text: string): string {
@@ -266,9 +498,19 @@ function exportCsv() {
     'Client Turn',
     'Turn',
     'Domain',
-    'Expected',
-    'Model',
-    'Score (%)',
+    'Expected Raw',
+    'Model Raw',
+    'Expected Semantic',
+    'Model Semantic',
+    'Expected Targets',
+    'Model Targets',
+    'Tool-Call Valid',
+    'OSL (tokens)',
+    'Expected OSL (tokens)',
+    'Model Chars',
+    'GT Chars',
+    'Raw IoU Score (%)',
+    'Semantic Score (%)',
     'Missing',
   ]
   const lines = [
@@ -281,9 +523,19 @@ function exportCsv() {
         row.client_turn ?? '',
         row.turn,
         row.domain,
-        row.expectedList.join(' '),
-        row.modelList.join(' '),
+        row.rawExpectedList.join(' '),
+        row.rawModelList.join(' '),
+        row.semExpectedList.join(' '),
+        row.semModelList.join(' '),
+        row.gtTargetsList.join(' '),
+        row.modelTargetsList.join(' '),
+        row.tool_call_valid == null ? '' : String(row.tool_call_valid),
+        row.completion_tokens ?? '',
+        row.expected_completion_tokens ?? '',
+        row.model_chars ?? '',
+        row.gt_chars ?? '',
         (row.score * 100).toFixed(2),
+        row.semantic_score != null ? (row.semantic_score * 100).toFixed(2) : '',
         row.missing ? 'true' : 'false',
       ]
         .map(csvCell)
@@ -302,27 +554,53 @@ function exportCsv() {
 
 <template>
   <n-card title="Inline Accuracy" :bordered="false" class="inline-accuracy-card">
+    <template v-if="hasSemantic" #header-extra>
+      <n-radio-group v-model:value="scoreMode" size="small">
+        <n-radio-button value="semantic">Semantic + Path</n-radio-button>
+        <n-radio-button value="iou">Raw IoU</n-radio-button>
+      </n-radio-group>
+    </template>
+
     <n-alert v-if="error" type="error" class="block">
       {{ error }}
       <n-button size="tiny" @click="emit('retry')">Retry</n-button>
     </n-alert>
     <n-spin v-else :show="!!loading">
       <template v-if="report">
-        <n-flex align="center" :size="36" :wrap="true" class="summary-bar">
-          <n-statistic label="Inline Accuracy" class="tabular">
+        <n-flex align="center" :size="32" :wrap="true" class="summary-bar">
+          <n-statistic v-if="hasSemantic" label="Semantic Score" class="tabular">
+            {{ formatPct(report.semantic_score) }}
+          </n-statistic>
+          <n-statistic :label="hasSemantic ? 'Raw IoU' : 'Inline Accuracy'" class="tabular">
             {{ formatPct(report.score) }}
+          </n-statistic>
+          <n-statistic v-if="report.tool_call_validity_rate != null" label="Tool-Call Valid" class="tabular">
+            {{ formatPct(report.tool_call_validity_rate, 1) }}
           </n-statistic>
           <n-statistic label="Scored / Issued" class="tabular">
             {{ report.turns.scored }} / {{ report.turns.issued }}
           </n-statistic>
-          <n-statistic
-            v-for="[domain, info] in domainEntries"
-            :key="domain"
-            :label="`${capitalize(domain)} (${info.scored})`"
-            class="tabular"
-          >
-            {{ formatPct(info.score) }}
+          <n-statistic v-if="report.osl?.mean_completion_tokens != null" label="Mean OSL" class="tabular">
+            <template v-if="report.osl?.mean_expected_completion_tokens != null">
+              {{ report.osl.mean_completion_tokens.toFixed(1) }} / {{ report.osl.mean_expected_completion_tokens.toFixed(1) }} tok
+            </template>
+            <template v-else>
+              {{ report.osl.mean_completion_tokens.toFixed(1) }} tok
+            </template>
           </n-statistic>
+          <n-statistic v-if="oslRatioValue != null" :label="oslRatioLabel" class="tabular">
+            {{ oslRatioValue.toFixed(2) }}×
+          </n-statistic>
+          <template v-if="domainEntries.length > 1">
+            <n-statistic
+              v-for="[domain, info] in domainEntries"
+              :key="domain"
+              :label="`${capitalize(domain)} (${info.scored})`"
+              class="tabular"
+            >
+              {{ formatPct(activeMode === 'semantic' && info.semantic_score != null ? info.semantic_score : info.score) }}
+            </n-statistic>
+          </template>
           <n-flex align="center" :size="8" :wrap="true" class="outcome-pills">
             <n-tag size="small" type="success" :bordered="false">Exact: {{ counts.perfect }}</n-tag>
             <n-tag size="small" type="warning" :bordered="false">Partial: {{ counts.partial }}</n-tag>
@@ -339,9 +617,9 @@ function exportCsv() {
         <n-collapse :default-expanded-names="['inline_chart', 'inline_turns']">
           <n-collapse-item v-if="chartSpec" name="inline_chart" title="Per-turn Score">
             <chart-card
-              title="Per-turn Inline Accuracy"
+              :title="activeMode === 'semantic' ? 'Per-turn Semantic + Path Score' : 'Per-turn Raw IoU Score'"
               :spec="chartSpec"
-              uid="inline_accuracy_turns"
+              :uid="`inline_accuracy_turns_${activeMode}`"
               :height="280"
               :columns="chartTableColumns"
               :rows="chartTableRows"
@@ -368,8 +646,8 @@ function exportCsv() {
                   v-model:value="searchQuery"
                   size="small"
                   clearable
-                  placeholder="Filter conversation or action..."
-                  style="width: 240px"
+                  placeholder="Filter conversation, action, or path..."
+                  style="width: 260px"
                 />
               </n-flex>
               <n-flex align="center" :size="12">
@@ -382,12 +660,13 @@ function exportCsv() {
 
             <n-data-table
               v-if="filteredRows.length"
+              :key="activeMode"
               :columns="tableColumns"
               :data="filteredRows"
               :row-key="(row: TurnRow) => `${row.index}-${row.conversation_id}-${row.turn}`"
               :bordered="false"
               :single-line="false"
-              :scroll-x="860"
+              :scroll-x="960"
               size="small"
               :pagination="filteredRows.length > 20 ? { pageSize: 20 } : false"
             />
@@ -427,7 +706,48 @@ function exportCsv() {
 .loading-placeholder {
   min-height: 120px;
 }
-.inline-accuracy-card :deep(.action-badges) {
+.inline-accuracy-card :deep(.header-with-help) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.inline-accuracy-card :deep(.header-help-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  border: none;
+  background: transparent;
+  color: var(--muted, #888);
+  cursor: pointer;
+  line-height: 1;
+  transition: color 0.15s ease;
+}
+.inline-accuracy-card :deep(.header-help-btn:hover) {
+  color: #2080f0;
+}
+.inline-accuracy-card :deep(.cell-stack) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.inline-accuracy-card :deep(.osl-cell) {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
+}
+.inline-accuracy-card :deep(.osl-main) {
+  font-size: 13px;
+  line-height: 1.35;
+}
+.inline-accuracy-card :deep(.osl-sub) {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted, #888);
+}
+.inline-accuracy-card :deep(.action-badges),
+.inline-accuracy-card :deep(.target-badges) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -440,6 +760,15 @@ function exportCsv() {
   padding: 1px 6px;
   border-radius: 4px;
   border: 1px solid transparent;
+}
+.inline-accuracy-card :deep(.path-pill) {
+  display: inline-block;
+  font-family: v-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.35;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px dashed transparent;
 }
 .inline-accuracy-card :deep(.pill-match) {
   background: rgba(24, 160, 88, 0.14);
@@ -455,5 +784,73 @@ function exportCsv() {
   background: rgba(208, 48, 80, 0.12);
   border-color: rgba(208, 48, 80, 0.3);
   color: #d03050;
+}
+</style>
+
+<style>
+/* Unscoped because NPopover teleports its content to document.body outside the card DOM. */
+.veval-semantic-guide {
+  max-height: 62vh;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: var(--n-scrollbar-size);
+  scrollbar-color: var(--n-scrollbar-color) transparent;
+}
+.veval-semantic-guide::-webkit-scrollbar {
+  width: var(--n-scrollbar-size);
+  height: var(--n-scrollbar-size-y);
+}
+.veval-semantic-guide::-webkit-scrollbar-track,
+.veval-semantic-guide::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.veval-semantic-guide::-webkit-scrollbar-thumb {
+  background-color: var(--n-scrollbar-color);
+  border-radius: var(--n-scrollbar-radius);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.veval-semantic-guide::-webkit-scrollbar-thumb:hover {
+  background-color: var(--n-scrollbar-color-hover);
+}
+.veval-semantic-guide::-webkit-scrollbar-button,
+.veval-semantic-guide::-webkit-scrollbar-button:single-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.veval-semantic-guide .vditor-reset {
+  font-size: 13px;
+  padding: 0;
+}
+.veval-semantic-guide .vditor-reset > :first-child {
+  margin-top: 0;
+}
+.veval-semantic-guide .vditor-reset > :last-child {
+  margin-bottom: 0;
+}
+.veval-semantic-guide .vditor-reset table {
+  display: table;
+  width: 100%;
+  word-break: normal;
+}
+.veval-semantic-guide .vditor-reset table th,
+.veval-semantic-guide .vditor-reset table td {
+  white-space: nowrap;
+  padding: 5px 8px;
+}
+.veval-semantic-guide .vditor-reset table th:not(:last-child),
+.veval-semantic-guide .vditor-reset table td:not(:last-child) {
+  width: 1%;
+}
+.veval-semantic-guide .vditor-reset table th:last-child,
+.veval-semantic-guide .vditor-reset table td:last-child {
+  white-space: normal;
+  word-break: normal;
+}
+.veval-semantic-guide .vditor-reset table code {
+  white-space: nowrap;
+  word-break: normal;
 }
 </style>

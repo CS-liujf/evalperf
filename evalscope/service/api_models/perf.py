@@ -156,7 +156,19 @@ class PerfInlineAccuracyTurns(ApiResponseModel):
 
 class PerfInlineAccuracyDomain(ApiResponseModel):
     score: Optional[float] = None
+    semantic_score: Optional[float] = None
     scored: int
+
+
+class PerfInlineAccuracyOsl(ApiResponseModel):
+    mean_completion_tokens: Optional[float] = None
+    median_completion_tokens: Optional[float] = None
+    mean_expected_completion_tokens: Optional[float] = None
+    median_expected_completion_tokens: Optional[float] = None
+    token_length_ratio: Optional[float] = None
+    mean_model_chars: Optional[float] = None
+    mean_gt_chars: Optional[float] = None
+    char_length_ratio: Optional[float] = None
 
 
 class PerfInlineAccuracyTurn(ApiResponseModel):
@@ -166,11 +178,21 @@ class PerfInlineAccuracyTurn(ApiResponseModel):
     client_turn: Optional[int] = None
     domain: str
     score: float
+    semantic_score: Optional[float] = None
+    tool_call_valid: Optional[bool] = None
     missing: bool = False
     gt_actions: Optional[List[str]] = None
     model_actions: Optional[List[str]] = None
+    gt_semantic_actions: Optional[List[str]] = None
+    model_semantic_actions: Optional[List[str]] = None
+    gt_targets: Optional[List[str]] = None
+    model_targets: Optional[List[str]] = None
     gt_intents: Optional[List[str]] = None
     model_intent: Optional[str] = None
+    completion_tokens: Optional[int] = None
+    expected_completion_tokens: Optional[int] = None
+    model_chars: Optional[int] = None
+    gt_chars: Optional[int] = None
 
 
 class PerfInlineAccuracyExcludedTurn(ApiResponseModel):
@@ -186,6 +208,9 @@ class PerfInlineAccuracyResponse(ApiResponseModel):
 
     run: str
     score: Optional[float] = None
+    semantic_score: Optional[float] = None
+    tool_call_validity_rate: Optional[float] = None
+    osl: Optional[PerfInlineAccuracyOsl] = None
     turns: PerfInlineAccuracyTurns
     domains: Dict[str, PerfInlineAccuracyDomain]
     per_turn: List[PerfInlineAccuracyTurn]

@@ -28,8 +28,9 @@ from __future__ import annotations
 
 import json
 import re
+import statistics
 from collections import Counter
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from tabulate import tabulate
 
@@ -274,7 +275,331 @@ def _bash_actions(turn: Dict[str, Any]) -> List[str]:
     return actions
 
 
-def score_agentic_replay(records: List[Dict[str, Any]]) -> Dict[str, Any]:
+# ---------------------------------------------------------------------------
+# Scheme A semantic action, target path, tool validity, and OSL helpers
+# ---------------------------------------------------------------------------
+
+_HEREDOC_RE = re.compile(
+    r"<<-?\s*['\"]?([A-Za-z_]\w*)['\"]?[^\n]*\n.*?\n\1(?=[ \t]*(?:\n|$))",
+    flags=re.S,
+)
+_QUOTED_MULTILINE_RE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"", flags=re.S)
+_SED_SUBST_RE = re.compile(r"\bs/[^\s'\"]*")
+_REPO_PATH_RE = re.compile(
+    r'(?:(?:\.{0,2}/)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.*-]*'
+    r'|[A-Za-z0-9_.-]+\.(?:py|js|ts|tsx|jsx|vue|go|rs|c|cc|cpp|h|hpp|java|json|ya?ml|toml|md|txt|sh|cfg|ini|html|css|sql))'
+)
+
+_PIPE_FILTER_CMDS = frozenset({'head', 'tail', 'sort', 'uniq', 'wc', 'cut', 'tr', 'less', 'more', 'nl', 'tee', 'xargs'})
+_SEM_INSPECT_CMDS = frozenset(
+    {
+        'cat',
+        'grep',
+        'egrep',
+        'fgrep',
+        'rg',
+        'ag',
+        'ack',
+        'find',
+        'ls',
+        'll',
+        'la',
+        'dir',
+        'tree',
+        'head',
+        'tail',
+        'nl',
+        'less',
+        'more',
+        'awk',
+        'stat',
+        'file',
+        'wc',
+        'diff',
+        'cmp',
+    }
+)
+_SEM_EDIT_CMDS = frozenset({'patch', 'apply_patch', 'cp', 'mv', 'rm', 'mkdir', 'touch', 'chmod', 'ln'})
+_SEM_EXEC_CMDS = frozenset(
+    {
+        'pytest',
+        'python',
+        'node',
+        'deno',
+        'bun',
+        'go',
+        'cargo',
+        'rustc',
+        'gcc',
+        'g++',
+        'clang',
+        'make',
+        'cmake',
+        'bash',
+        'sh',
+        'zsh',
+        'java',
+        'javac',
+        'mvn',
+        'gradle',
+        'ruby',
+        'perl',
+    }
+)
+_SEM_ENV_CMDS = frozenset(
+    {'pip', 'pip3', 'uv', 'conda', 'poetry', 'pipenv', 'npm', 'yarn', 'pnpm', 'apt', 'apt-get', 'brew'}
+)
+_SEM_IGNORE_CMDS = frozenset({'cd', 'pwd', 'export', 'unset', 'true', 'false', 'source', '.', 'echo', 'printf'})
+_GIT_READ_SUBCMDS = frozenset({'diff', 'log', 'status', 'show', 'branch', 'grep', 'blame', 'rev-parse'})
+
+
+def _normalize_target_path(raw: str) -> Optional[str]:
+    path = raw.strip('\'"(),;:')
+    path = re.sub(r'^/testbed/', '', path)
+    path = re.sub(r'^\./', '', path)
+    path = path.rstrip('/')
+    if (
+        not path
+        or len(path) < 2
+        or '*' in path
+        or path.startswith('/dev/')
+        or path.startswith('/tmp/')
+        or path in ('.', '..', '/testbed')
+    ):
+        return None
+    return path
+
+
+def _extract_paths(text: str) -> Set[str]:
+    cleaned = _SED_SUBST_RE.sub(' ', text)
+    targets: Set[str] = set()
+    for match in _REPO_PATH_RE.findall(cleaned):
+        normalized = _normalize_target_path(match)
+        if normalized:
+            targets.add(normalized)
+    return targets
+
+
+def _extract_coding_semantic(message: Dict[str, Any]) -> Tuple[bool, List[str], List[str]]:
+    """Extract Scheme A tool-call validity, semantic action families, and repo target paths."""
+    families: Set[str] = set()
+    targets: Set[str] = set()
+    tool_calls = message.get('tool_calls') or []
+    if not isinstance(tool_calls, list):
+        return False, [], []
+
+    valid_tc = False
+    for tc in tool_calls:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get('function')
+        if not isinstance(fn, dict):
+            continue
+        name = fn.get('name')
+        if not isinstance(name, str) or not name.strip():
+            continue
+        raw_args = fn.get('arguments')
+        if isinstance(raw_args, str):
+            try:
+                args = json.loads(raw_args)
+            except json.JSONDecodeError:
+                continue
+        elif isinstance(raw_args, dict):
+            args = raw_args
+        else:
+            continue
+        if not isinstance(args, dict):
+            continue
+
+        tool_name = name.strip().lower()
+        if tool_name != 'bash':
+            valid_tc = True
+            families.add(f'tool:{tool_name}')
+            for value in args.values():
+                if isinstance(value, str):
+                    targets.update(_extract_paths(value))
+            continue
+
+        command = args.get('command') or args.get('cmd')
+        if not isinstance(command, str) or not command.strip():
+            continue
+        valid_tc = True
+        targets.update(_extract_paths(command))
+
+        cmd_clean = _HEREDOC_RE.sub(' ', command)
+        cmd_clean = _QUOTED_MULTILINE_RE.sub(' ', cmd_clean)
+        for seg in re.split(r'\s*(?:&&|\|\||;|\n)\s*', cmd_clean):
+            seg = seg.strip()
+            if not seg:
+                continue
+            pipe_parts = [p.strip() for p in re.split(r'(?<!\|)\|(?!\|)', seg) if p.strip()]
+            seg_families: List[str] = []
+            for p_idx, part in enumerate(pipe_parts):
+                tokens = part.split()
+                while tokens and (_ENV_ASSIGNMENT_RE.match(tokens[0]) or tokens[0] in _SHELL_WRAPPERS):
+                    tokens = tokens[1:]
+                if not tokens:
+                    continue
+                exe = tokens[0].rsplit('/', 1)[-1].lower()
+                exe = _PY_VERSION_SUFFIX_RE.sub('', exe)
+                if exe in _SEM_IGNORE_CMDS:
+                    continue
+                if p_idx > 0 and exe in _PIPE_FILTER_CMDS and seg_families:
+                    if exe == 'xargs' and len(tokens) > 1:
+                        exe = _PY_VERSION_SUFFIX_RE.sub('', tokens[1].rsplit('/', 1)[-1].lower())
+                    else:
+                        continue
+
+                if exe == 'git':
+                    sub = tokens[1].lower() if len(tokens) > 1 else ''
+                    fam = 'vcs_read' if sub in _GIT_READ_SUBCMDS else 'vcs_write'
+                elif exe == 'sed':
+                    fam = 'edit' if any(t == '-i' or t.startswith('-i') for t in tokens[1:]) else 'inspect'
+                elif exe == 'cat':
+                    fam = 'edit' if ('>' in part) else 'inspect'
+                elif exe == 'python':
+                    if 'open(' in command and ("'w'" in command or '"w"' in command or 'write_text' in command):
+                        fam = 'edit'
+                    else:
+                        fam = 'exec'
+                elif exe in _SEM_INSPECT_CMDS:
+                    fam = 'inspect'
+                elif exe in _SEM_EDIT_CMDS:
+                    fam = 'edit'
+                elif exe in _SEM_EXEC_CMDS:
+                    fam = 'exec'
+                elif exe in _SEM_ENV_CMDS:
+                    fam = 'env'
+                else:
+                    continue
+                seg_families.append(fam)
+            families.update(seg_families)
+
+        if not families and valid_tc:
+            families.add('other')
+
+    return valid_tc, sorted(families), sorted(targets)
+
+
+def _has_valid_tool_call(message: Dict[str, Any]) -> bool:
+    """Return True if *message* contains at least one syntactically valid tool call."""
+    tool_calls = message.get('tool_calls') or []
+    if not isinstance(tool_calls, list):
+        return False
+    for tc in tool_calls:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get('function')
+        if not isinstance(fn, dict):
+            continue
+        name = fn.get('name')
+        if not isinstance(name, str) or not name.strip():
+            continue
+        raw_args = fn.get('arguments')
+        if isinstance(raw_args, str):
+            try:
+                args = json.loads(raw_args)
+            except json.JSONDecodeError:
+                continue
+        elif isinstance(raw_args, dict):
+            args = raw_args
+        else:
+            continue
+        if isinstance(args, dict):
+            return True
+    return False
+
+
+def _assistant_payload_text(message: Dict[str, Any]) -> str:
+    """Concatenate surface output text (content + tool_call payloads) for length checks."""
+    parts: List[str] = []
+    content = message.get('content')
+    if isinstance(content, str) and content:
+        parts.append(content)
+    for tc in message.get('tool_calls') or []:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get('function')
+        if not isinstance(fn, dict):
+            continue
+        name = fn.get('name')
+        if isinstance(name, str) and name:
+            parts.append(name)
+        args = fn.get('arguments')
+        if isinstance(args, str) and args:
+            parts.append(args)
+        elif isinstance(args, dict):
+            parts.append(json.dumps(args, ensure_ascii=False))
+    return '\n'.join(parts)
+
+
+def _assistant_payload_chars(message: Dict[str, Any]) -> int:
+    """Count surface output characters (content + tool_call payloads) for tokenizer-free OSL ratios."""
+    total = 0
+    content = message.get('content')
+    if isinstance(content, str):
+        total += len(content)
+    for tc in message.get('tool_calls') or []:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get('function')
+        if not isinstance(fn, dict):
+            continue
+        name = fn.get('name')
+        if isinstance(name, str):
+            total += len(name)
+        args = fn.get('arguments')
+        if isinstance(args, str):
+            total += len(args)
+        elif isinstance(args, dict):
+            total += len(json.dumps(args, ensure_ascii=False))
+    return total
+
+
+def _assistant_token_count(message: Dict[str, Any], tokenizer: Any) -> Optional[int]:
+    """Estimate reference assistant token count when a local HF tokenizer is available."""
+    if tokenizer is None:
+        return None
+    text = _assistant_payload_text(message)
+    if not text:
+        return 0
+    try:
+        return len(tokenizer.encode(text, add_special_tokens=False))
+    except Exception:
+        return None
+
+
+def _path_similarity(gt_paths: List[str], model_paths: List[str]) -> Optional[float]:
+    """Soft symmetric Jaccard over repo target paths (1.0 exact, 0.5 parent-dir containment)."""
+    if not gt_paths and not model_paths:
+        return None
+    if not gt_paths or not model_paths:
+        return 0.0
+    gt_set = set(gt_paths)
+    model_set = set(model_paths)
+
+    def _hit(path: str, others: Set[str]) -> float:
+        if path in others:
+            return 1.0
+        for other in others:
+            if path.startswith(other + '/') or other.startswith(path + '/'):
+                return 0.5
+        return 0.0
+
+    g_hit = sum(_hit(p, model_set) for p in gt_set)
+    m_hit = sum(_hit(p, gt_set) for p in model_set)
+    inter = 0.5 * (g_hit + m_hit)
+    union = len(gt_set) + len(model_set) - inter
+    return inter / union if union else 0.0
+
+
+def _set_jaccard(a: List[str], b: List[str]) -> float:
+    set_a, set_b = set(a), set(b)
+    union = set_a | set_b
+    return len(set_a & set_b) / len(union) if union else 0.0
+
+
+def score_agentic_replay(records: List[Dict[str, Any]], *, tokenizer: Any = None) -> Dict[str, Any]:
     """Score issued agentic replay turns against their paired reference assistant turns.
 
     Each item in *records* must contain:
@@ -285,10 +610,20 @@ def score_agentic_replay(records: List[Dict[str, Any]]) -> Dict[str, Any]:
     - ``model_message`` (dict | None)
     """
     total_score = 0.0
+    total_semantic_score = 0.0
     n_scored = 0
     n_observed = 0
     n_missing = 0
+    n_tool_expected = 0
+    n_tool_valid = 0
+    completion_tokens_list: List[int] = []
+    expected_tokens_list: List[int] = []
+    paired_model_tokens: List[int] = []
+    paired_expected_tokens: List[int] = []
+    model_chars_list: List[int] = []
+    gt_chars_list: List[int] = []
     domain_totals: Dict[str, float] = {'coding': 0.0, 'workflow': 0.0}
+    domain_semantic_totals: Dict[str, float] = {'coding': 0.0, 'workflow': 0.0}
     domain_counts: Dict[str, int] = {'coding': 0, 'workflow': 0}
     per_turn: List[Dict[str, Any]] = []
     excluded_turns: List[Dict[str, Any]] = []
@@ -305,10 +640,13 @@ def score_agentic_replay(records: List[Dict[str, Any]]) -> Dict[str, Any]:
             gt_intents = _ground_truth_intents(ground_truth)
             has_gt = bool(gt_intents)
             gt_actions: List[str] = []
+            gt_sem_actions: List[str] = []
+            gt_targets: List[str] = []
         else:
             gt_intents = set()
             gt_actions = _bash_actions(ground_truth)
-            has_gt = bool(gt_actions)
+            gt_valid_tc, gt_sem_actions, gt_targets = _extract_coding_semantic(ground_truth)
+            has_gt = bool(gt_actions) or gt_valid_tc
 
         if not has_gt:
             excluded_turns.append(
@@ -330,18 +668,47 @@ def score_agentic_replay(records: List[Dict[str, Any]]) -> Dict[str, Any]:
             'client_turn': client_turn,
             'domain': domain,
         }
-        if model is None:
+        is_missing = model is None
+        if is_missing:
             row['missing'] = True
             n_missing += 1
             model = {'role': 'assistant'}
         else:
             n_observed += 1
 
+        gt_chars = _assistant_payload_chars(ground_truth)
+        model_chars = 0 if is_missing else _assistant_payload_chars(model)
+        row['gt_chars'] = gt_chars
+        row['model_chars'] = model_chars
+        if not is_missing:
+            gt_chars_list.append(gt_chars)
+            model_chars_list.append(model_chars)
+
+        comp_tokens = rec.get('completion_tokens')
+        if isinstance(comp_tokens, int) and comp_tokens >= 0:
+            row['completion_tokens'] = comp_tokens
+            if not is_missing:
+                completion_tokens_list.append(comp_tokens)
+
+        exp_tokens = _assistant_token_count(ground_truth, tokenizer)
+        if exp_tokens is not None:
+            row['expected_completion_tokens'] = exp_tokens
+            expected_tokens_list.append(exp_tokens)
+            if not is_missing and isinstance(comp_tokens, int) and comp_tokens >= 0:
+                paired_model_tokens.append(comp_tokens)
+                paired_expected_tokens.append(exp_tokens)
+
         if domain == 'workflow':
             model_intent = _model_intent(model)
             row['gt_intents'] = sorted(gt_intents)
             row['model_intent'] = model_intent
             score = 1.0 if model_intent in gt_intents else 0.0
+            semantic_score = score
+            if _has_valid_tool_call(ground_truth):
+                tc_valid = (not is_missing) and _has_valid_tool_call(model)
+                row['tool_call_valid'] = tc_valid
+                n_tool_expected += 1
+                n_tool_valid += int(tc_valid)
         else:
             model_actions = _bash_actions(model)
             row['gt_actions'] = gt_actions
@@ -351,16 +718,65 @@ def score_agentic_replay(records: List[Dict[str, Any]]) -> Dict[str, Any]:
             union = sum((gt_counts | model_counts).values())
             score = sum((gt_counts & model_counts).values()) / union if union else 0.0
 
+            model_valid_tc, model_sem_actions, model_targets = (
+                (False, [], []) if is_missing else _extract_coding_semantic(model)
+            )
+            row['tool_call_valid'] = model_valid_tc
+            n_tool_expected += 1
+            n_tool_valid += int(model_valid_tc)
+            row['gt_semantic_actions'] = gt_sem_actions
+            row['model_semantic_actions'] = model_sem_actions
+            row['gt_targets'] = gt_targets
+            row['model_targets'] = model_targets
+
+            action_sim = _set_jaccard(gt_sem_actions, model_sem_actions)
+            path_sim = _path_similarity(gt_targets, model_targets)
+            semantic_score = action_sim if path_sim is None else (0.6 * action_sim + 0.4 * path_sim)
+
         row['score'] = round(score, 4)
+        row['semantic_score'] = round(semantic_score, 4)
         per_turn.append(row)
         total_score += score
+        total_semantic_score += semantic_score
         n_scored += 1
         domain_totals[domain] += score
+        domain_semantic_totals[domain] += semantic_score
         domain_counts[domain] += 1
 
     final_score = round(total_score / n_scored, 4) if n_scored else None
+    final_semantic = round(total_semantic_score / n_scored, 4) if n_scored else None
+    validity_rate = round(n_tool_valid / n_tool_expected, 4) if n_tool_expected else None
+
+    mean_gt_chars = round(sum(gt_chars_list) / len(gt_chars_list), 1) if gt_chars_list else None
+    mean_model_chars = round(sum(model_chars_list) / len(model_chars_list), 1) if model_chars_list else None
+    sum_gt_chars = sum(gt_chars_list)
+    char_ratio = round(sum(model_chars_list) / sum_gt_chars, 4) if sum_gt_chars > 0 else None
+    sum_paired_expected = sum(paired_expected_tokens)
+    token_ratio = round(sum(paired_model_tokens) / sum_paired_expected, 4) if sum_paired_expected > 0 else None
+    osl_summary: Dict[str, Any] = {
+        'mean_completion_tokens': round(sum(completion_tokens_list) / len(completion_tokens_list), 2)
+        if completion_tokens_list
+        else None,
+        'median_completion_tokens': round(float(statistics.median(completion_tokens_list)), 2)
+        if completion_tokens_list
+        else None,
+        'mean_expected_completion_tokens': round(sum(expected_tokens_list) / len(expected_tokens_list), 2)
+        if expected_tokens_list
+        else None,
+        'median_expected_completion_tokens': round(float(statistics.median(expected_tokens_list)), 2)
+        if expected_tokens_list
+        else None,
+        'token_length_ratio': token_ratio,
+        'mean_model_chars': mean_model_chars,
+        'mean_gt_chars': mean_gt_chars,
+        'char_length_ratio': char_ratio,
+    }
+
     result: Dict[str, Any] = {
         'score': final_score,
+        'semantic_score': final_semantic,
+        'tool_call_validity_rate': validity_rate,
+        'osl': osl_summary,
         'turns': {
             'issued': len(records),
             'expected': n_scored,
@@ -372,6 +788,7 @@ def score_agentic_replay(records: List[Dict[str, Any]]) -> Dict[str, Any]:
         'domains': {
             domain: {
                 'score': round(domain_totals[domain] / domain_counts[domain], 4),
+                'semantic_score': round(domain_semantic_totals[domain] / domain_counts[domain], 4),
                 'scored': domain_counts[domain],
             }
             for domain in ('coding', 'workflow')
@@ -388,10 +805,14 @@ def format_inline_accuracy_table(report: Dict[str, Any]) -> str:
     """Format an inline accuracy report dict as a readable CLI/log table."""
     turns = report.get('turns') or {}
     score = report.get('score')
+    sem_score = report.get('semantic_score')
+    validity = report.get('tool_call_validity_rate')
     rows: List[List[Any]] = [
         [
             'Overall',
             f'{score * 100:.2f}%' if isinstance(score, (int, float)) else 'N/A',
+            f'{sem_score * 100:.2f}%' if isinstance(sem_score, (int, float)) else 'N/A',
+            f'{validity * 100:.1f}%' if isinstance(validity, (int, float)) else 'N/A',
             turns.get('scored', 0),
             turns.get('missing', 0),
             turns.get('excluded', 0),
@@ -399,10 +820,13 @@ def format_inline_accuracy_table(report: Dict[str, Any]) -> str:
     ]
     for domain, info in (report.get('domains') or {}).items():
         d_score = info.get('score')
+        d_sem = info.get('semantic_score')
         rows.append(
             [
                 domain,
                 f'{d_score * 100:.2f}%' if isinstance(d_score, (int, float)) else 'N/A',
+                f'{d_sem * 100:.2f}%' if isinstance(d_sem, (int, float)) else 'N/A',
+                '-',
                 info.get('scored', 0),
                 '-',
                 '-',
@@ -410,6 +834,14 @@ def format_inline_accuracy_table(report: Dict[str, Any]) -> str:
         )
     return tabulate(
         rows,
-        headers=['Scope', 'Inline Accuracy', 'Scored Turns', 'Missing', 'Excluded (no GT)'],
+        headers=[
+            'Scope',
+            'MLPerf Score',
+            'Semantic Score',
+            'Tool-Call Valid',
+            'Scored Turns',
+            'Missing',
+            'Excluded (no GT)',
+        ],
         tablefmt='simple_grid',
     )
