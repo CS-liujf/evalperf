@@ -5,7 +5,7 @@
 export const SEMANTIC_PATH_GUIDE_MD = `
 **Semantic + Path** 与 **Raw IoU** 检查的是**完全相同的全部轮次与全部命令**，区别在于从命令中抽取的特征粒度不同：
 
-- **第一行（实线胶囊）— 语义动作类**：先过滤 \`| head\`、\`| tail\`、\`| sort\`、\`| tee\` 等纯输出格式化管道尾缀，再将等价命令归为以下 **6 类**（非 \`bash\` 结构化工具直接记为 \`tool:<name>\`）：
+- **第一行（圆角胶囊标签）— 语义动作类**：先过滤 \`| head\`、\`| tail\`、\`| sort\`、\`| tee\` 等纯输出格式化管道尾缀，再将等价命令归为以下 **6 类**（非 \`bash\` 结构化工具直接记为 \`tool:<name>\`）：
 
 | 动作类 | 含义 | 典型命令 |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ export const SEMANTIC_PATH_GUIDE_MD = `
 | \`vcs_read\` | 版本控制只读查询 | \`git diff\`、\`git log\`、\`git status\`、\`git show\`、\`git blame\` |
 | \`vcs_write\` | 版本控制状态变更 | \`git checkout\`、\`git apply\`、\`git reset\`、\`git add\` / \`git commit\` |
 
-- **第二行（虚线胶囊）— 目标仓库路径**：提取命令涉及的仓库相对路径（忽略 \`/tmp/\` 临时脚本与 \`/dev/\`）。如果某条命令本身不涉及路径（如 \`pip install -e .\`），第二行为空但**仍正常参与计分**。
+- **第二行（虚线方框）— 目标仓库路径**：提取命令涉及的仓库相对路径（忽略 \`/tmp/\` 临时脚本与 \`/dev/\`）。如果某条命令本身不涉及路径（如 \`pip install -e .\`），第二行为空但**仍正常参与计分**。
 
 **联合计分规则**
 

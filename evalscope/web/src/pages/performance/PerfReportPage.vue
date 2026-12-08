@@ -345,8 +345,9 @@ onBeforeUnmount(() => {
                 }}</n-statistic></n-flex></n-flex>
           </n-card>
           <template v-if="run">
-            <inline-accuracy-card v-if="run.has_inline_accuracy" class="section" :report="inlineAccuracy"
-              :loading="loadingInlineAccuracy" :error="inlineAccuracyError" @retry="loadInlineAccuracy" />
+            <inline-accuracy-card v-if="run.has_inline_accuracy" class="section" :root="root" :path="path"
+              :run="selected" :report="inlineAccuracy" :loading="loadingInlineAccuracy" :error="inlineAccuracyError"
+              @retry="loadInlineAccuracy" />
             <n-card title="Percentiles" :bordered="false" class="section">
               <n-collapse v-if="percentileRows.length" :default-expanded-names="['percentile_charts', 'percentile_table']">
                 <n-collapse-item name="percentile_charts" title="Charts">

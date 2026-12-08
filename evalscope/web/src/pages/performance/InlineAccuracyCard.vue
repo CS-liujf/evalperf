@@ -24,12 +24,16 @@ import { computed, h, nextTick, ref, watch } from 'vue'
 import type { PerfInlineAccuracyResponse, PerfInlineAccuracyTurn } from '../../api/generated/contracts'
 import ChartCard from '../../charts/ChartCard.vue'
 import DataGrid from '../../components/DataGrid.vue'
+import InlineTurnDetail from '../../components/InlineTurnDetail.vue'
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
 import { type InlineScoreMode, inlineAccuracyChartSpec } from '../../domain/perf/inlineAccuracyChart'
 import { SEMANTIC_PATH_GUIDE_MD } from '../../domain/perf/semanticGuide'
 import { dark } from '../../state'
 
 const props = defineProps<{
+  root: string
+  path: string
+  run: string
   report?: PerfInlineAccuracyResponse
   loading?: boolean
   error?: string
@@ -294,6 +298,14 @@ function renderActionCell(role: 'expected' | 'model', row: TurnRow, mode: Inline
               countsMap.set(item, left - 1)
             }
           }
+          if (useSemantic) {
+            const tagType: 'success' | 'warning' | 'error' = matched
+              ? 'success'
+              : role === 'model'
+                ? 'error'
+                : 'warning'
+            return h(NTag, { size: 'small', round: true, type: tagType, class: 'semantic-kind-tag' }, () => item)
+          }
           const cls = matched
             ? 'code-pill pill-match'
             : role === 'model'
@@ -409,6 +421,16 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
   const scoreFor = (row: TurnRow) =>
     mode === 'semantic' && row.semantic_score != null ? row.semantic_score : row.score
   const cols: DataTableColumns<TurnRow> = [
+    {
+      type: 'expand',
+      renderExpand: (row) =>
+        h(InlineTurnDetail, {
+          root: props.root,
+          path: props.path,
+          run: props.run,
+          index: row.index - 1,
+        }),
+    },
     {
       key: 'index',
       title: '#',
@@ -751,6 +773,9 @@ function exportCsv() {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.inline-accuracy-card :deep(.semantic-kind-tag) {
+  font-family: v-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .inline-accuracy-card :deep(.code-pill) {
   display: inline-block;

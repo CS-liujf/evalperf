@@ -26,6 +26,7 @@ from evalscope.service.api_models import (
     PerfDetailResponse,
     PerfFigureResponse,
     PerfInlineAccuracyResponse,
+    PerfInlineAccuracyTurnDetailResponse,
     PerfRequestConversationResponse,
     PerfRequestMetricsResponse,
     PerfRequestsResponse,
@@ -633,6 +634,31 @@ def get_perf_inline_accuracy():
         return jsonify({'error': e.message}), e.status
     except Exception as e:
         logger.error(f'Failed to load inline accuracy for {rel_path}/{run_name}: {e}')
+        return jsonify({'error': str(e)}), 500
+
+
+@bp_perf.route('/inline-accuracy-turn', methods=['GET'])
+def get_perf_inline_accuracy_turn():
+    """Return expected reference and actual model messages for one inline-accuracy turn.
+
+    Query params:
+        root_path (str): output root directory
+        path      (str): run directory path relative to root
+        run       (str): the run sub-dir name (parallel_*/rate_*)
+        index     (int): 0-based index into ``per_turn``
+    """
+    rel_path = request.args.get('path')
+    run_name = request.args.get('run')
+    turn_index = request.args.get('index', type=int)
+    if not rel_path or not run_name or turn_index is None:
+        return jsonify({'error': 'path, run and index are required'}), 400
+    try:
+        result = perf_archive.load_inline_accuracy_turn(_root_path(), rel_path, run_name, turn_index)
+        return json_response(PerfInlineAccuracyTurnDetailResponse, result)
+    except PerfArchiveError as e:
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        logger.error(f'Failed to load inline accuracy turn {turn_index} for {rel_path}/{run_name}: {e}')
         return jsonify({'error': str(e)}), 500
 
 

@@ -72,9 +72,11 @@ export interface WebApiContracts {
   perf_figure_response: PerfFigureResponse;
   perf_inline_accuracy_domain: PerfInlineAccuracyDomain;
   perf_inline_accuracy_excluded_turn: PerfInlineAccuracyExcludedTurn;
+  perf_inline_accuracy_message: PerfInlineAccuracyMessage;
   perf_inline_accuracy_osl: PerfInlineAccuracyOsl;
   perf_inline_accuracy_response: PerfInlineAccuracyResponse;
   perf_inline_accuracy_turn: PerfInlineAccuracyTurn;
+  perf_inline_accuracy_turn_detail_response: PerfInlineAccuracyTurnDetailResponse;
   perf_inline_accuracy_turns: PerfInlineAccuracyTurns;
   perf_metrics: PerfMetrics;
   perf_request_conversation_response: PerfRequestConversationResponse;
@@ -593,6 +595,19 @@ export interface PerfInlineAccuracyExcludedTurn {
   repeat?: number;
   turn: number;
 }
+/**
+ * Raw assistant payload (content, reasoning, tool calls, or workflow intents) for one turn.
+ */
+export interface PerfInlineAccuracyMessage {
+  content?: string | null;
+  intent_codes?: string[] | null;
+  reasoning_content?: string | null;
+  tool_calls?:
+    | {
+        [k: string]: any;
+      }[]
+    | null;
+}
 export interface PerfInlineAccuracyOsl {
   char_length_ratio?: number | null;
   mean_completion_tokens?: number | null;
@@ -649,6 +664,19 @@ export interface PerfInlineAccuracyTurns {
   missing: number;
   observed: number;
   scored: number;
+}
+/**
+ * Expected reference and actual model output for a single scored inline-accuracy turn.
+ */
+export interface PerfInlineAccuracyTurnDetailResponse {
+  conversation_id: string;
+  domain: string;
+  expected?: PerfInlineAccuracyMessage | null;
+  index: number;
+  missing?: boolean;
+  model?: PerfInlineAccuracyMessage | null;
+  run: string;
+  turn: number;
 }
 /**
  * The last two turns of the conversation one request belongs to.

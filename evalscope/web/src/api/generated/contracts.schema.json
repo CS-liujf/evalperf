@@ -1649,6 +1649,64 @@
       ],
       "type": "object"
     },
+    "PerfInlineAccuracyMessage": {
+      "additionalProperties": false,
+      "description": "Raw assistant payload (content, reasoning, tool calls, or workflow intents) for one turn.",
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "intent_codes": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reasoning_content": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tool_calls": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
     "PerfInlineAccuracyOsl": {
       "additionalProperties": false,
       "properties": {
@@ -2039,6 +2097,61 @@
         "turn",
         "domain",
         "score"
+      ],
+      "type": "object"
+    },
+    "PerfInlineAccuracyTurnDetailResponse": {
+      "additionalProperties": false,
+      "description": "Expected reference and actual model output for a single scored inline-accuracy turn.",
+      "properties": {
+        "conversation_id": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "expected": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PerfInlineAccuracyMessage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "index": {
+          "type": "integer"
+        },
+        "missing": {
+          "default": false,
+          "type": "boolean"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PerfInlineAccuracyMessage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "run": {
+          "type": "string"
+        },
+        "turn": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run",
+        "index",
+        "conversation_id",
+        "turn",
+        "domain"
       ],
       "type": "object"
     },
@@ -3903,6 +4016,9 @@
     "perf_inline_accuracy_excluded_turn": {
       "$ref": "#/$defs/PerfInlineAccuracyExcludedTurn"
     },
+    "perf_inline_accuracy_message": {
+      "$ref": "#/$defs/PerfInlineAccuracyMessage"
+    },
     "perf_inline_accuracy_osl": {
       "$ref": "#/$defs/PerfInlineAccuracyOsl"
     },
@@ -3911,6 +4027,9 @@
     },
     "perf_inline_accuracy_turn": {
       "$ref": "#/$defs/PerfInlineAccuracyTurn"
+    },
+    "perf_inline_accuracy_turn_detail_response": {
+      "$ref": "#/$defs/PerfInlineAccuracyTurnDetailResponse"
     },
     "perf_inline_accuracy_turns": {
       "$ref": "#/$defs/PerfInlineAccuracyTurns"
@@ -4017,6 +4136,8 @@
     "perf_inline_accuracy_turn",
     "perf_inline_accuracy_excluded_turn",
     "perf_inline_accuracy_response",
+    "perf_inline_accuracy_message",
+    "perf_inline_accuracy_turn_detail_response",
     "delete_perf_run_response",
     "perf_dataset_entry",
     "list_perf_datasets_response",

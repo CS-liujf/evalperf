@@ -510,6 +510,26 @@ def _has_valid_tool_call(message: Dict[str, Any]) -> bool:
     return False
 
 
+def _compact_assistant_snapshot(message: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Return a clean, JSON-serializable snapshot of an assistant turn for report inspection."""
+    if not isinstance(message, dict):
+        return None
+    snapshot: Dict[str, Any] = {}
+    content = message.get('content')
+    if isinstance(content, str) and content:
+        snapshot['content'] = content
+    reasoning = message.get('reasoning_content') or message.get('reasoning')
+    if isinstance(reasoning, str) and reasoning:
+        snapshot['reasoning_content'] = reasoning
+    tool_calls = message.get('tool_calls')
+    if isinstance(tool_calls, list) and tool_calls:
+        snapshot['tool_calls'] = tool_calls
+    intent_codes = message.get('intent_codes')
+    if isinstance(intent_codes, list) and intent_codes:
+        snapshot['intent_codes'] = [str(code) for code in intent_codes]
+    return snapshot or None
+
+
 def _assistant_payload_text(message: Dict[str, Any]) -> str:
     """Concatenate surface output text (content + tool_call payloads) for length checks."""
     parts: List[str] = []
@@ -735,6 +755,13 @@ def score_agentic_replay(records: List[Dict[str, Any]], *, tokenizer: Any = None
 
         row['score'] = round(score, 4)
         row['semantic_score'] = round(semantic_score, 4)
+        expected_snap = _compact_assistant_snapshot(ground_truth)
+        if expected_snap is not None:
+            row['expected_message'] = expected_snap
+        if not is_missing:
+            model_snap = _compact_assistant_snapshot(model)
+            if model_snap is not None:
+                row['model_message'] = model_snap
         per_turn.append(row)
         total_score += score
         total_semantic_score += semantic_score

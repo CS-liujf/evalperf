@@ -217,6 +217,28 @@ class PerfInlineAccuracyResponse(ApiResponseModel):
     excluded_turns: List[PerfInlineAccuracyExcludedTurn] = Field(default_factory=list)
 
 
+class PerfInlineAccuracyMessage(ApiResponseModel):
+    """Raw assistant payload (content, reasoning, tool calls, or workflow intents) for one turn."""
+
+    content: Optional[str] = None
+    reasoning_content: Optional[str] = None
+    tool_calls: Optional[List[Dict[str, Any]]] = None
+    intent_codes: Optional[List[str]] = None
+
+
+class PerfInlineAccuracyTurnDetailResponse(ApiResponseModel):
+    """Expected reference and actual model output for a single scored inline-accuracy turn."""
+
+    run: str
+    index: int
+    conversation_id: str
+    turn: int
+    domain: str
+    missing: bool = False
+    expected: Optional[PerfInlineAccuracyMessage] = None
+    model: Optional[PerfInlineAccuracyMessage] = None
+
+
 class DeletePerfRunResponse(ApiResponseModel):
     success: bool
     path: str

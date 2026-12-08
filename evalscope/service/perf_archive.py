@@ -578,6 +578,12 @@ def load_inline_accuracy(root: str, rel_path: str, run_name: str) -> dict:
         raise PerfArchiveError(f'Failed to read inline_accuracy.json: {exc}', 500) from exc
     if not isinstance(data, dict):
         raise PerfArchiveError('Invalid inline_accuracy.json format', 500)
+    per_turn = [
+        {k: v for k, v in item.items() if k not in ('expected_message', 'model_message')}
+        if isinstance(item, dict)
+        else item
+        for item in (data.get('per_turn') or [])
+    ]
     return {
         'run': run_name,
         'score': data.get('score'),
@@ -586,8 +592,130 @@ def load_inline_accuracy(root: str, rel_path: str, run_name: str) -> dict:
         'osl': data.get('osl'),
         'turns': data.get('turns') or {},
         'domains': data.get('domains') or {},
-        'per_turn': data.get('per_turn') or [],
+        'per_turn': per_turn,
         'excluded_turns': data.get('excluded_turns') or [],
+    }
+
+
+def _fallback_expected_from_dataset(sub_dir: str, conversation_id: str, turn: int) -> Optional[dict]:
+    """Read one reference assistant row from ``dataset_path`` for runs predating embedded snapshots."""
+    from evalscope.perf.utils.agentic_inline_scorer import _compact_assistant_snapshot
+
+    args_path = os.path.join(sub_dir, 'benchmark_args.json')
+    if not os.path.isfile(args_path):
+        return None
+    try:
+        with open(args_path, 'r', encoding='utf-8') as f:
+            args = json.load(f)
+    except Exception:
+        return None
+    dataset_path = args.get('dataset_path') if isinstance(args, dict) else None
+    if not isinstance(dataset_path, str) or not os.path.isfile(dataset_path):
+        return None
+    try:
+        with open(dataset_path, 'r', encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                row = json.loads(line)
+                if (
+                    str(row.get('conversation_id')) == conversation_id
+                    and row.get('role') == 'assistant'
+                    and int(row.get('turn', -1)) == turn
+                ):
+                    return _compact_assistant_snapshot(row)
+    except Exception as exc:
+        logger.warning(f'Failed to read reference turn from {dataset_path}: {exc}')
+    return None
+
+
+def _fallback_model_from_db(sub_dir: str, turn_index: int) -> Optional[dict]:
+    """Reconstruct one model assistant message from ``benchmark_data.db`` for older runs."""
+    import base64
+    import io
+    import sqlite3
+
+    from evalscope.perf.utils.agentic_inline_scorer import (
+        _compact_assistant_snapshot,
+        reconstruct_assistant_message,
+    )
+    from evalscope.perf.utils.report.perf_data import _PlainDataUnpickler
+
+    db_path = os.path.join(sub_dir, 'benchmark_data.db')
+    if not os.path.isfile(db_path):
+        return None
+    try:
+        with sqlite3.connect(db_path) as conn:
+            cursor = conn.cursor()
+            cols = {row[1] for row in cursor.execute('PRAGMA table_info(result)')}
+            if 'response_messages' not in cols:
+                return None
+            select_stream = ', is_stream' if 'is_stream' in cols else ''
+            cursor.execute(
+                f'SELECT response_messages{select_stream} FROM result ORDER BY start_time, rowid LIMIT 1 OFFSET ?',
+                (turn_index,),
+            )
+            row = cursor.fetchone()
+        if not row or not row[0]:
+            return None
+        chunks = _PlainDataUnpickler(io.BytesIO(base64.b64decode(row[0]))).load()
+        is_stream = bool(row[1]) if len(row) > 1 and row[1] is not None else True
+        reconstructed = reconstruct_assistant_message(chunks if isinstance(chunks, list) else [], is_stream)
+        return _compact_assistant_snapshot(reconstructed)
+    except Exception as exc:
+        logger.warning(f'Failed to reconstruct model turn {turn_index} from {db_path}: {exc}')
+        return None
+
+
+def load_inline_accuracy_turn(root: str, rel_path: str, run_name: str, turn_index: int) -> dict:
+    """Load expected reference and actual model messages for one scored turn (0-based index)."""
+    run_dir = resolve_run_dir(root, rel_path)
+    if run_dir is None:
+        raise PerfArchiveError('Invalid path', 400)
+    if not (_PARALLEL_RE.match(run_name) or _RATE_RE.match(run_name)):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+    sub_dir = os.path.join(run_dir, run_name)
+    if not os.path.isdir(sub_dir):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+    report_path = os.path.join(sub_dir, 'inline_accuracy.json')
+    if not os.path.isfile(report_path):
+        raise PerfArchiveError(f'Inline accuracy report not found for run: {run_name}', 404)
+    try:
+        with open(report_path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except Exception as exc:
+        raise PerfArchiveError(f'Failed to read inline_accuracy.json: {exc}', 500) from exc
+
+    per_turn = data.get('per_turn') if isinstance(data, dict) else None
+    if not isinstance(per_turn, list) or turn_index < 0 or turn_index >= len(per_turn):
+        raise PerfArchiveError(f'Turn index out of range: {turn_index}', 404)
+
+    entry = per_turn[turn_index]
+    conv_id = str(entry.get('conversation_id', ''))
+    turn_num = int(entry.get('turn', 0))
+    domain = str(entry.get('domain', 'coding'))
+    missing = bool(entry.get('missing', False))
+
+    expected = entry.get('expected_message')
+    if expected is None:
+        expected = _fallback_expected_from_dataset(sub_dir, conv_id, turn_num)
+
+    model = None if missing else entry.get('model_message')
+    if not missing and model is None:
+        # Only fall back to positional DB lookup when excluded turns did not shift indices.
+        if not (data.get('excluded_turns') or []):
+            model = _fallback_model_from_db(sub_dir, turn_index)
+
+    return {
+        'run': run_name,
+        'index': turn_index,
+        'conversation_id': conv_id,
+        'turn': turn_num,
+        'domain': domain,
+        'missing': missing,
+        'expected': expected,
+        'model': model,
     }
 
 
