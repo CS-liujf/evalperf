@@ -449,6 +449,7 @@ def _extract_coding_semantic(message: Dict[str, Any]) -> Tuple[bool, List[str], 
                         exe = _PY_VERSION_SUFFIX_RE.sub('', tokens[1].rsplit('/', 1)[-1].lower())
                     else:
                         continue
+                exe = _EXECUTABLE_ALIASES.get(exe, exe)
 
                 if exe == 'git':
                     sub = tokens[1].lower() if len(tokens) > 1 else ''
