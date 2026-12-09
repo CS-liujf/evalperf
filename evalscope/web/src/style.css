@@ -46,14 +46,10 @@ a {
   letter-spacing: -0.5px;
 }
 .brand-icon {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: #208564;
-  color: white;
-  font-size: 20px;
+  display: block;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
 }
 .brand-divider {
   height: 18px;

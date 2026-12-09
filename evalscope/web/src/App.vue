@@ -70,7 +70,7 @@ watchEffect(() => {
         <n-layout position="absolute" class="app-shell" :class="{ dark }">
           <n-layout-header position="absolute" bordered class="app-header">
             <n-flex align="center" :size="18" :wrap="false" class="header-left">
-              <router-link class="brand" to="/performance"><span class="brand-icon">V</span> VEval</router-link>
+              <router-link class="brand" to="/performance"><img class="brand-icon" src="/favicon.svg" alt="" width="44" height="44" /> VEval</router-link>
               <n-divider vertical class="brand-divider" />
               <n-flex align="center" :size="4" :wrap="false">
                 <n-button v-for="item in navItems" :key="item.to" round :quaternary="route.path !== item.to"
