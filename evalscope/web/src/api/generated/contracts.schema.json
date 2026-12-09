@@ -1399,19 +1399,76 @@
       "additionalProperties": false,
       "properties": {
         "content": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reasoning_content": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "role": {
           "enum": [
+            "system",
             "user",
-            "assistant"
+            "assistant",
+            "tool"
           ],
           "type": "string"
+        },
+        "tool_call_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tool_calls": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
-        "role",
-        "content"
+        "role"
       ],
       "type": "object"
     },
@@ -2269,8 +2326,34 @@
     },
     "PerfRequestConversationResponse": {
       "additionalProperties": false,
-      "description": "The last two turns of the conversation one request belongs to.",
+      "description": "Conversation window for one request row (last two turns for chat, previous step + reply for agentic).",
       "properties": {
+        "cached_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "completion_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "has_kv_repro": {
+          "default": false,
+          "type": "boolean"
+        },
         "index": {
           "type": "integer"
         },
@@ -2280,8 +2363,110 @@
           },
           "type": "array"
         },
+        "mode": {
+          "default": "chat",
+          "enum": [
+            "chat",
+            "agentic"
+          ],
+          "type": "string"
+        },
+        "model_output": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PerfConversationMessage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "omitted_messages": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "previous_step": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PerfConversationMessage"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "prompt_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "row_id": {
           "type": "integer"
+        },
+        "step_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "success": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tools": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "total_messages": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2441,6 +2626,55 @@
         "run",
         "requests",
         "has_cached_tokens"
+      ],
+      "type": "object"
+    },
+    "PerfRequestReproResponse": {
+      "additionalProperties": false,
+      "description": "On-demand 2-step KV-cache reproduction payload (warmup + target) for one request.",
+      "properties": {
+        "has_warmup": {
+          "type": "boolean"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "jsonl": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "chat",
+            "agentic"
+          ],
+          "type": "string"
+        },
+        "requests": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "row_id": {
+          "type": "integer"
+        },
+        "target_message_count": {
+          "default": 0,
+          "type": "integer"
+        },
+        "warmup_message_count": {
+          "default": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "row_id",
+        "index",
+        "mode",
+        "has_warmup",
+        "requests",
+        "jsonl"
       ],
       "type": "object"
     },
@@ -4046,6 +4280,9 @@
     "perf_request_metrics_response": {
       "$ref": "#/$defs/PerfRequestMetricsResponse"
     },
+    "perf_request_repro_response": {
+      "$ref": "#/$defs/PerfRequestReproResponse"
+    },
     "perf_requests_response": {
       "$ref": "#/$defs/PerfRequestsResponse"
     },
@@ -4128,6 +4365,7 @@
     "perf_requests_response",
     "perf_conversation_message",
     "perf_request_conversation_response",
+    "perf_request_repro_response",
     "perf_request_metrics",
     "perf_request_metrics_response",
     "perf_inline_accuracy_turns",

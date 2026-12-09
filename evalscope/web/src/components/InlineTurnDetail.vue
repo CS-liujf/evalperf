@@ -2,8 +2,9 @@
 import { NAlert, NCard, NSkeleton } from 'naive-ui'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '../api/client'
-import type { PerfInlineAccuracyMessage, PerfInlineAccuracyTurnDetailResponse } from '../api/generated/contracts'
+import type { PerfInlineAccuracyTurnDetailResponse } from '../api/generated/contracts'
 import { renderMarkdown } from '../domain/markdown/vditorWarmup'
+import { formatAssistantMessageMarkdown } from '../domain/perf/messageMarkdown'
 import { dark } from '../state'
 
 const props = defineProps<{ root: string; path: string; run: string; index: number }>()
@@ -14,64 +15,13 @@ const loading = ref(true)
 const expectedEl = ref<HTMLElement>()
 const modelEl = ref<HTMLElement>()
 
-function fenced(lang: string, body: string): string {
-  const longest = Math.max(2, ...(body.match(/`+/g) ?? []).map((m) => m.length))
-  const fence = '`'.repeat(longest + 1)
-  return `${fence}${lang}\n${body}\n${fence}`
-}
-
-function formatMessageMarkdown(msg: PerfInlineAccuracyMessage | null | undefined, emptyText: string): string {
-  if (!msg) return `*${emptyText}*`
-  const sections: string[] = []
-
-  if (msg.intent_codes?.length) {
-    sections.push(`**Intent Codes:** ${msg.intent_codes.map((c) => `\`${c}\``).join(', ')}`)
-  }
-  if (msg.reasoning_content) {
-    sections.push(`**Reasoning**\n\n${fenced('text', msg.reasoning_content)}`)
-  }
-  if (msg.content) {
-    sections.push(`**Content**\n\n${fenced('text', msg.content)}`)
-  }
-  if (msg.tool_calls?.length) {
-    msg.tool_calls.forEach((tc, idx) => {
-      const fn = (tc.function as Record<string, unknown> | undefined) ?? {}
-      const name = typeof fn.name === 'string' && fn.name ? fn.name : 'unknown'
-      const label = msg.tool_calls!.length > 1 ? `Tool Call #${idx + 1}: \`${name}\`` : `Tool Call: \`${name}\``
-      const rawArgs = fn.arguments
-      let parsed: Record<string, unknown> | null = null
-      if (typeof rawArgs === 'string') {
-        try {
-          const obj = JSON.parse(rawArgs)
-          if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsed = obj as Record<string, unknown>
-        } catch {
-          parsed = null
-        }
-      } else if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
-        parsed = rawArgs as Record<string, unknown>
-      }
-
-      if (name.toLowerCase() === 'bash' && parsed) {
-        const cmd =
-          typeof parsed.command === 'string' ? parsed.command : typeof parsed.cmd === 'string' ? parsed.cmd : null
-        if (cmd != null) {
-          sections.push(`**${label}**\n\n${fenced('bash', cmd)}`)
-          return
-        }
-      }
-      const rendered = parsed ? JSON.stringify(parsed, null, 2) : String(rawArgs ?? '')
-      sections.push(`**${label}**\n\n${fenced(parsed ? 'json' : 'text', rendered)}`)
-    })
-  }
-
-  return sections.length ? sections.join('\n\n') : `*${emptyText}*`
-}
-
-const expectedMd = computed(() => formatMessageMarkdown(detail.value?.expected, 'Reference output unavailable.'))
+const expectedMd = computed(() =>
+  formatAssistantMessageMarkdown(detail.value?.expected, 'Reference output unavailable.'),
+)
 const modelMd = computed(() =>
   detail.value?.missing
     ? '*No model output recorded (request failed or timed out).*'
-    : formatMessageMarkdown(detail.value?.model, 'Model output unavailable.'),
+    : formatAssistantMessageMarkdown(detail.value?.model, 'Model output unavailable.'),
 )
 
 function render(): void {

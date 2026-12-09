@@ -1,37 +1,111 @@
 <script lang="ts" setup>
-import { NAlert, NSpin } from 'naive-ui'
+import { NAlert, NButton, NCard, NFlex, NRadioButton, NRadioGroup, NSkeleton, NTag } from 'naive-ui'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { api } from '../api/client'
-import type { PerfRequestConversationResponse } from '../api/generated/contracts'
+import { api, format } from '../api/client'
+import type { PerfRequestConversationResponse, PerfRequestReproResponse } from '../api/generated/contracts'
 // Also imported for its warm-up: the markdown engine starts loading with the report page,
 // so an expanded row shows highlighted content without a stall.
 import { renderMarkdown } from '../domain/markdown/vditorWarmup'
+import { fenced, formatAssistantMessageMarkdown, formatContextMessagesMarkdown } from '../domain/perf/messageMarkdown'
 import { dark } from '../state'
 
-// The conversation of one request: the last two turns, as a JSON array of user / assistant
-// messages. It is shown under the request's row once that row is expanded.
+const MAX_VDITOR_REPRO_CHARS = 250_000
+
 const props = defineProps<{ root: string; path: string; run: string; rowId: number }>()
-const messages = ref<PerfRequestConversationResponse['messages']>([])
+
+const data = ref<PerfRequestConversationResponse>()
 const error = ref('')
 const loading = ref(true)
-const el = ref<HTMLElement>()
-// A fenced block, so the content is highlighted as JSON by the same renderer the payload preview uses.
-const markdown = computed(() => `\`\`\`json\n${JSON.stringify(messages.value, null, 2)}\n\`\`\``)
-function render(): void {
+
+const view = ref<'formatted' | 'repro'>('formatted')
+const repro = ref<PerfRequestReproResponse>()
+const reproLoading = ref(false)
+const reproError = ref('')
+
+const chatEl = ref<HTMLElement>()
+const prevEl = ref<HTMLElement>()
+const outputEl = ref<HTMLElement>()
+const reproEl = ref<HTMLElement>()
+
+const isAgentic = computed(() => data.value?.mode === 'agentic')
+const hasKvRepro = computed(() => Boolean(data.value?.has_kv_repro))
+
+const cacheHitText = computed(() => {
+  const pt = data.value?.prompt_tokens
+  const ct = data.value?.cached_tokens
+  if (pt == null || pt <= 0 || ct == null) return ''
+  const pct = (ct / pt) * 100
+  return `Cached ${format(ct, 0)} (${pct.toFixed(1)}%)`
+})
+
+const previousCardTitle = computed(() => {
+  const step = data.value?.previous_step ?? []
+  if (data.value?.step_index === 1 && step.every((m) => m.role === 'user' || m.role === 'system')) {
+    return 'User Input'
+  }
+  return 'Previous Step (Delta)'
+})
+
+const chatMarkdown = computed(() => fenced('json', JSON.stringify(data.value?.messages ?? [], null, 2)))
+const prevMarkdown = computed(() =>
+  formatContextMessagesMarkdown(data.value?.previous_step, 'No prior context recorded for this request.'),
+)
+const outputMarkdown = computed(() => {
+  if (!data.value?.model_output) {
+    return data.value?.success === false
+      ? '*No model output recorded (request failed or timed out).*'
+      : '*No model output recorded.*'
+  }
+  return formatAssistantMessageMarkdown(data.value.model_output, 'No model output recorded.')
+})
+
+const reproTooLargeForVditor = computed(() => (repro.value?.jsonl.length ?? 0) > MAX_VDITOR_REPRO_CHARS)
+const reproSummary = computed(() => {
+  if (!repro.value) return ''
+  if (repro.value.has_warmup) {
+    return `2 lines · Line 1: KV warmup (max_tokens=1, ${repro.value.warmup_message_count} msgs) · Line 2: Target (${repro.value.target_message_count} msgs)`
+  }
+  return `1 line · Target (${repro.value.target_message_count} msgs, no prior prefix)`
+})
+
+function renderActivePanes(): void {
+  const opts = { cdn: '/vditor', theme: dark.value ? 'dark' : 'light' } as const
   void nextTick()
-    .then(
-      () =>
-        el.value && renderMarkdown(el.value, markdown.value, { cdn: '/vditor', theme: dark.value ? 'dark' : 'light' }),
-    )
+    .then(async () => {
+      if (view.value === 'repro') {
+        if (repro.value && !reproTooLargeForVditor.value && reproEl.value) {
+          await renderMarkdown(reproEl.value, fenced('json', repro.value.jsonl), opts)
+        }
+        return
+      }
+      if (isAgentic.value) {
+        await Promise.all([
+          prevEl.value ? renderMarkdown(prevEl.value, prevMarkdown.value, opts) : Promise.resolve(),
+          outputEl.value ? renderMarkdown(outputEl.value, outputMarkdown.value, opts) : Promise.resolve(),
+        ])
+        return
+      }
+      if (chatEl.value) {
+        await renderMarkdown(chatEl.value, chatMarkdown.value, opts)
+      }
+    })
     .catch((e) => console.warn('[vditor] request conversation failed:', e))
 }
-let controller: AbortController | undefined
-async function load() {
-  controller?.abort()
+
+let convController: AbortController | undefined
+let reproController: AbortController | undefined
+
+async function loadConversation() {
+  convController?.abort()
+  reproController?.abort()
   const current = new AbortController()
-  controller = current
+  convController = current
   loading.value = true
   error.value = ''
+  view.value = 'formatted'
+  repro.value = undefined
+  reproError.value = ''
+  reproLoading.value = false
   try {
     const response = await api<PerfRequestConversationResponse>(
       '/api/v1/perf/request-conversation',
@@ -39,35 +113,268 @@ async function load() {
       current.signal,
     )
     if (!current.signal.aborted) {
-      messages.value = response.messages
-      render()
+      data.value = response
+      loading.value = false
+      renderActivePanes()
     }
   } catch (e) {
-    if (!current.signal.aborted) error.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    if (!current.signal.aborted) loading.value = false
+    if (!current.signal.aborted) {
+      error.value = e instanceof Error ? e.message : String(e)
+      loading.value = false
+    }
   }
 }
+
+async function ensureRepro(): Promise<PerfRequestReproResponse | null> {
+  if (repro.value) return repro.value
+  reproController?.abort()
+  const current = new AbortController()
+  reproController = current
+  reproLoading.value = true
+  reproError.value = ''
+  try {
+    const response = await api<PerfRequestReproResponse>(
+      '/api/v1/perf/request-repro',
+      { root_path: props.root, path: props.path, run: props.run, row_id: props.rowId },
+      current.signal,
+    )
+    if (!current.signal.aborted) {
+      repro.value = response
+      reproLoading.value = false
+      return response
+    }
+    return null
+  } catch (e) {
+    if (!current.signal.aborted) {
+      reproError.value = e instanceof Error ? e.message : String(e)
+      reproLoading.value = false
+    }
+    return null
+  }
+}
+
+function handleDownloadRepro() {
+  const payload = repro.value
+  if (!payload) return
+  const blob = new Blob([`${payload.jsonl}\n`], { type: 'application/x-ndjson;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `repro_req_${payload.index || props.rowId}.jsonl`
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
+
 watch(
   () => [props.root, props.path, props.run, props.rowId],
   () => {
-    void load()
+    void loadConversation()
   },
   { immediate: true },
 )
-watch(dark, render)
-onBeforeUnmount(() => controller?.abort())
+
+watch(view, async (nextView) => {
+  if (nextView === 'repro') {
+    await ensureRepro()
+  }
+  renderActivePanes()
+})
+
+watch(dark, renderActivePanes)
+
+onBeforeUnmount(() => {
+  convController?.abort()
+  reproController?.abort()
+})
 </script>
+
 <template>
-  <n-spin :show="loading">
-    <n-alert v-if="error" type="error">{{ error }}</n-alert>
-    <div v-else ref="el" class="conversation" />
-  </n-spin>
+  <n-alert v-if="error" type="error">{{ error }}</n-alert>
+  <div v-else class="conv-wrap">
+    <div v-if="loading" class="turn-detail-grid">
+      <n-card size="small" :bordered="true" class="conv-card">
+        <div class="skeleton-body">
+          <n-skeleton text :repeat="3" />
+          <n-skeleton text style="width: 60%" />
+        </div>
+      </n-card>
+      <n-card size="small" :bordered="true" class="conv-card">
+        <div class="skeleton-body">
+          <n-skeleton text :repeat="3" />
+          <n-skeleton text style="width: 60%" />
+        </div>
+      </n-card>
+    </div>
+
+    <template v-else-if="data">
+      <div class="conv-toolbar">
+        <n-flex align="center" :size="8" :wrap="true" class="conv-meta">
+          <template v-if="isAgentic">
+            <n-tag v-if="data.step_index != null" size="small" type="info" :bordered="false">
+              Step {{ data.step_index }}
+            </n-tag>
+            <span v-if="data.total_messages != null" class="muted">
+              {{ data.total_messages }} msgs in context<template v-if="data.omitted_messages">
+                ({{ data.omitted_messages }} earlier omitted)</template>
+            </span>
+            <span v-if="data.prompt_tokens != null" class="muted">
+              · Prompt {{ format(data.prompt_tokens, 0) }}<template v-if="cacheHitText"> · {{ cacheHitText }}</template>
+            </span>
+            <span v-if="data.tools?.length" class="muted">· Tools: {{ data.tools.join(', ') }}</span>
+          </template>
+          <template v-else>
+            <span class="muted">Last 2 turns ({{ data.messages.length }} msgs)</span>
+            <span v-if="data.prompt_tokens != null" class="muted">
+              · Prompt {{ format(data.prompt_tokens, 0) }}<template v-if="cacheHitText"> · {{ cacheHitText }}</template>
+            </span>
+          </template>
+        </n-flex>
+
+        <n-radio-group v-if="hasKvRepro" v-model:value="view" size="small">
+          <n-radio-button value="formatted">{{ isAgentic ? 'Formatted' : 'Last 2 Turns' }}</n-radio-button>
+          <n-radio-button value="repro">KV Repro JSONL</n-radio-button>
+        </n-radio-group>
+      </div>
+
+      <template v-if="view === 'repro'">
+        <n-card
+          size="small"
+          title="KV Cache Repro (OpenAI JSONL)"
+          :bordered="true"
+          :segmented="{ content: true }"
+          class="conv-card"
+        >
+          <template #header-extra>
+            <n-flex align="center" :size="10" :wrap="true">
+              <span v-if="reproSummary" class="muted">{{ reproSummary }}</span>
+              <n-button size="small" quaternary type="info" :disabled="!repro" @click="handleDownloadRepro">
+                Download JSONL
+              </n-button>
+            </n-flex>
+          </template>
+          <div v-if="reproLoading" class="skeleton-body">
+            <n-skeleton text :repeat="4" />
+            <n-skeleton text style="width: 70%" />
+          </div>
+          <n-alert v-else-if="reproError" type="error">
+            {{ reproError }}
+            <n-button size="tiny" quaternary @click="ensureRepro().then(renderActivePanes)">Retry</n-button>
+          </n-alert>
+          <template v-else-if="repro">
+            <pre v-if="reproTooLargeForVditor" class="raw-repro"><code>{{ repro.jsonl }}</code></pre>
+            <div v-else class="pane-body"><div ref="reproEl" /></div>
+          </template>
+        </n-card>
+      </template>
+
+      <div v-else-if="isAgentic" class="turn-detail-grid">
+        <n-card
+          size="small"
+          :title="previousCardTitle"
+          :bordered="true"
+          :segmented="{ content: true }"
+          class="conv-card"
+        >
+          <div class="pane-body"><div ref="prevEl" /></div>
+        </n-card>
+        <n-card
+          size="small"
+          title="Model Output"
+          :bordered="true"
+          :segmented="{ content: true }"
+          class="conv-card"
+        >
+          <div class="pane-body"><div ref="outputEl" /></div>
+        </n-card>
+      </div>
+
+      <n-card v-else size="small" :bordered="true" class="conv-card">
+        <div class="pane-body"><div ref="chatEl" /></div>
+      </n-card>
+    </template>
+  </div>
 </template>
+
 <style scoped>
-/* The code block is the only thing that scrolls: the panel around it just grows to its limit. */
-.conversation :deep(pre) { max-height: 420px; overflow: auto; }
-.conversation :deep(.vditor-reset) { font-size: 14px; padding: 12px 16px; }
-.conversation :deep(.vditor-reset > :first-child) { margin-top: 0; }
-.conversation :deep(.vditor-reset pre > code) { font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
+.conv-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 4px;
+}
+.conv-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.conv-meta {
+  font-size: 12px;
+}
+.turn-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.conv-card {
+  min-width: 0;
+}
+.conv-card :deep(.n-card-header) {
+  padding: 8px 12px;
+}
+.conv-card :deep(.n-card-header__main) {
+  font-size: 13px;
+}
+.conv-card :deep(.n-card__content) {
+  padding: 10px 12px;
+}
+.skeleton-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0;
+}
+.pane-body :deep(.vditor-reset) {
+  font-size: 13px;
+  padding: 0;
+}
+.pane-body :deep(.vditor-reset > :first-child) {
+  margin-top: 0;
+}
+.pane-body :deep(.vditor-reset > :last-child) {
+  margin-bottom: 0;
+}
+.pane-body :deep(pre) {
+  max-height: 360px;
+  overflow: auto;
+  margin: 6px 0 10px;
+}
+.pane-body :deep(.vditor-reset pre > code) {
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+.raw-repro {
+  margin: 0;
+  max-height: 420px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.08);
+  font-family: var(--n-font-family-mono, ui-monospace, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .turn-detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
 </style>

@@ -29,6 +29,7 @@ from evalscope.service.api_models import (
     PerfInlineAccuracyTurnDetailResponse,
     PerfRequestConversationResponse,
     PerfRequestMetricsResponse,
+    PerfRequestReproResponse,
     PerfRequestsResponse,
     PerfRunsListResponse,
     ProgressResponse,
@@ -588,6 +589,31 @@ def get_perf_request_conversation():
         return jsonify({'error': e.message}), e.status
     except Exception as e:
         logger.error(f'Failed to load the conversation of request {row_id} for {rel_path}/{run_name}: {e}')
+        return jsonify({'error': str(e)}), 500
+
+
+@bp_perf.route('/request-repro', methods=['GET'])
+def get_perf_request_repro():
+    """Return an on-demand 2-step KV-cache reproduction JSONL payload for one request.
+
+    Query params:
+        root_path (str): output root directory
+        path      (str): run directory path relative to root
+        run       (str): the run sub-dir name (parallel_*/rate_*)
+        row_id    (int): the request's ``_rowid`` from the /requests response
+    """
+    rel_path = request.args.get('path')
+    run_name = request.args.get('run')
+    row_id = request.args.get('row_id', type=int)
+    if not rel_path or not run_name or row_id is None:
+        return jsonify({'error': 'path, run and row_id are required'}), 400
+    try:
+        result = perf_archive.query_request_repro(_root_path(), rel_path, run_name, row_id)
+        return json_response(PerfRequestReproResponse, result)
+    except PerfArchiveError as e:
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        logger.error(f'Failed to build repro payload for request {row_id} in {rel_path}/{run_name}: {e}')
         return jsonify({'error': str(e)}), 500
 
 

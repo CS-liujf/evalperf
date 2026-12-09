@@ -104,16 +104,45 @@ class PerfRequestsResponse(ApiResponseModel):
 
 
 class PerfConversationMessage(ApiResponseModel):
-    role: Literal['user', 'assistant']
-    content: str
+    role: Literal['system', 'user', 'assistant', 'tool']
+    content: Optional[str] = None
+    reasoning_content: Optional[str] = None
+    tool_calls: Optional[List[Dict[str, Any]]] = None
+    tool_call_id: Optional[str] = None
+    name: Optional[str] = None
 
 
 class PerfRequestConversationResponse(ApiResponseModel):
-    """The last two turns of the conversation one request belongs to."""
+    """Conversation window for one request row (last two turns for chat, previous step + reply for agentic)."""
 
     row_id: int
     index: int
+    mode: Literal['chat', 'agentic'] = 'chat'
     messages: List[PerfConversationMessage]
+    previous_step: Optional[List[PerfConversationMessage]] = None
+    model_output: Optional[PerfConversationMessage] = None
+    total_messages: Optional[int] = None
+    omitted_messages: Optional[int] = None
+    step_index: Optional[int] = None
+    tools: Optional[List[str]] = None
+    prompt_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    completion_tokens: Optional[int] = None
+    success: Optional[bool] = None
+    has_kv_repro: bool = False
+
+
+class PerfRequestReproResponse(ApiResponseModel):
+    """On-demand 2-step KV-cache reproduction payload (warmup + target) for one request."""
+
+    row_id: int
+    index: int
+    mode: Literal['chat', 'agentic']
+    has_warmup: bool
+    warmup_message_count: int = 0
+    target_message_count: int = 0
+    requests: List[Dict[str, Any]]
+    jsonl: str
 
 
 class PerfRequestMetrics(ApiResponseModel):

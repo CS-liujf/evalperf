@@ -394,6 +394,154 @@ class TestPerfArchive(unittest.TestCase):
         rows = self.client.get('/api/v1/perf/requests', query_string=base).get_json()['rows']
         self.assertEqual([row['_rowid'] for row in rows], [1, 2, 3])
 
+    def test_agentic_request_conversation_and_kv_repro(self):
+        from evalscope.perf.utils.db_util import encode_data
+
+        rel = os.path.join('20260105_130000', 'agentic-model')
+        sub_name = 'parallel_1_number_2'
+        _make_run(os.path.join(self.tmp, rel), with_html=False, sub_name=sub_name)
+        sub_dir = os.path.join(self.tmp, rel, sub_name)
+
+        tools = [{'type': 'function', 'function': {'name': 'bash', 'parameters': {'type': 'object'}}}]
+        req1 = {
+            'model': 'agentic-model',
+            'messages': [
+                {'role': 'system', 'content': 'You are a shell agent.'},
+                {'role': 'user', 'content': 'Fix blueprint empty name bug.'},
+            ],
+            'tools': tools,
+            'max_tokens': 512,
+            'chat_template_kwargs': {'enable_thinking': False},
+            'rid': 'conv_1_t1',
+        }
+        resp1 = [
+            {'choices': [{'delta': {'content': 'Checking files.'}}]},
+            {
+                'choices': [
+                    {
+                        'delta': {
+                            'tool_calls': [
+                                {'index': 0, 'id': 'call_1', 'type': 'function', 'function': {'name': 'bash', 'arguments': '{"command": '}},
+                            ]
+                        }
+                    }
+                ]
+            },
+            {
+                'choices': [
+                    {
+                        'delta': {
+                            'tool_calls': [
+                                {'index': 0, 'function': {'arguments': '"ls src"}'}}
+                            ]
+                        }
+                    }
+                ]
+            },
+        ]
+        req2 = {
+            'model': 'agentic-model',
+            'messages': [
+                *req1['messages'],
+                {
+                    'role': 'assistant',
+                    'content': '',
+                    'tool_calls': [
+                        {'id': 'call_1', 'type': 'function', 'function': {'name': 'bash', 'arguments': '{"command": "ls src"}'}},
+                    ],
+                },
+                {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'blueprints.py\n'},
+                {'role': 'tool', 'tool_call_id': 'call_2', 'content': 'test_blueprints.py\n'},
+            ],
+            'tools': tools,
+            'max_tokens': 512,
+            'chat_template_kwargs': {'enable_thinking': False},
+            'rid': 'conv_1_t2',
+        }
+        resp2 = [
+            {'choices': [{'delta': {'reasoning_content': 'Need to inspect blueprints.py.'}}]},
+            {
+                'choices': [
+                    {
+                        'delta': {
+                            'tool_calls': [
+                                {
+                                    'index': 0,
+                                    'id': 'call_3',
+                                    'type': 'function',
+                                    'function': {'name': 'bash', 'arguments': '{"command": "cat src/blueprints.py"}'},
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        ]
+
+        conn = sqlite3.connect(os.path.join(sub_dir, 'benchmark_data.db'))
+        try:
+            conn.execute(
+                'CREATE TABLE result ('
+                'request TEXT, response_messages TEXT, start_time REAL, completed_time REAL, latency REAL, '
+                'first_chunk_latency REAL, prompt_tokens INTEGER, cached_tokens INTEGER, completion_tokens INTEGER, '
+                'inter_token_latencies TEXT, time_per_output_token REAL, success INTEGER, is_stream INTEGER)'
+            )
+            conn.executemany(
+                'INSERT INTO result VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                [
+                    (json.dumps(req1), encode_data(resp1), 0.0, 1.0, 1.0, 0.2, 500, 0, 40, '[]', 0.02, 1, 1),
+                    (json.dumps(req2), encode_data(resp2), 1.0, 2.0, 1.0, 0.1, 900, 480, 50, '[]', 0.02, 1, 1),
+                ],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        base = {'root_path': self.tmp, 'path': rel, 'run': sub_name}
+
+        c1 = self.client.get('/api/v1/perf/request-conversation', query_string={**base, 'row_id': 1}).get_json()
+        self.assertEqual(c1['mode'], 'agentic')
+        self.assertEqual(c1['step_index'], 1)
+        self.assertEqual(c1['total_messages'], 2)
+        self.assertEqual(c1['omitted_messages'], 1)
+        self.assertEqual(c1['tools'], ['bash'])
+        self.assertTrue(c1['has_kv_repro'])
+        self.assertEqual([m['role'] for m in c1['previous_step']], ['user'])
+        self.assertEqual(c1['model_output']['content'], 'Checking files.')
+        self.assertEqual(c1['model_output']['tool_calls'][0]['function']['arguments'], '{"command": "ls src"}')
+
+        c2 = self.client.get('/api/v1/perf/request-conversation', query_string={**base, 'row_id': 2}).get_json()
+        self.assertEqual(c2['mode'], 'agentic')
+        self.assertEqual(c2['step_index'], 2)
+        self.assertEqual(c2['total_messages'], 5)
+        self.assertEqual(c2['omitted_messages'], 2)
+        self.assertEqual(c2['prompt_tokens'], 900)
+        self.assertEqual(c2['cached_tokens'], 480)
+        self.assertEqual([m['role'] for m in c2['previous_step']], ['assistant', 'tool', 'tool'])
+        self.assertEqual(c2['model_output']['reasoning_content'], 'Need to inspect blueprints.py.')
+        self.assertEqual(c2['model_output']['tool_calls'][0]['function']['name'], 'bash')
+
+        r1 = self.client.get('/api/v1/perf/request-repro', query_string={**base, 'row_id': 1}).get_json()
+        self.assertFalse(r1['has_warmup'])
+        self.assertEqual(len(r1['requests']), 1)
+        self.assertEqual(len(r1['jsonl'].splitlines()), 1)
+        self.assertNotIn('rid', r1['requests'][0])
+
+        r2 = self.client.get('/api/v1/perf/request-repro', query_string={**base, 'row_id': 2}).get_json()
+        self.assertTrue(r2['has_warmup'])
+        self.assertEqual(r2['warmup_message_count'], 2)
+        self.assertEqual(r2['target_message_count'], 5)
+        self.assertEqual(len(r2['requests']), 2)
+        warmup, target = [json.loads(line) for line in r2['jsonl'].splitlines()]
+        self.assertEqual(warmup['messages'], req1['messages'])
+        self.assertEqual(warmup['max_tokens'], 1)
+        self.assertEqual(warmup['tools'], tools)
+        self.assertEqual(warmup['chat_template_kwargs'], {'enable_thinking': False})
+        self.assertEqual(target['messages'], req2['messages'])
+        self.assertEqual(target['max_tokens'], 512)
+        self.assertNotIn('rid', warmup)
+        self.assertNotIn('rid', target)
+
     def test_request_metrics_come_in_sent_order_with_raw_values(self):
         rel = os.path.join('20260106_120000', 'metrics-model')
         sub_name = 'parallel_1_number_3'

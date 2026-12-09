@@ -11,6 +11,7 @@ for backward compatibility.
 from __future__ import annotations
 
 import base64
+import copy
 import io
 import json
 import os
@@ -412,7 +413,11 @@ class RunLoader:
                     return None
                 cursor.execute('SELECT COUNT(*) FROM result WHERE rowid <= ?', (rowid,))
                 count_row = cursor.fetchone()
-                cursor.execute('SELECT request, response_messages FROM result WHERE rowid = ?', (rowid,))
+                select_cols = ['request', 'response_messages']
+                for opt_col in ('prompt_tokens', 'cached_tokens', 'completion_tokens', 'success'):
+                    if opt_col in columns:
+                        select_cols.append(opt_col)
+                cursor.execute(f"SELECT {', '.join(select_cols)} FROM result WHERE rowid = ?", (rowid,))
                 row = cursor.fetchone()
         except Exception as exc:
             logger.warning(f'Failed to read request {rowid} from DB {db_path}: {exc}')
@@ -421,17 +426,30 @@ class RunLoader:
             return None
 
         messages: List[Any] = []
+        request_body: Optional[Dict[str, Any]] = None
         try:
             body = json.loads(row['request']) if row['request'] else None
         except (json.JSONDecodeError, TypeError):
             body = None
         # A request that carried no chat messages (a bare prompt) has no dialogue.
-        if isinstance(body, dict) and isinstance(body.get('messages'), list):
-            messages = body['messages']
+        if isinstance(body, dict):
+            request_body = body
+            if isinstance(body.get('messages'), list):
+                messages = body['messages']
+
+        reply_message = _reply_message(row['response_messages'])
+        reply_text = reply_message.get('content', '') if isinstance(reply_message, dict) else ''
+        row_keys = set(row.keys())
         return {
             'index': int(count_row[0]) if count_row else 0,
             'messages': messages,
-            'reply': _reply_text(row['response_messages']),
+            'reply': reply_text,
+            'reply_message': reply_message,
+            'request_body': request_body,
+            'prompt_tokens': row['prompt_tokens'] if 'prompt_tokens' in row_keys else None,
+            'cached_tokens': row['cached_tokens'] if 'cached_tokens' in row_keys else None,
+            'completion_tokens': row['completion_tokens'] if 'completion_tokens' in row_keys else None,
+            'success': bool(row['success']) if 'success' in row_keys and row['success'] is not None else None,
         }
 
 
@@ -520,27 +538,251 @@ def _first_output_type(encoded: Optional[str]) -> Optional[Literal['text', 'reas
     return None
 
 
+def _reply_message(encoded: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Reconstruct the structured assistant reply from stored response chunks.
+
+    Reads both streaming SSE chunks (``choices[0].delta``) and complete answers
+    (``choices[0].message``), assembling ``content``, ``reasoning_content``, and
+    ``tool_calls``. Returns ``None`` when no output was stored.
+    """
+    if not encoded:
+        return None
+    try:
+        chunks = _PlainDataUnpickler(io.BytesIO(base64.b64decode(encoded))).load()
+    except Exception:
+        return None
+    if not isinstance(chunks, list):
+        return None
+
+    content_parts: List[str] = []
+    reasoning_parts: List[str] = []
+    tool_calls_by_index: Dict[int, Dict[str, Any]] = {}
+    complete_tool_calls: Optional[List[Dict[str, Any]]] = None
+
+    for raw in chunks:
+        chunk = raw
+        if isinstance(chunk, str):
+            try:
+                chunk = json.loads(chunk)
+            except (json.JSONDecodeError, TypeError):
+                continue
+        if not isinstance(chunk, dict):
+            continue
+        choices = chunk.get('choices')
+        first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+
+        delta = first.get('delta')
+        message = first.get('message')
+        holder = delta if isinstance(delta, dict) else (message if isinstance(message, dict) else None)
+        if holder is None:
+            continue
+
+        content = holder.get('content')
+        if isinstance(content, str) and content:
+            content_parts.append(content)
+
+        reasoning = holder.get('reasoning_content')
+        if not isinstance(reasoning, str) or not reasoning:
+            reasoning = holder.get('reasoning')
+        if isinstance(reasoning, str) and reasoning:
+            reasoning_parts.append(reasoning)
+
+        raw_calls = holder.get('tool_calls')
+        if isinstance(raw_calls, list) and raw_calls:
+            if holder is message:
+                complete_tool_calls = [tc for tc in raw_calls if isinstance(tc, dict)]
+            else:
+                for tc in raw_calls:
+                    if not isinstance(tc, dict):
+                        continue
+                    idx = tc.get('index')
+                    if not isinstance(idx, int):
+                        idx = len(tool_calls_by_index)
+                    entry = tool_calls_by_index.setdefault(
+                        idx,
+                        {'id': '', 'type': 'function', 'function': {'name': '', 'arguments': ''}},
+                    )
+                    if isinstance(tc.get('id'), str) and tc['id']:
+                        entry['id'] = tc['id']
+                    if isinstance(tc.get('type'), str) and tc['type']:
+                        entry['type'] = tc['type']
+                    fn = tc.get('function')
+                    if isinstance(fn, dict):
+                        if isinstance(fn.get('name'), str) and fn['name']:
+                            entry['function']['name'] += fn['name']
+                        if isinstance(fn.get('arguments'), str) and fn['arguments']:
+                            entry['function']['arguments'] += fn['arguments']
+
+    content_text = ''.join(content_parts)
+    reasoning_text = ''.join(reasoning_parts)
+    ordered_calls = (
+        complete_tool_calls
+        if complete_tool_calls
+        else [tool_calls_by_index[idx] for idx in sorted(tool_calls_by_index)]
+    )
+
+    if not content_text and not reasoning_text and not ordered_calls:
+        return None
+
+    result: Dict[str, Any] = {'role': 'assistant', 'content': content_text}
+    if reasoning_text:
+        result['reasoning_content'] = reasoning_text
+    if ordered_calls:
+        result['tool_calls'] = ordered_calls
+    return result
+
+
 def _reply_text(encoded: Optional[str]) -> str:
     """Return the text the model replied with, joined from the stored response chunks.
 
     Both streamed chunks (``delta``) and complete answers (``message``) are read.
     Anything that cannot be read as plain data yields an empty string.
     """
-    if not encoded:
+    msg = _reply_message(encoded)
+    return msg.get('content', '') if isinstance(msg, dict) else ''
+
+
+def _stringify_content(content: Any) -> str:
+    if content is None:
         return ''
-    try:
-        chunks = _PlainDataUnpickler(io.BytesIO(base64.b64decode(encoded))).load()
-    except Exception:
-        return ''
-    parts: List[str] = []
-    for chunk in chunks if isinstance(chunks, list) else []:
-        choices = chunk.get('choices') if isinstance(chunk, dict) else None
-        first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
-        for holder in (first.get('delta'), first.get('message')):
-            if isinstance(holder, dict) and isinstance(holder.get('content'), str):
-                parts.append(holder['content'])
-                break
-    return ''.join(parts)
+    return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+
+
+def normalize_conversation_message(message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Normalize a raw OpenAI message dict into a compact display-ready shape."""
+    if not isinstance(message, dict):
+        return None
+    role = message.get('role')
+    if role not in ('system', 'user', 'assistant', 'tool'):
+        return None
+
+    out: Dict[str, Any] = {'role': role}
+    if 'content' in message and message['content'] is not None:
+        out['content'] = _stringify_content(message['content'])
+    elif role != 'assistant':
+        out['content'] = ''
+
+    reasoning = message.get('reasoning_content')
+    if not isinstance(reasoning, str) or not reasoning:
+        reasoning = message.get('reasoning')
+    if isinstance(reasoning, str) and reasoning:
+        out['reasoning_content'] = reasoning
+
+    tool_calls = message.get('tool_calls')
+    if isinstance(tool_calls, list) and tool_calls:
+        out['tool_calls'] = [tc for tc in tool_calls if isinstance(tc, dict)]
+
+    tool_call_id = message.get('tool_call_id')
+    if isinstance(tool_call_id, str) and tool_call_id:
+        out['tool_call_id'] = tool_call_id
+
+    name = message.get('name')
+    if isinstance(name, str) and name:
+        out['name'] = name
+
+    return out
+
+
+def is_agentic_dialogue(
+    messages: List[Any],
+    reply_message: Optional[Dict[str, Any]] = None,
+    request_body: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Return True when a request carries tool definitions, tool results, or tool calls."""
+    if isinstance(request_body, dict) and isinstance(request_body.get('tools'), list) and request_body['tools']:
+        return True
+    if isinstance(reply_message, dict) and reply_message.get('tool_calls'):
+        return True
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        if message.get('role') == 'tool' or message.get('tool_calls'):
+            return True
+    return False
+
+
+def extract_tool_names(request_body: Optional[Dict[str, Any]]) -> List[str]:
+    """Return declared OpenAI tool function names from a stored request body."""
+    if not isinstance(request_body, dict):
+        return []
+    tools = request_body.get('tools')
+    if not isinstance(tools, list):
+        return []
+    names: List[str] = []
+    for item in tools:
+        if not isinstance(item, dict):
+            continue
+        fn = item.get('function')
+        name = fn.get('name') if isinstance(fn, dict) else item.get('name')
+        if isinstance(name, str) and name and name not in names:
+            names.append(name)
+    return names
+
+
+def agentic_previous_step(messages: List[Any]) -> Tuple[List[Dict[str, Any]], int, int]:
+    """Return ``(previous_step_messages, step_index, omitted_messages)`` for an agentic request.
+
+    Splits at the last historical ``assistant`` message so callers see the exact
+    previous assistant action plus all trailing ``tool`` / ``user`` messages that
+    triggered this request. On step 1 (no prior assistant message), returns the
+    non-system initial prompt messages.
+    """
+    valid = [m for m in messages if isinstance(m, dict)]
+    assistant_indices = [i for i, m in enumerate(valid) if m.get('role') == 'assistant']
+    step_index = len(assistant_indices) + 1
+
+    if assistant_indices:
+        cutoff = assistant_indices[-1]
+        raw_slice = valid[cutoff:]
+    else:
+        non_system = [m for m in valid if m.get('role') != 'system']
+        raw_slice = non_system if non_system else valid
+
+    step_messages = [
+        norm for m in raw_slice if (norm := normalize_conversation_message(m)) is not None
+    ]
+    omitted = max(0, len(valid) - len(raw_slice))
+    return step_messages, step_index, omitted
+
+
+def build_kv_repro_requests(request_body: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Build a 2-step OpenAI JSONL reproduction payload (KV-cache warmup + target).
+
+    Line 1 (warmup, omitted on step 1) sends the exact message prefix up to the
+    last historical assistant message with identical ``tools`` / template kwargs
+    and ``max_tokens=1`` to populate prefix KV cache. Line 2 (target) sends the
+    full original request body.
+    """
+    if not isinstance(request_body, dict) or not isinstance(request_body.get('messages'), list):
+        return None
+
+    target = copy.deepcopy(request_body)
+    # Strip EvalScope's internal request tracking id so strict OpenAI servers accept the body.
+    target.pop('rid', None)
+    msgs = target['messages']
+    assistant_indices = [i for i, m in enumerate(msgs) if isinstance(m, dict) and m.get('role') == 'assistant']
+
+    requests: List[Dict[str, Any]] = []
+    warmup_count = 0
+    if assistant_indices and assistant_indices[-1] > 0:
+        cutoff = assistant_indices[-1]
+        warmup = copy.deepcopy(target)
+        warmup['messages'] = msgs[:cutoff]
+        warmup['max_tokens'] = 1
+        if 'max_completion_tokens' in warmup:
+            warmup['max_completion_tokens'] = 1
+        requests.append(warmup)
+        warmup_count = len(warmup['messages'])
+
+    requests.append(target)
+    jsonl = '\n'.join(json.dumps(req, ensure_ascii=False) for req in requests)
+    return {
+        'has_warmup': warmup_count > 0,
+        'warmup_message_count': warmup_count,
+        'target_message_count': len(msgs),
+        'requests': requests,
+        'jsonl': jsonl,
+    }
 
 
 def last_two_turns(messages: List[Any], reply: str) -> List[Dict[str, str]]:

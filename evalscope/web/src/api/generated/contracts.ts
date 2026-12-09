@@ -82,6 +82,7 @@ export interface WebApiContracts {
   perf_request_conversation_response: PerfRequestConversationResponse;
   perf_request_metrics: PerfRequestMetrics;
   perf_request_metrics_response: PerfRequestMetricsResponse;
+  perf_request_repro_response: PerfRequestReproResponse;
   perf_requests_response: PerfRequestsResponse;
   perf_run_item: PerfRunItem;
   perf_run_summary: PerfRunSummary;
@@ -532,8 +533,16 @@ export interface LogResponse {
   total_lines: number;
 }
 export interface PerfConversationMessage {
-  content: string;
-  role: "user" | "assistant";
+  content?: string | null;
+  name?: string | null;
+  reasoning_content?: string | null;
+  role: "system" | "user" | "assistant" | "tool";
+  tool_call_id?: string | null;
+  tool_calls?:
+    | {
+        [k: string]: any;
+      }[]
+    | null;
 }
 export interface PerfDetailResponse {
   alias?: string | null;
@@ -679,12 +688,24 @@ export interface PerfInlineAccuracyTurnDetailResponse {
   turn: number;
 }
 /**
- * The last two turns of the conversation one request belongs to.
+ * Conversation window for one request row (last two turns for chat, previous step + reply for agentic).
  */
 export interface PerfRequestConversationResponse {
+  cached_tokens?: number | null;
+  completion_tokens?: number | null;
+  has_kv_repro?: boolean;
   index: number;
   messages: PerfConversationMessage[];
+  mode?: "chat" | "agentic";
+  model_output?: PerfConversationMessage | null;
+  omitted_messages?: number | null;
+  previous_step?: PerfConversationMessage[] | null;
+  prompt_tokens?: number | null;
   row_id: number;
+  step_index?: number | null;
+  success?: boolean | null;
+  tools?: string[] | null;
+  total_messages?: number | null;
 }
 /**
  * Timing and token counts of one request of a run.
@@ -711,6 +732,21 @@ export interface PerfRequestMetricsResponse {
   has_cached_tokens: boolean;
   requests: PerfRequestMetrics[];
   run: string;
+}
+/**
+ * On-demand 2-step KV-cache reproduction payload (warmup + target) for one request.
+ */
+export interface PerfRequestReproResponse {
+  has_warmup: boolean;
+  index: number;
+  jsonl: string;
+  mode: "chat" | "agentic";
+  requests: {
+    [k: string]: any;
+  }[];
+  row_id: number;
+  target_message_count?: number;
+  warmup_message_count?: number;
 }
 export interface PerfRequestsResponse {
   columns: string[];

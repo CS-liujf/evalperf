@@ -490,8 +490,20 @@ def query_request_page(
 
 
 def query_request_conversation(root: str, rel_path: str, run_name: str, row_id: int) -> dict:
-    """Return the last two turns of the conversation one request belongs to."""
-    from evalscope.perf.utils.report.perf_data import RunLoader, last_two_turns
+    """Return the conversation window for one request row.
+
+    Standard chat requests return the last two user/assistant turns; agentic
+    tool-calling requests return the previous step delta, structured model
+    output, and context metadata.
+    """
+    from evalscope.perf.utils.report.perf_data import (
+        RunLoader,
+        agentic_previous_step,
+        extract_tool_names,
+        is_agentic_dialogue,
+        last_two_turns,
+        normalize_conversation_message,
+    )
 
     run_dir = resolve_run_dir(root, rel_path)
     if run_dir is None:
@@ -505,10 +517,84 @@ def query_request_conversation(root: str, rel_path: str, run_name: str, row_id: 
     stored = RunLoader.load_request_dialogue(sub_dir, row_id)
     if stored is None:
         raise PerfArchiveError(f'The request has no stored conversation: {row_id}', 404)
+
+    raw_messages = stored['messages']
+    reply_message = stored.get('reply_message')
+    request_body = stored.get('request_body')
+    has_kv_repro = isinstance(request_body, dict) and isinstance(request_body.get('messages'), list)
+
+    payload: dict = {
+        'row_id': row_id,
+        'index': stored['index'],
+        'has_kv_repro': has_kv_repro,
+    }
+    for key in ('prompt_tokens', 'cached_tokens', 'completion_tokens', 'success'):
+        if stored.get(key) is not None:
+            payload[key] = stored[key]
+
+    if is_agentic_dialogue(raw_messages, reply_message, request_body):
+        prev_step, step_index, omitted = agentic_previous_step(raw_messages)
+        model_out = normalize_conversation_message(reply_message) if isinstance(reply_message, dict) else None
+        payload['mode'] = 'agentic'
+        payload['previous_step'] = prev_step
+        if model_out is not None:
+            payload['model_output'] = model_out
+        payload['messages'] = prev_step + ([model_out] if model_out is not None else [])
+        payload['total_messages'] = len(raw_messages)
+        payload['omitted_messages'] = omitted
+        payload['step_index'] = step_index
+        tools = extract_tool_names(request_body)
+        if tools:
+            payload['tools'] = tools
+        return payload
+
+    messages = last_two_turns(raw_messages, stored['reply'])
+    reasoning = reply_message.get('reasoning_content') if isinstance(reply_message, dict) else None
+    if isinstance(reasoning, str) and reasoning:
+        if messages and messages[-1].get('role') == 'assistant' and stored['reply']:
+            messages[-1]['reasoning_content'] = reasoning
+        elif not stored['reply']:
+            messages.append({'role': 'assistant', 'content': '', 'reasoning_content': reasoning})
+    payload['mode'] = 'chat'
+    payload['messages'] = messages
+    return payload
+
+
+def query_request_repro(root: str, rel_path: str, run_name: str, row_id: int) -> dict:
+    """Return an on-demand 2-step KV-cache reproduction JSONL payload for one request."""
+    from evalscope.perf.utils.report.perf_data import (
+        RunLoader,
+        build_kv_repro_requests,
+        is_agentic_dialogue,
+    )
+
+    run_dir = resolve_run_dir(root, rel_path)
+    if run_dir is None:
+        raise PerfArchiveError('Invalid path', 400)
+    if not (_PARALLEL_RE.match(run_name) or _RATE_RE.match(run_name)):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+    sub_dir = os.path.join(run_dir, run_name)
+    if not os.path.isdir(sub_dir):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+
+    stored = RunLoader.load_request_dialogue(sub_dir, row_id)
+    if stored is None:
+        raise PerfArchiveError(f'The request has no stored conversation: {row_id}', 404)
+
+    repro = build_kv_repro_requests(stored.get('request_body'))
+    if repro is None:
+        raise PerfArchiveError(f'The request has no replayable request body: {row_id}', 404)
+
+    mode = (
+        'agentic'
+        if is_agentic_dialogue(stored['messages'], stored.get('reply_message'), stored.get('request_body'))
+        else 'chat'
+    )
     return {
         'row_id': row_id,
         'index': stored['index'],
-        'messages': last_two_turns(stored['messages'], stored['reply']),
+        'mode': mode,
+        **repro,
     }
 
 
