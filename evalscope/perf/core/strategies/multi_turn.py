@@ -214,6 +214,8 @@ class MultiTurnStrategy(BenchmarkStrategy):
                 benchmark_data.is_warmup = is_warmup
                 benchmark_data.input_num_turns = turn_idx + 1
                 benchmark_data.trace_id = trace_id
+                benchmark_data.conversation_id = turn.conversation_id or conv_id
+                benchmark_data.worker_id = worker_id
                 benchmark_data.is_first_turn = turn_idx == 0
 
                 # Ensure token counts are available before computing cache ratio.

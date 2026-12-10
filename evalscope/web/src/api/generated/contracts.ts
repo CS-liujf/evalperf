@@ -87,6 +87,9 @@ export interface WebApiContracts {
   perf_run_item: PerfRunItem;
   perf_run_summary: PerfRunSummary;
   perf_runs_list_response: PerfRunsListResponse;
+  perf_trace_item: PerfTraceItem;
+  perf_trace_summary_row: PerfTraceSummaryRow;
+  perf_workload_throughput_row: PerfWorkloadThroughputRow;
   prediction_row: PredictionRow;
   prediction_score: PredictionScore;
   predictions_response: PredictionsResponse;
@@ -713,7 +716,9 @@ export interface PerfRequestConversationResponse {
 export interface PerfRequestMetrics {
   avg_itl_ms: number | null;
   cached_tokens: number | null;
+  completed_offset_s?: number | null;
   completion_tokens: number;
+  conversation_id?: string | null;
   first_output_type?: ("text" | "reasoning" | "tool_call") | null;
   index: number;
   latency_s: number | null;
@@ -721,17 +726,70 @@ export interface PerfRequestMetrics {
   prompt_tokens: number;
   row_id?: number | null;
   sse_chunks?: number | null;
+  start_offset_s?: number | null;
   success: boolean;
   tpot_ms: number | null;
+  trace_id?: string | null;
   ttft_ms: number | null;
+  turn_index?: number | null;
+  worker_id?: number | null;
 }
 /**
  * Every request of one run, in the order they were sent.
  */
 export interface PerfRequestMetricsResponse {
   has_cached_tokens: boolean;
+  parallel?: number | null;
   requests: PerfRequestMetrics[];
   run: string;
+  trace_summary?: PerfTraceSummaryRow[] | null;
+  traces?: PerfTraceItem[] | null;
+  workload_throughput?: PerfWorkloadThroughputRow[] | null;
+}
+/**
+ * One row of ``trace_summary.json`` (trace-level distribution statistics).
+ */
+export interface PerfTraceSummaryRow {
+  max?: number | null;
+  mean?: number | null;
+  metric: string;
+  min?: number | null;
+  p50?: number | null;
+  p90?: number | null;
+  p95?: number | null;
+  p99?: number | null;
+}
+/**
+ * Aggregated summary of one multi-turn conversation trace within a run.
+ */
+export interface PerfTraceItem {
+  avg_tpot_ms?: number | null;
+  avg_ttft_ms?: number | null;
+  cache_hit_rate?: number | null;
+  completed_offset_s: number;
+  conversation_id?: string | null;
+  failed_count: number;
+  first_request_index: number;
+  first_turn_ttft_ms?: number | null;
+  last_request_index: number;
+  start_offset_s: number;
+  success_count: number;
+  total_cached_tokens?: number | null;
+  total_completion_tokens: number;
+  total_prompt_tokens: number;
+  trace_id: string;
+  trace_latency_s: number;
+  turn_count: number;
+  worker_id?: number | null;
+}
+/**
+ * One row of ``workload_throughput.json`` (overall vs steady-state throughput).
+ */
+export interface PerfWorkloadThroughputRow {
+  last_window?: number | null;
+  metric: string;
+  overall?: number | null;
+  steady_state?: number | null;
 }
 /**
  * On-demand 2-step KV-cache reproduction payload (warmup + target) for one request.

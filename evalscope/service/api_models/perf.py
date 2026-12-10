@@ -164,6 +164,57 @@ class PerfRequestMetrics(ApiResponseModel):
     cached_tokens: Optional[int]
     """Prompt tokens the server reported as served from its KV cache; None when it reported nothing."""
     success: bool
+    start_offset_s: Optional[float] = None
+    completed_offset_s: Optional[float] = None
+    trace_id: Optional[str] = None
+    conversation_id: Optional[str] = None
+    turn_index: Optional[int] = None
+    worker_id: Optional[int] = None
+
+
+class PerfTraceItem(ApiResponseModel):
+    """Aggregated summary of one multi-turn conversation trace within a run."""
+
+    trace_id: str
+    conversation_id: Optional[str] = None
+    worker_id: Optional[int] = None
+    turn_count: int
+    success_count: int
+    failed_count: int
+    start_offset_s: float
+    completed_offset_s: float
+    trace_latency_s: float
+    first_turn_ttft_ms: Optional[float] = None
+    avg_ttft_ms: Optional[float] = None
+    avg_tpot_ms: Optional[float] = None
+    total_prompt_tokens: int
+    total_completion_tokens: int
+    total_cached_tokens: Optional[int] = None
+    cache_hit_rate: Optional[float] = None
+    first_request_index: int
+    last_request_index: int
+
+
+class PerfTraceSummaryRow(ApiResponseModel):
+    """One row of ``trace_summary.json`` (trace-level distribution statistics)."""
+
+    metric: str
+    mean: MetricValue = None
+    min: MetricValue = None
+    p50: MetricValue = None
+    p90: MetricValue = None
+    p95: MetricValue = None
+    p99: MetricValue = None
+    max: MetricValue = None
+
+
+class PerfWorkloadThroughputRow(ApiResponseModel):
+    """One row of ``workload_throughput.json`` (overall vs steady-state throughput)."""
+
+    metric: str
+    overall: MetricValue = None
+    last_window: MetricValue = None
+    steady_state: MetricValue = None
 
 
 class PerfRequestMetricsResponse(ApiResponseModel):
@@ -172,6 +223,10 @@ class PerfRequestMetricsResponse(ApiResponseModel):
     run: str
     requests: List[PerfRequestMetrics]
     has_cached_tokens: bool
+    parallel: Optional[int] = None
+    traces: Optional[List[PerfTraceItem]] = None
+    trace_summary: Optional[List[PerfTraceSummaryRow]] = None
+    workload_throughput: Optional[List[PerfWorkloadThroughputRow]] = None
 
 
 class PerfInlineAccuracyTurns(ApiResponseModel):

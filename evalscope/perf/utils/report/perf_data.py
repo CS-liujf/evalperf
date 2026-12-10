@@ -41,6 +41,84 @@ logger = get_logger()
 # Patterns for recognized run directory names
 _PARALLEL_RE = re.compile(r'^parallel_(\d+)_number_(\d+)$')
 _RATE_RE = re.compile(r'^rate_(-?[\d.]+)_number_(\d+)$')
+_RID_TURN_RE = re.compile(r'^(?P<conv>.+)_t(?P<turn>\d+)$')
+
+
+def _parse_legacy_request_hint(request_raw: Any) -> Tuple[Optional[str], Optional[int], int]:
+    """Extract ``(conversation_id, turn_from_rid, msg_step)`` from a stored request JSON string."""
+    if not isinstance(request_raw, str) or not request_raw:
+        return None, None, 0
+    try:
+        body = json.loads(request_raw)
+    except (json.JSONDecodeError, TypeError):
+        return None, None, 0
+    if not isinstance(body, dict):
+        return None, None, 0
+
+    conv_id: Optional[str] = None
+    rid_turn: Optional[int] = None
+    rid = body.get('rid')
+    if isinstance(rid, str) and rid:
+        m = _RID_TURN_RE.match(rid)
+        if m:
+            conv_id = m.group('conv')
+            rid_turn = int(m.group('turn'))
+        else:
+            conv_id = rid
+
+    msgs = body.get('messages')
+    if isinstance(msgs, list):
+        asst_count = sum(1 for item in msgs if isinstance(item, dict) and item.get('role') == 'assistant')
+        msg_step = asst_count + 1
+    else:
+        msg_step = 0
+    return conv_id, rid_turn, msg_step
+
+
+def _assign_legacy_trace_metadata(records: List[RequestRecord], raw_requests: List[Any]) -> None:
+    """Populate ``trace_id``, ``conversation_id``, and ``turn_index`` for legacy DBs lacking those columns."""
+    hints = [_parse_legacy_request_hint(raw) for raw in raw_requests]
+    has_rid_turns = any(conv is not None for conv, _, _ in hints)
+    if has_rid_turns:
+        # Track active trace_id per conversation_id; a non-increasing turn starts a new repeat trace.
+        active_trace: Dict[str, Tuple[str, int]] = {}
+        conv_repeats: Dict[str, int] = {}
+        trace_seq = 0
+        for rec, (conv_id, rid_turn, msg_step) in zip(records, hints):
+            if rec.trace_id is not None:
+                continue
+            if conv_id is None:
+                continue
+            turn_num = rid_turn if rid_turn is not None else (msg_step if msg_step > 0 else 1)
+            prev = active_trace.get(conv_id)
+            if prev is None or turn_num <= prev[1]:
+                conv_repeats[conv_id] = conv_repeats.get(conv_id, 0) + 1
+                trace_seq += 1
+                rep = conv_repeats[conv_id]
+                tid = conv_id if rep == 1 else f'{conv_id}#{rep}'
+                active_trace[conv_id] = (tid, turn_num)
+            else:
+                tid = prev[0]
+                active_trace[conv_id] = (tid, turn_num)
+            rec.trace_id = tid
+            rec.conversation_id = conv_id
+            rec.turn_index = turn_num
+        return
+
+    # Fallback for non-rid multi-turn runs (e.g. share_gpt_multi_turn / random_multi_turn).
+    # Only tag traces if at least one request actually has >1 step (skip single-turn datasets).
+    if not any(msg_step > 1 for _, _, msg_step in hints):
+        return
+    trace_seq = 0
+    prev_step = 0
+    for rec, (_, _, msg_step) in zip(records, hints):
+        if rec.trace_id is not None or msg_step <= 0:
+            continue
+        if trace_seq == 0 or msg_step <= prev_step:
+            trace_seq += 1
+        rec.trace_id = f'trace-{trace_seq}'
+        rec.turn_index = msg_step
+        prev_step = msg_step
 
 
 class RunLoader:
@@ -164,6 +242,8 @@ class RunLoader:
             first_output_type = _first_output_type(d.get('response_messages'))
         else:
             first_output_type = None
+        raw_turn = d.get('turn_index')
+        raw_worker = d.get('worker_id')
         return RequestRecord(
             start_time=float(d.get('start_time') or 0),
             completed_time=float(d.get('completed_time') or 0),
@@ -179,6 +259,14 @@ class RunLoader:
             cached_tokens=d.get('cached_tokens'),
             is_stream=is_stream,
             first_output_type=first_output_type,
+            trace_id=d.get('trace_id') if isinstance(d.get('trace_id'), str) and d.get('trace_id') else None,
+            conversation_id=(
+                d.get('conversation_id')
+                if isinstance(d.get('conversation_id'), str) and d.get('conversation_id')
+                else None
+            ),
+            turn_index=int(raw_turn) if raw_turn is not None else None,
+            worker_id=int(raw_worker) if raw_worker is not None else None,
         )
 
     # Columns selected for a per-request record (shared by full + paged reads).
@@ -194,28 +282,49 @@ class RunLoader:
     _IS_STREAM_COLUMN = 'is_stream'
     _FIRST_OUTPUT_TYPE_COLUMN = 'first_output_type'
     _RESPONSE_MESSAGES_COLUMN = 'response_messages'
+    _TRACE_ID_COLUMN = 'trace_id'
+    _CONVERSATION_ID_COLUMN = 'conversation_id'
+    _TURN_INDEX_COLUMN = 'turn_index'
+    _WORKER_ID_COLUMN = 'worker_id'
+    _REQUEST_COLUMN = 'request'
 
     @staticmethod
-    def _result_columns(cursor: sqlite3.Cursor, *, include_response_messages: bool = False) -> str:
+    def _result_columns(
+        cursor: sqlite3.Cursor,
+        *,
+        include_response_messages: bool = False,
+        include_request_fallback: bool = False,
+    ) -> str:
         """Return the per-request SELECT list that is valid for this database.
 
-        Optional columns (``cached_tokens``, ``is_stream``, ``first_output_type``)
-        are selected whenever present. ``response_messages`` is only pulled as a
-        legacy fallback when ``include_response_messages`` is requested on a DB
-        written before ``first_output_type`` was stored directly, avoiding costly
-        blob reads on newer runs.
+        Optional columns (``cached_tokens``, ``is_stream``, ``first_output_type``,
+        ``trace_id``, ``conversation_id``, ``turn_index``, ``worker_id``) are
+        selected whenever present. ``response_messages`` and ``request`` are only
+        pulled as legacy fallbacks on DBs written before those columns existed.
         """
         columns = {row[1] for row in cursor.execute('PRAGMA table_info(result)')}
         select = RunLoader._RESULT_COLUMNS_BASE
-        if RunLoader._CACHED_TOKENS_COLUMN in columns:
-            select += f', {RunLoader._CACHED_TOKENS_COLUMN}'
-        if RunLoader._IS_STREAM_COLUMN in columns:
-            select += f', {RunLoader._IS_STREAM_COLUMN}'
+        for opt_col in (
+            RunLoader._CACHED_TOKENS_COLUMN,
+            RunLoader._IS_STREAM_COLUMN,
+            RunLoader._TRACE_ID_COLUMN,
+            RunLoader._CONVERSATION_ID_COLUMN,
+            RunLoader._TURN_INDEX_COLUMN,
+            RunLoader._WORKER_ID_COLUMN,
+        ):
+            if opt_col in columns:
+                select += f', {opt_col}'
         has_first_type = RunLoader._FIRST_OUTPUT_TYPE_COLUMN in columns
         if has_first_type:
             select += f', {RunLoader._FIRST_OUTPUT_TYPE_COLUMN}'
         elif include_response_messages and RunLoader._RESPONSE_MESSAGES_COLUMN in columns:
             select += f', {RunLoader._RESPONSE_MESSAGES_COLUMN}'
+        if (
+            include_request_fallback
+            and RunLoader._TRACE_ID_COLUMN not in columns
+            and RunLoader._REQUEST_COLUMN in columns
+        ):
+            select += f', {RunLoader._REQUEST_COLUMN}'
         return f'{select} FROM result'
 
     @staticmethod
@@ -242,6 +351,7 @@ class RunLoader:
         run_dir: str,
         *,
         include_first_output_type: bool = False,
+        include_trace_metadata: bool = False,
     ) -> List[RequestRecord]:
         """Return every request of a run in the order they were sent.
 
@@ -253,18 +363,34 @@ class RunLoader:
             return []
 
         records: List[RequestRecord] = []
+        raw_requests: List[Any] = []
+        need_legacy_trace = False
         try:
             with sqlite3.connect(db_path) as conn:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.cursor()
+                columns = {row[1] for row in cursor.execute('PRAGMA table_info(result)')}
+                need_legacy_trace = (
+                    include_trace_metadata
+                    and RunLoader._TRACE_ID_COLUMN not in columns
+                    and RunLoader._REQUEST_COLUMN in columns
+                )
                 select = RunLoader._result_columns(
-                    cursor, include_response_messages=include_first_output_type
+                    cursor,
+                    include_response_messages=include_first_output_type,
+                    include_request_fallback=need_legacy_trace,
                 ).replace('SELECT ', 'SELECT rowid, ', 1)
                 cursor.execute(f'{select} ORDER BY start_time, rowid')
                 for row in cursor.fetchall():
-                    records.append(RunLoader._row_to_record(dict(row)))
+                    d = dict(row)
+                    records.append(RunLoader._row_to_record(d))
+                    if need_legacy_trace:
+                        raw_requests.append(d.get(RunLoader._REQUEST_COLUMN))
         except Exception as exc:
             logger.warning(f'Failed to read DB {db_path}: {exc}')
+
+        if need_legacy_trace and records:
+            _assign_legacy_trace_metadata(records, raw_requests)
 
         return records
 
@@ -356,6 +482,7 @@ class RunLoader:
         run_dir: str,
         *,
         status: Optional[str] = None,
+        trace_id: Optional[str] = None,
         offset: int = 0,
         limit: int = 50,
     ) -> Tuple[List[RequestRecord], int]:
@@ -364,28 +491,73 @@ class RunLoader:
         Uses SQL ``LIMIT``/``OFFSET`` (ordered by ``rowid``) and a ``COUNT(*)`` so
         only the requested page is read into memory instead of the whole table.
         *status* may be ``'success'``, ``'failed'`` or ``None`` (no filter).
+        *trace_id* narrows rows to a single trace (using SQL when ``trace_id`` is
+        stored as a column, or falling back to inferred trace metadata on legacy DBs).
         """
         db_path = os.path.join(run_dir, 'benchmark_data.db')
         if not os.path.exists(db_path):
             return [], 0
 
-        where = RunLoader._status_filter(status)
-        records: List[RequestRecord] = []
-        total = 0
         try:
             with sqlite3.connect(db_path) as conn:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.cursor()
-                cursor.execute(f'SELECT COUNT(*) FROM result{where}')
+                columns = {row[1] for row in cursor.execute('PRAGMA table_info(result)')}
+                has_trace_col = RunLoader._TRACE_ID_COLUMN in columns
+
+                if trace_id and not has_trace_col:
+                    all_records = RunLoader.load_requests_in_sent_order(run_dir, include_trace_metadata=True)
+                    filtered = [
+                        r
+                        for r in all_records
+                        if r.trace_id == trace_id
+                        and (status != 'success' or r.success)
+                        and (status != 'failed' or not r.success)
+                    ]
+                    filtered.sort(key=lambda r: r.rowid or 0)
+                    return filtered[offset : offset + limit], len(filtered)
+
+                clauses: List[str] = []
+                params: List[Any] = []
+                if status == 'success':
+                    clauses.append('success = 1')
+                elif status == 'failed':
+                    clauses.append('success = 0')
+                if trace_id and has_trace_col:
+                    clauses.append(f'{RunLoader._TRACE_ID_COLUMN} = ?')
+                    params.append(trace_id)
+                where = f" WHERE {' AND '.join(clauses)}" if clauses else ''
+
+                cursor.execute(f'SELECT COUNT(*) FROM result{where}', params)
                 count_row = cursor.fetchone()
                 total = int(count_row[0]) if count_row else 0
-                select = RunLoader._result_columns(cursor).replace('SELECT ', 'SELECT rowid, ', 1)
-                cursor.execute(f'{select}{where} ORDER BY rowid LIMIT ? OFFSET ?', (limit, offset))
+                need_legacy_trace = (not has_trace_col) and (RunLoader._REQUEST_COLUMN in columns)
+                select = RunLoader._result_columns(
+                    cursor,
+                    include_request_fallback=need_legacy_trace,
+                ).replace('SELECT ', 'SELECT rowid, ', 1)
+                cursor.execute(f'{select}{where} ORDER BY rowid LIMIT ? OFFSET ?', [*params, limit, offset])
+                records: List[RequestRecord] = []
+                raw_requests: List[Any] = []
                 for row in cursor.fetchall():
-                    records.append(RunLoader._row_to_record(dict(row)))
+                    d = dict(row)
+                    records.append(RunLoader._row_to_record(d))
+                    if need_legacy_trace:
+                        raw_requests.append(d.get(RunLoader._REQUEST_COLUMN))
         except Exception as exc:
             logger.warning(f'Failed to query DB {db_path}: {exc}')
             return [], 0
+
+        if need_legacy_trace and records:
+            # For paged legacy queries, extract conversation_id / turn_index from rid directly.
+            for rec, raw in zip(records, raw_requests):
+                conv_id, rid_turn, msg_step = _parse_legacy_request_hint(raw)
+                if conv_id is not None:
+                    rec.conversation_id = conv_id
+                    rec.trace_id = conv_id
+                    rec.turn_index = rid_turn if rid_turn is not None else (msg_step if msg_step > 0 else None)
+                elif msg_step > 1:
+                    rec.turn_index = msg_step
 
         return records, total
 

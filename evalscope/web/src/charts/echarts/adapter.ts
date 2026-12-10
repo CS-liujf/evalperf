@@ -116,9 +116,18 @@ function tooltipOf(spec: ChartSpec, series: Series[]): (items: TooltipItem | Too
     })
     // Each line is a block of its own, so that one series is shown per line, and
     // the lines are set apart: with the dots before them they would run together.
-    const extra = list[0] ? (spec.x.pointDetails?.[list[0].dataIndex] ?? []) : []
+    const extra =
+      typeof position === 'number' && spec.x.pointDetailsByX
+        ? (spec.x.pointDetailsByX[position] ?? [])
+        : list[0]
+          ? (spec.x.pointDetails?.[list[0].dataIndex] ?? [])
+          : []
+    const heading =
+      continuous && typeof position === 'number' && spec.x.unit
+        ? `${spec.x.label}: ${formatX(spec.x, position)}`
+        : `${spec.x.label}: ${position}`
     return [
-      `<div ${LINE_STYLE}>${spec.x.label}: ${position}</div>`,
+      `<div ${LINE_STYLE}>${heading}</div>`,
       ...lines.map((line) => `<div ${LINE_STYLE}>${line}</div>`),
       ...extra.map(formatDetail),
     ].join('')
@@ -214,6 +223,7 @@ function drawn(
     smooth: false,
     // A missing value leaves a gap in the line.
     connectNulls: false,
+    ...(description.step ? { step: description.step } : {}),
     showSymbol: description.markers !== false,
     // The fill under an area is light, so that the grid lines stay visible through it.
     ...(description.kind === 'area' ? { areaStyle: { opacity: 0.15 } } : {}),
@@ -344,6 +354,7 @@ export function toECharts(spec: ChartSpec, height: number, theme: ChartTheme): E
     // not shown: they neither stretch the panel's axes nor leave anything on them.
     let tooltipAxis: number | undefined
 
+    let attachedMarkLines = false
     for (const description of panel.series) {
       numbered.push(description)
       if (description.tooltipOnly) {
@@ -358,7 +369,30 @@ export function toECharts(spec: ChartSpec, height: number, theme: ChartTheme): E
       if (description.hidden) legendSelected[description.name] = false
       // A series on the right goes to the panel's second axis when it has one.
       const yAxisIndex = (description.side ?? 'left') === 'right' && rightIndex !== undefined ? rightIndex : leftIndex
-      series.push(drawn(description, continuous, { xAxisIndex: index, yAxisIndex }, theme))
+      const item = drawn(description, continuous, { xAxisIndex: index, yAxisIndex }, theme)
+      if (!attachedMarkLines && continuous && spec.x.markLines?.length) {
+        attachedMarkLines = true
+        const lineColor = theme === 'dark' ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.22)'
+        const labelColor = theme === 'dark' ? 'rgba(255,255,255,0.65)' : 'rgba(15,23,42,0.62)'
+        item.markLine = {
+          silent: true,
+          symbol: ['none', 'none'],
+          animation: false,
+          lineStyle: { type: 'dashed', width: 1, color: lineColor },
+          label: {
+            show: index === 0,
+            position: 'insideEndTop',
+            fontSize: 10,
+            color: labelColor,
+            distance: 4,
+          },
+          data: spec.x.markLines.map((mark) => ({
+            xAxis: mark.x,
+            ...(mark.label ? { label: { formatter: mark.label } } : { label: { show: false } }),
+          })),
+        }
+      }
+      series.push(item)
     }
   })
 

@@ -425,6 +425,7 @@ def query_request_page(
     status: Optional[str],
     page: int,
     page_size: int,
+    trace_id: Optional[str] = None,
 ) -> dict:
     """Return a paginated page of per-request records for one run (DB-backed)."""
     from evalscope.perf.utils.report.perf_data import RunLoader
@@ -439,31 +440,45 @@ def query_request_page(
         raise PerfArchiveError(f'Run not found: {run_name}', 404)
 
     status = status if status in ('success', 'failed') else None
+    trace_id = trace_id.strip() if isinstance(trace_id, str) and trace_id.strip() else None
     page = max(1, page)
     page_size = max(1, min(500, page_size))
     offset = (page - 1) * page_size
 
-    records, total = RunLoader.query_requests(sub_dir, status=status, offset=offset, limit=page_size)
+    records, total = RunLoader.query_requests(
+        sub_dir, status=status, trace_id=trace_id, offset=offset, limit=page_size
+    )
     # Unfiltered row count drives has_db; avoid an extra query when unfiltered.
-    db_total = RunLoader.count_requests(sub_dir) if status else total
+    db_total = RunLoader.count_requests(sub_dir) if (status or trace_id) else total
     # The cache column is shown only when the run has cached-token data. Decided for
     # the whole run, not per page, so the table's columns stay stable while paging.
     show_cache = RunLoader.has_cached_tokens(sub_dir)
+    # Show Trace/Turn columns when filtering a trace or when the page carries multiple traces.
+    distinct_traces = {r.trace_id for r in records if r.trace_id}
+    show_trace_cols = bool(trace_id) or len(distinct_traces) > 1
 
-    columns = ['#', 'Latency(s)', 'TTFT(ms)', 'TPOT(ms)', 'Prompt']
+    columns = ['#']
+    if show_trace_cols:
+        columns += ['Trace', 'Turn']
+    columns += ['Latency(s)', 'TTFT(ms)', 'TPOT(ms)', 'Prompt']
     if show_cache:
         columns.append('Cache hit')
     columns += ['Completion', 'Success']
 
     rows = []
     for i, r in enumerate(records):
-        row = {
-            '#': offset + i + 1,
-            'Latency(s)': round(r.latency, 3),
-            'TTFT(ms)': round(r.first_chunk_latency, 1) if r.first_chunk_latency is not None else None,
-            'TPOT(ms)': round(r.time_per_output_token, 1) if r.time_per_output_token is not None else None,
-            'Prompt': r.prompt_tokens,
-        }
+        row: dict = {'#': offset + i + 1}
+        if show_trace_cols:
+            row['Trace'] = r.conversation_id or r.trace_id or '—'
+            row['Turn'] = r.turn_index
+        row.update(
+            {
+                'Latency(s)': round(r.latency, 3),
+                'TTFT(ms)': round(r.first_chunk_latency, 1) if r.first_chunk_latency is not None else None,
+                'TPOT(ms)': round(r.time_per_output_token, 1) if r.time_per_output_token is not None else None,
+                'Prompt': r.prompt_tokens,
+            }
+        )
         if show_cache:
             # "cached (rate)". A server that reported nothing for this request
             # yields None rather than a misleading 0%.
@@ -598,6 +613,80 @@ def query_request_repro(root: str, rel_path: str, run_name: str, row_id: int) ->
     }
 
 
+def _load_json_rows(sub_dir: str, filename: str) -> Optional[List[dict]]:
+    path = os.path.join(sub_dir, filename)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except Exception:
+        return None
+    rows = data.get('rows') if isinstance(data, dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else None
+
+
+def _build_trace_items(requests: List[dict]) -> List[dict]:
+    """Aggregate per-trace summary rows from sent-ordered request metric dicts."""
+    grouped: dict = {}
+    for req in requests:
+        tid = req.get('trace_id')
+        if not tid:
+            continue
+        grouped.setdefault(tid, []).append(req)
+
+    items: List[dict] = []
+    for tid, group in grouped.items():
+        starts = [r['start_offset_s'] for r in group if r.get('start_offset_s') is not None]
+        ends = [r['completed_offset_s'] for r in group if r.get('completed_offset_s') is not None]
+        start_s = min(starts) if starts else 0.0
+        end_s = max(ends) if ends else start_s
+        ttfts = [r['ttft_ms'] for r in group if r.get('ttft_ms') is not None]
+        tpots = [r['tpot_ms'] for r in group if r.get('tpot_ms') is not None and r['tpot_ms'] > 0]
+        total_prompt = sum(int(r.get('prompt_tokens') or 0) for r in group)
+        total_completion = sum(int(r.get('completion_tokens') or 0) for r in group)
+        cached_vals = [int(r['cached_tokens']) for r in group if r.get('cached_tokens') is not None]
+        total_cached = sum(cached_vals) if cached_vals else None
+        cache_hit_rate = (
+            round(total_cached / total_prompt * 100.0, 2)
+            if (total_cached is not None and total_prompt > 0)
+            else None
+        )
+        first_req = min(group, key=lambda r: (r.get('turn_index') or 0, r['index']))
+        conv_id = next((r.get('conversation_id') for r in group if r.get('conversation_id')), None)
+        worker_id = next((r.get('worker_id') for r in group if r.get('worker_id') is not None), None)
+        success_count = sum(1 for r in group if r.get('success'))
+        item: dict = {
+            'trace_id': tid,
+            'turn_count': len(group),
+            'success_count': success_count,
+            'failed_count': len(group) - success_count,
+            'start_offset_s': round(start_s, 3),
+            'completed_offset_s': round(end_s, 3),
+            'trace_latency_s': round(max(0.0, end_s - start_s), 3),
+            'total_prompt_tokens': total_prompt,
+            'total_completion_tokens': total_completion,
+            'first_request_index': group[0]['index'],
+            'last_request_index': group[-1]['index'],
+        }
+        if conv_id is not None:
+            item['conversation_id'] = conv_id
+        if worker_id is not None:
+            item['worker_id'] = worker_id
+        if first_req.get('ttft_ms') is not None:
+            item['first_turn_ttft_ms'] = round(first_req['ttft_ms'], 1)
+        if ttfts:
+            item['avg_ttft_ms'] = round(sum(ttfts) / len(ttfts), 1)
+        if tpots:
+            item['avg_tpot_ms'] = round(sum(tpots) / len(tpots), 1)
+        if total_cached is not None:
+            item['total_cached_tokens'] = total_cached
+        if cache_hit_rate is not None:
+            item['cache_hit_rate'] = cache_hit_rate
+        items.append(item)
+    return items
+
+
 def list_request_metrics(root: str, rel_path: str, run_name: str) -> dict:
     """Return the timings and token counts of every request of one run, in sent order.
 
@@ -609,39 +698,73 @@ def list_request_metrics(root: str, rel_path: str, run_name: str) -> dict:
     run_dir = resolve_run_dir(root, rel_path)
     if run_dir is None:
         raise PerfArchiveError('Invalid path', 400)
-    if not (_PARALLEL_RE.match(run_name) or _RATE_RE.match(run_name)):
+    m_parallel = _PARALLEL_RE.match(run_name)
+    m_rate = _RATE_RE.match(run_name)
+    if not (m_parallel or m_rate):
         raise PerfArchiveError(f'Run not found: {run_name}', 404)
     sub_dir = os.path.join(run_dir, run_name)
     if not os.path.isdir(sub_dir):
         raise PerfArchiveError(f'Run not found: {run_name}', 404)
 
+    raw_records = RunLoader.load_requests_in_sent_order(
+        sub_dir, include_first_output_type=True, include_trace_metadata=True
+    )
+    positive_starts = [r.start_time for r in raw_records if r.start_time > 0]
+    wall_start = min(positive_starts) if positive_starts else None
+
     requests = []
-    for position, r in enumerate(RunLoader.load_requests_in_sent_order(sub_dir, include_first_output_type=True)):
+    for position, r in enumerate(raw_records):
         itl = r.inter_token_latencies
         sse_chunks = (len(itl) + 1) if itl else (1 if (r.is_stream and r.first_chunk_latency is not None) else None)
-        requests.append(
-            {
-                'index': position,
-                'row_id': r.rowid,
-                'latency_s': r.latency,
-                'ttft_ms': r.first_chunk_latency,
-                'tpot_ms': r.time_per_output_token,
-                'avg_itl_ms': (sum(itl) / len(itl)) if itl else None,
-                'median_itl_ms': statistics.median(itl) if itl else None,
-                'sse_chunks': sse_chunks,
-                'first_output_type': r.first_output_type,
-                'prompt_tokens': r.prompt_tokens,
-                'completion_tokens': r.completion_tokens,
-                # None when the server did not report it; never defaulted to 0.
-                'cached_tokens': r.cached_tokens,
-                'success': r.success,
-            }
-        )
-    return {
+        entry: dict = {
+            'index': position,
+            'row_id': r.rowid,
+            'latency_s': r.latency,
+            'ttft_ms': r.first_chunk_latency,
+            'tpot_ms': r.time_per_output_token,
+            'avg_itl_ms': (sum(itl) / len(itl)) if itl else None,
+            'median_itl_ms': statistics.median(itl) if itl else None,
+            'sse_chunks': sse_chunks,
+            'first_output_type': r.first_output_type,
+            'prompt_tokens': r.prompt_tokens,
+            'completion_tokens': r.completion_tokens,
+            # None when the server did not report it; never defaulted to 0.
+            'cached_tokens': r.cached_tokens,
+            'success': r.success,
+        }
+        if wall_start is not None and r.start_time > 0:
+            entry['start_offset_s'] = round(max(0.0, r.start_time - wall_start), 4)
+            if r.completed_time > 0:
+                entry['completed_offset_s'] = round(max(0.0, r.completed_time - wall_start), 4)
+            elif r.latency > 0:
+                entry['completed_offset_s'] = round(max(0.0, r.start_time - wall_start + r.latency), 4)
+        if r.trace_id is not None:
+            entry['trace_id'] = r.trace_id
+        if r.conversation_id is not None:
+            entry['conversation_id'] = r.conversation_id
+        if r.turn_index is not None:
+            entry['turn_index'] = r.turn_index
+        if r.worker_id is not None:
+            entry['worker_id'] = r.worker_id
+        requests.append(entry)
+
+    result: dict = {
         'run': run_name,
         'requests': requests,
         'has_cached_tokens': any(r['cached_tokens'] is not None for r in requests),
     }
+    if m_parallel:
+        result['parallel'] = int(m_parallel.group(1))
+    traces = _build_trace_items(requests)
+    if traces:
+        result['traces'] = traces
+    trace_summary = _load_json_rows(sub_dir, 'trace_summary.json')
+    if trace_summary:
+        result['trace_summary'] = trace_summary
+    workload_throughput = _load_json_rows(sub_dir, 'workload_throughput.json')
+    if workload_throughput:
+        result['workload_throughput'] = workload_throughput
+    return result
 
 
 def load_inline_accuracy(root: str, rel_path: str, run_name: str) -> dict:

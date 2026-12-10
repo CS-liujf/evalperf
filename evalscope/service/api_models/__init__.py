@@ -40,6 +40,9 @@ from .perf import (
     PerfRunItem,
     PerfRunsListResponse,
     PerfRunSummary,
+    PerfTraceItem,
+    PerfTraceSummaryRow,
+    PerfWorkloadThroughputRow,
 )
 from .reports import (
     AnalysisResponse,
@@ -106,6 +109,9 @@ class WebApiContracts(BaseModel):
     perf_request_conversation_response: PerfRequestConversationResponse
     perf_request_repro_response: PerfRequestReproResponse
     perf_request_metrics: PerfRequestMetrics
+    perf_trace_item: PerfTraceItem
+    perf_trace_summary_row: PerfTraceSummaryRow
+    perf_workload_throughput_row: PerfWorkloadThroughputRow
     perf_request_metrics_response: PerfRequestMetricsResponse
     perf_inline_accuracy_turns: PerfInlineAccuracyTurns
     perf_inline_accuracy_domain: PerfInlineAccuracyDomain
@@ -164,6 +170,9 @@ __all__ = [
     'PerfRequestReproResponse',
     'PerfRequestsResponse',
     'PerfRunsListResponse',
+    'PerfTraceItem',
+    'PerfTraceSummaryRow',
+    'PerfWorkloadThroughputRow',
     'PredictionsResponse',
     'ProgressResponse',
     'TaskStatusResponse',

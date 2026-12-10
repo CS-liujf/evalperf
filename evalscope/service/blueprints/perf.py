@@ -558,6 +558,7 @@ def get_perf_requests():
             request.args.get('status'),
             request.args.get('page', 1, type=int),
             request.args.get('page_size', 50, type=int),
+            trace_id=request.args.get('trace_id'),
         )
         return json_response(PerfRequestsResponse, result)
     except PerfArchiveError as e:

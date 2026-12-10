@@ -10,6 +10,8 @@ import {
   NEmpty,
   NFlex,
   NPagination,
+  NRadioButton,
+  NRadioGroup,
   NSelect,
   NSpin,
   NStatistic,
@@ -29,13 +31,14 @@ import type {
 } from '../../api/generated/contracts'
 import ChartCard from '../../charts/ChartCard.vue'
 import DataGrid from '../../components/DataGrid.vue'
-import PerfChart from '../../components/PerfChart.vue'
 import RequestConversation from '../../components/RequestConversation.vue'
 import { percentileCharts as describePercentileCharts } from '../../domain/perf/percentileCharts'
 import { resolveProvider } from '../../domain/perf/providerResolution'
 import { requestCharts as describeRequestCharts } from '../../domain/perf/requestCharts'
+import { sweepCharts as describeSweepCharts } from '../../domain/perf/sweepCharts'
 import { rootPath } from '../../state'
 import InlineAccuracyCard from './InlineAccuracyCard.vue'
+import TracesOverviewCard from './TracesOverviewCard.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -53,17 +56,55 @@ const requests = ref<PerfRequestsResponse>()
 const status = ref('all')
 const page = ref(1)
 const pageSize = ref(50)
+const selectedTraceId = ref<string | null>(null)
+const allViewMode = ref<'auto' | 'overview' | 'sequence'>('auto')
 let detailController: AbortController | undefined
 let requestController: AbortController | undefined
 const run = computed(() => runs.value.find((r) => r.dir_name === selected.value))
-// Identity fields shown in the header descriptions block.
-const IDENTITY_KEYS = ['Model Name', 'Provider', 'Protocol', 'Endpoint', 'API URL', 'API Host']
+// Fields already shown in the top report header card (or page title).
+const HEADER_BASIC_KEYS = new Set([
+  'Alias',
+  'Model',
+  'Model Name',
+  'Provider',
+  'Protocol',
+  'Endpoint',
+  'API URL',
+  'API Host',
+  'API Type',
+  'Dataset',
+  'Total Requests',
+])
+const HEADER_CONFIG_KEYS = new Set(['api', 'dataset'])
+const CONFIG_LABELS: Record<string, string> = {
+  parallel: 'Parallel',
+  number: 'Number',
+  rate: 'Request Rate',
+  max_tokens: 'Max Tokens',
+  min_tokens: 'Min Tokens',
+  max_prompt_length: 'Max Prompt Length',
+  min_prompt_length: 'Min Prompt Length',
+}
 const identity = computed(() => resolveProvider(detail.value ?? {}))
 const endpoint = computed(() => readEndpoint(detail.value?.basic_info))
-// Overview card shows the remaining basic_info entries only (no duplication with the header).
-const overviewBasicInfo = computed(() =>
-  Object.entries(detail.value?.basic_info || {}).filter(([key]) => !IDENTITY_KEYS.includes(key)),
-)
+// Merge basic_info and configuration into one deduplicated Overview card.
+const overviewBasicInfo = computed<Array<[string, string]>>(() => {
+  const entries: Array<[string, string]> = []
+  for (const [key, value] of Object.entries(detail.value?.basic_info || {})) {
+    if (!HEADER_BASIC_KEYS.has(key)) entries.push([key, value])
+  }
+  for (const [key, rawValue] of Object.entries(detail.value?.configuration || {})) {
+    if (HEADER_CONFIG_KEYS.has(key)) continue
+    const label = CONFIG_LABELS[key] ?? key
+    let value = String(rawValue)
+    if (key === 'rate') {
+      const parts = value.split(',').map((s) => s.trim())
+      if (parts.length > 0 && parts.every((p) => Number(p) === -1)) value = 'Closed loop'
+    }
+    entries.push([label, value])
+  }
+  return entries
+})
 const inputOnly = computed(
   () => detail.value?.is_embedding || ['systemone', 'autotrust'].includes(detail.value?.api_type || ''),
 )
@@ -95,11 +136,26 @@ const requestRows = computed(() => (requests.value?.rows || []).map((row) => ({ 
 function expandRequest(row: Record<string, unknown>) {
   return h(RequestConversation, { root: root.value, path: path.value, run: selected.value, rowId: Number(row._rowid) })
 }
-const summaryColumns = computed(() => detail.value?.summary_columns.map((c) => c.label) || [])
+const SUMMARY_COLUMN_LABELS: Record<string, string> = {
+  concurrency: 'Parallel',
+  request_rate: 'Req. rate',
+}
+function summaryColumnLabel(col: { key: string; label: string }): string {
+  return SUMMARY_COLUMN_LABELS[col.key] ?? col.label
+}
+const summaryColumns = computed(() => detail.value?.summary_columns.map(summaryColumnLabel) || [])
 const summaryRows = computed(
   () =>
     detail.value?.summary_rows.map((row) =>
-      Object.fromEntries(detail.value!.summary_columns.map((c) => [c.label, row.values[c.key]])),
+      Object.fromEntries(
+        detail.value!.summary_columns.map((c) => {
+          const raw = row.values[c.key]
+          if (c.key === 'request_rate' && (raw === null || raw === undefined || Number(raw) === -1)) {
+            return [summaryColumnLabel(c), 'Closed loop']
+          }
+          return [summaryColumnLabel(c), raw]
+        }),
+      ),
     ) || [],
 )
 // The request charts are drawn on the page from every request of the run; the table is paged.
@@ -111,10 +167,35 @@ const inlineAccuracy = ref<PerfInlineAccuracyResponse>()
 const inlineAccuracyError = ref('')
 const loadingInlineAccuracy = ref(false)
 let inlineAccuracyController: AbortController | undefined
+const traces = computed(() => metrics.value?.traces ?? [])
+const hasMultipleTraces = computed(() => traces.value.length > 1)
+const effectiveParallel = computed(() => metrics.value?.parallel ?? run.value?.parallel ?? 1)
+const showSequentialViewToggle = computed(
+  () => hasMultipleTraces.value && !selectedTraceId.value && effectiveParallel.value <= 1,
+)
+const effectiveAllMode = computed<'overview' | 'sequence'>(() => {
+  if (allViewMode.value !== 'auto') return allViewMode.value
+  return effectiveParallel.value > 1 || traces.value.length > 5 ? 'overview' : 'sequence'
+})
+const traceOptions = computed(() => [
+  { label: `All traces (${traces.value.length})`, value: '__all__' },
+  ...traces.value.map((t, idx) => ({
+    label: `#${idx + 1} ${t.conversation_id || t.trace_id} · ${t.turn_count} turns · ${format(t.trace_latency_s, 1)}s`,
+    value: t.trace_id,
+  })),
+])
+const traceSelectValue = computed(() => selectedTraceId.value ?? '__all__')
+function changeTrace(value: string) {
+  selectedTraceId.value = value === '__all__' ? null : value
+}
 const requestCharts = computed(() =>
   describeRequestCharts(metrics.value?.requests, {
     inputOnly: inputOnly.value,
     hasCachedTokens: metrics.value?.has_cached_tokens ?? false,
+    parallel: effectiveParallel.value,
+    traces: traces.value,
+    selectedTraceId: selectedTraceId.value,
+    allViewMode: allViewMode.value,
   }),
 )
 const percentileCharts = computed(() => describePercentileCharts(percentileRows.value, inputOnly.value))
@@ -167,18 +248,7 @@ async function loadInlineAccuracy() {
     if (!current.signal.aborted) loadingInlineAccuracy.value = false
   }
 }
-const sweepCharts = computed(() => [
-  { id: 'latency', title: 'Latency' },
-  { id: 'rps', title: 'Request throughput' },
-  { id: 'throughput', title: 'Token throughput' },
-  { id: 'success', title: 'Success rate' },
-  ...(!inputOnly.value
-    ? [
-        { id: 'ttft', title: 'TTFT' },
-        { id: 'tpot', title: 'TPOT' },
-      ]
-    : []),
-])
+const sweepCharts = computed(() => describeSweepCharts(detail.value?.summary_rows ?? [], inputOnly.value))
 async function load() {
   detailController?.abort()
   requestController?.abort()
@@ -231,6 +301,7 @@ async function loadRequests() {
         path: path.value,
         run: selected.value,
         status: status.value === 'all' ? undefined : status.value,
+        trace_id: selectedTraceId.value || undefined,
         page: page.value,
         page_size: pageSize.value,
       },
@@ -255,6 +326,8 @@ watch(
 watch(selected, () => {
   page.value = 1
   status.value = 'all'
+  selectedTraceId.value = null
+  allViewMode.value = 'auto'
   requests.value = undefined
   metrics.value = undefined
   inlineAccuracy.value = undefined
@@ -262,6 +335,10 @@ watch(selected, () => {
   void loadRequests()
   void loadMetrics()
   void loadInlineAccuracy()
+})
+watch(selectedTraceId, () => {
+  page.value = 1
+  void loadRequests()
 })
 watch([page, status, pageSize], () => {
   void loadRequests()
@@ -308,31 +385,36 @@ onBeforeUnmount(() => {
           <n-descriptions-item label="API">{{ detail.api_type }}</n-descriptions-item>
           <n-descriptions-item label="Runs">{{ detail.num_runs }}</n-descriptions-item>
           <n-descriptions-item label="Requests">{{ format(detail.total_requests, 0) }}</n-descriptions-item>
+          <n-descriptions-item v-for="[key, value] in overviewBasicInfo" :key="key" :label="key">{{
+            value
+          }}</n-descriptions-item>
         </n-descriptions>
       </n-card>
       <n-tabs v-model:value="tab" type="line" animated>
         <n-tab-pane name="overview" tab="Overview" display-directive="if">
-          <n-card v-if="overviewBasicInfo.length" title="Basic information" :bordered="false"
-            class="section"><n-descriptions label-placement="left" bordered :column="3"><n-descriptions-item
-                v-for="[key, value] in overviewBasicInfo" :key="key" :label="key">{{ value
-                }}</n-descriptions-item></n-descriptions></n-card>
-          <n-card title="Summary" :bordered="false" class="section"><template #header-extra><n-button size="small"
-                quaternary type="info" @click="exportSummary">Download CSV</n-button></template><data-grid
-              :exportable="false" ref="summaryTable" name="summary" :columns="summaryColumns"
-              :rows="summaryRows" /></n-card>
-          <n-card v-if="detail.configuration" title="Configuration" :bordered="false" class="section"><n-descriptions
-              label-placement="left" size="small" bordered :column="4"><n-descriptions-item
-                v-for="(value, key) in detail.configuration" :key="key" :label="String(key)">{{ value
-              }}</n-descriptions-item></n-descriptions></n-card>
-          <n-card v-if="detail.recommendations.length" title="Recommendations" :bordered="false">
-            <ul>
-              <li v-for="item in detail.recommendations" :key="item">{{ item }}</li>
-            </ul>
+          <n-card title="Summary" :bordered="false" class="section">
+            <template #header-extra>
+              <n-button size="small" quaternary type="info" @click="exportSummary">Download CSV</n-button>
+            </template>
+            <n-collapse :default-expanded-names="detail.num_runs > 1 ? ['summary_table', 'summary_charts'] : ['summary_table']">
+              <n-collapse-item name="summary_table" title="Table">
+                <data-grid :exportable="false" ref="summaryTable" name="summary" :columns="summaryColumns" :rows="summaryRows" />
+              </n-collapse-item>
+              <n-collapse-item v-if="detail.num_runs > 1" name="summary_charts" title="Charts">
+                <div class="charts-grid">
+                  <chart-card
+                    v-for="chart in sweepCharts"
+                    :key="chart.id"
+                    :title="chart.title"
+                    :spec="chart.spec"
+                    :uid="chart.id"
+                    :columns="summaryColumns"
+                    :rows="summaryRows"
+                  />
+                </div>
+              </n-collapse-item>
+            </n-collapse>
           </n-card>
-        </n-tab-pane>
-        <n-tab-pane v-if="detail.num_runs > 1" name="charts" tab="Charts" display-directive="if">
-          <div class="charts-grid"><perf-chart v-for="chart in sweepCharts" :key="chart.id" :root="root" :path="path"
-              :chart="chart.id" :title="chart.title" :columns="summaryColumns" :rows="summaryRows" /></div>
         </n-tab-pane>
         <n-tab-pane name="runs" tab="Runs" display-directive="if">
           <n-card :bordered="false" class="section">
@@ -359,19 +441,51 @@ onBeforeUnmount(() => {
                 </n-collapse-item>
               </n-collapse>
             </n-card>
+            <traces-overview-card
+              v-if="hasMultipleTraces"
+              class="section"
+              :traces="traces"
+              :parallel="effectiveParallel"
+              :selected-trace-id="selectedTraceId"
+              :trace-summary="metrics?.trace_summary"
+              :workload-throughput="metrics?.workload_throughput"
+              :inline-accuracy="inlineAccuracy"
+              @update:selected-trace-id="selectedTraceId = $event"
+            />
             <n-card title="Requests" :bordered="false">
+              <template v-if="hasMultipleTraces" #header-extra>
+                <n-flex align="center" :size="10" :wrap="true">
+                  <n-radio-group
+                    v-if="showSequentialViewToggle"
+                    :value="effectiveAllMode"
+                    size="small"
+                    @update:value="allViewMode = $event"
+                  >
+                    <n-radio-button value="sequence">Sequence</n-radio-button>
+                    <n-radio-button value="overview">Overview</n-radio-button>
+                  </n-radio-group>
+                  <n-select
+                    :value="traceSelectValue"
+                    :options="traceOptions"
+                    size="small"
+                    filterable
+                    style="min-width: 240px; max-width: 380px"
+                    @update:value="changeTrace"
+                  />
+                </n-flex>
+              </template>
               <template v-if="run.has_requests">
                 <n-collapse :default-expanded-names="['request_charts', 'requests_table']">
                   <n-collapse-item name="request_charts" title="Charts">
-                    <div class="charts-grid"><chart-card v-for="chart in requestCharts" :key="chart.id" :title="chart.title"
-                        :class="{ 'wide-chart': chart.wide }" :spec="chart.spec" :note="chart.note" :uid="chart.id"
+                    <div class="charts-grid"><chart-card v-for="chart in requestCharts" :key="`${selectedTraceId ?? 'all'}-${chart.id}`" :title="chart.title"
+                        :class="{ 'wide-chart': chart.wide }" :spec="chart.spec" :note="chart.note" :uid="`${selectedTraceId ?? 'all'}-${chart.id}`"
                         :loading="loadingMetrics" :error="metricsError" :columns="requestColumns" :rows="requestRows"
                         @retry="loadMetrics" /></div>
                   </n-collapse-item>
                   <n-collapse-item name="requests_table" title="Table">
                     <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="section"><n-select :value="status" @update:value="changeStatus" style="width:180px"
                         :options="[{ label: 'All requests', value: 'all' }, { label: 'Success', value: 'success' }, { label: 'Failed', value: 'failed' }]" /><span
-                        class="muted">{{ requests?.total || 0 }} matching requests · Charts show the complete run</span><n-button size="small"
+                        class="muted">{{ requests?.total || 0 }} matching requests · {{ selectedTraceId ? 'Filtered to selected trace' : 'Charts show the complete run' }}</span><n-button size="small"
                         quaternary type="info" @click="exportRequests">Download CSV</n-button>
                     </n-flex>
                     <n-alert v-if="requestError" type="error" class="section">{{ requestError }} <n-button

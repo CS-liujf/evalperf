@@ -2500,8 +2500,30 @@
             }
           ]
         },
+        "completed_offset_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "completion_tokens": {
           "type": "integer"
+        },
+        "conversation_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "first_output_type": {
           "anyOf": [
@@ -2568,6 +2590,17 @@
           ],
           "default": null
         },
+        "start_offset_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "success": {
           "type": "boolean"
         },
@@ -2581,6 +2614,17 @@
             }
           ]
         },
+        "trace_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "ttft_ms": {
           "anyOf": [
             {
@@ -2590,6 +2634,28 @@
               "type": "null"
             }
           ]
+        },
+        "turn_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "worker_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2612,6 +2678,17 @@
         "has_cached_tokens": {
           "type": "boolean"
         },
+        "parallel": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "requests": {
           "items": {
             "$ref": "#/$defs/PerfRequestMetrics"
@@ -2620,6 +2697,48 @@
         },
         "run": {
           "type": "string"
+        },
+        "trace_summary": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PerfTraceSummaryRow"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "traces": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PerfTraceItem"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "workload_throughput": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PerfWorkloadThroughputRow"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -3011,6 +3130,272 @@
       "required": [
         "values",
         "sample_counts"
+      ],
+      "type": "object"
+    },
+    "PerfTraceItem": {
+      "additionalProperties": false,
+      "description": "Aggregated summary of one multi-turn conversation trace within a run.",
+      "properties": {
+        "avg_tpot_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "avg_ttft_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cache_hit_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "completed_offset_s": {
+          "type": "number"
+        },
+        "conversation_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "failed_count": {
+          "type": "integer"
+        },
+        "first_request_index": {
+          "type": "integer"
+        },
+        "first_turn_ttft_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "last_request_index": {
+          "type": "integer"
+        },
+        "start_offset_s": {
+          "type": "number"
+        },
+        "success_count": {
+          "type": "integer"
+        },
+        "total_cached_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "total_completion_tokens": {
+          "type": "integer"
+        },
+        "total_prompt_tokens": {
+          "type": "integer"
+        },
+        "trace_id": {
+          "type": "string"
+        },
+        "trace_latency_s": {
+          "type": "number"
+        },
+        "turn_count": {
+          "type": "integer"
+        },
+        "worker_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "trace_id",
+        "turn_count",
+        "success_count",
+        "failed_count",
+        "start_offset_s",
+        "completed_offset_s",
+        "trace_latency_s",
+        "total_prompt_tokens",
+        "total_completion_tokens",
+        "first_request_index",
+        "last_request_index"
+      ],
+      "type": "object"
+    },
+    "PerfTraceSummaryRow": {
+      "additionalProperties": false,
+      "description": "One row of ``trace_summary.json`` (trace-level distribution statistics).",
+      "properties": {
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "mean": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "metric": {
+          "type": "string"
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "p50": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "p90": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "p95": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "p99": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "metric"
+      ],
+      "type": "object"
+    },
+    "PerfWorkloadThroughputRow": {
+      "additionalProperties": false,
+      "description": "One row of ``workload_throughput.json`` (overall vs steady-state throughput).",
+      "properties": {
+        "last_window": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "metric": {
+          "type": "string"
+        },
+        "overall": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "steady_state": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "metric"
       ],
       "type": "object"
     },
@@ -4295,6 +4680,15 @@
     "perf_runs_list_response": {
       "$ref": "#/$defs/PerfRunsListResponse"
     },
+    "perf_trace_item": {
+      "$ref": "#/$defs/PerfTraceItem"
+    },
+    "perf_trace_summary_row": {
+      "$ref": "#/$defs/PerfTraceSummaryRow"
+    },
+    "perf_workload_throughput_row": {
+      "$ref": "#/$defs/PerfWorkloadThroughputRow"
+    },
     "prediction_row": {
       "$ref": "#/$defs/PredictionRow"
     },
@@ -4367,6 +4761,9 @@
     "perf_request_conversation_response",
     "perf_request_repro_response",
     "perf_request_metrics",
+    "perf_trace_item",
+    "perf_trace_summary_row",
+    "perf_workload_throughput_row",
     "perf_request_metrics_response",
     "perf_inline_accuracy_turns",
     "perf_inline_accuracy_domain",

@@ -542,6 +542,98 @@ class TestPerfArchive(unittest.TestCase):
         self.assertNotIn('rid', warmup)
         self.assertNotIn('rid', target)
 
+    def test_multi_trace_metrics_and_trace_filtering(self):
+        from evalscope.perf.utils.benchmark_util import BenchmarkData
+        from evalscope.perf.utils.db_util import create_result_table, insert_benchmark_data
+
+        rel = os.path.join('20260106_140000', 'multi-trace-model')
+        sub_name = 'parallel_2_number_2'
+        _make_run(os.path.join(self.tmp, rel), with_html=False, sub_name=sub_name)
+        sub_dir = os.path.join(self.tmp, rel, sub_name)
+
+        _write_json(
+            os.path.join(sub_dir, 'trace_summary.json'),
+            {'n_traces': 2, 'rows': [{'metric': 'Latency (s)', 'mean': 12.5, 'p50': 12.5, 'p90': 15.0, 'max': 15.0}]},
+        )
+        _write_json(
+            os.path.join(sub_dir, 'workload_throughput.json'),
+            {'rows': [{'metric': 'Completion tok/s', 'overall': 42.0, 'steady_state': 48.0, 'last_window': 40.0}]},
+        )
+
+        def make_bd(
+            trace_id: str,
+            conv_id: str,
+            turn: int,
+            worker: int,
+            start: float,
+            end: float,
+            prompt: int,
+            cached: int,
+            comp: int,
+            success: bool = True,
+        ) -> BenchmarkData:
+            bd = BenchmarkData(
+                request=json.dumps({'messages': [{'role': 'user', 'content': f'{conv_id} t{turn}'}]}),
+                start_time=start,
+                completed_time=end,
+                success=success,
+                is_stream=True,
+                query_latency=end - start,
+                first_chunk_latency=0.5,
+                prompt_tokens=prompt,
+                completion_tokens=comp,
+                time_per_output_token=0.02,
+                inter_chunk_latency=[0.02, 0.02],
+                real_cached_tokens=cached,
+                trace_id=trace_id,
+                conversation_id=conv_id,
+                input_num_turns=turn,
+                worker_id=worker,
+            )
+            return bd
+
+        conn = sqlite3.connect(os.path.join(sub_dir, 'benchmark_data.db'))
+        try:
+            cur = conn.cursor()
+            create_result_table(cur)
+            for bd in [
+                make_bd('trace-1', 'repo__issue-1', 1, 0, 100.0, 105.0, 1000, 0, 50, True),
+                make_bd('trace-2', 'repo__issue-2', 1, 1, 101.0, 106.0, 1200, 0, 60, True),
+                make_bd('trace-1', 'repo__issue-1', 2, 0, 105.5, 110.0, 1500, 900, 40, True),
+                make_bd('trace-2', 'repo__issue-2', 2, 1, 106.5, 115.0, 1800, 1000, 0, False),
+            ]:
+                insert_benchmark_data(cur, bd)
+            conn.commit()
+        finally:
+            conn.close()
+
+        base = {'root_path': self.tmp, 'path': rel, 'run': sub_name}
+        res = self.client.get('/api/v1/perf/request-metrics', query_string=base)
+        self.assertEqual(res.status_code, 200)
+        body = res.get_json()
+        self.assertEqual(body['parallel'], 2)
+        self.assertEqual(len(body['traces']), 2)
+        self.assertEqual(len(body['trace_summary']), 1)
+        self.assertEqual(len(body['workload_throughput']), 1)
+
+        t1, t2 = body['traces']
+        self.assertEqual((t1['trace_id'], t1['conversation_id'], t1['worker_id'], t1['turn_count']), ('trace-1', 'repo__issue-1', 0, 2))
+        self.assertEqual((t1['start_offset_s'], t1['completed_offset_s'], t1['trace_latency_s']), (0.0, 10.0, 10.0))
+        self.assertEqual(t1['cache_hit_rate'], 36.0)
+        self.assertEqual((t2['trace_id'], t2['worker_id'], t2['success_count'], t2['failed_count']), ('trace-2', 1, 1, 1))
+        self.assertEqual((t2['start_offset_s'], t2['completed_offset_s'], t2['trace_latency_s']), (1.0, 15.0, 14.0))
+
+        # Requests endpoint shows Trace + Turn columns and filters cleanly by trace_id.
+        all_reqs = self.client.get('/api/v1/perf/requests', query_string=base).get_json()
+        self.assertIn('Trace', all_reqs['columns'])
+        self.assertIn('Turn', all_reqs['columns'])
+        self.assertEqual(all_reqs['total'], 4)
+
+        t1_reqs = self.client.get('/api/v1/perf/requests', query_string={**base, 'trace_id': 'trace-1'}).get_json()
+        self.assertEqual(t1_reqs['total'], 2)
+        self.assertEqual([r['Turn'] for r in t1_reqs['rows']], [1, 2])
+        self.assertTrue(all(r['Trace'] == 'repo__issue-1' for r in t1_reqs['rows']))
+
     def test_request_metrics_come_in_sent_order_with_raw_values(self):
         rel = os.path.join('20260106_120000', 'metrics-model')
         sub_name = 'parallel_1_number_3'

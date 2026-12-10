@@ -82,6 +82,12 @@ class BenchmarkData:
     for trace-level aggregation in multi-turn benchmarks.  None for single-turn
     runs.  Format is opaque (e.g. ``trace-42`` from MultiTurnStrategy)."""
 
+    conversation_id: Optional[str] = None
+    """Dataset-level conversation identifier (e.g. ``django__django-16899``) when available."""
+
+    worker_id: Optional[int] = None
+    """0-based concurrent worker index that issued this request."""
+
     request_id: Optional[str] = None
     """Optional identifier from trace data for correlating benchmark results
     with original production requests.  None for non-trace benchmarks."""

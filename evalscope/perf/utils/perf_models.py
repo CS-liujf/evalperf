@@ -477,6 +477,14 @@ class RequestRecord(BaseModel):
     is_stream: Optional[bool] = None
     first_output_type: Optional[Literal['text', 'reasoning', 'tool_call']] = None
     """Kind of the first non-empty SSE delta/message ('text', 'reasoning', or 'tool_call')."""
+    trace_id: Optional[str] = None
+    """Stable trace instance identifier in multi-turn runs (None for single-turn)."""
+    conversation_id: Optional[str] = None
+    """Dataset conversation identifier when present."""
+    turn_index: Optional[int] = None
+    """1-based turn position within its trace."""
+    worker_id: Optional[int] = None
+    """0-based concurrent worker index that issued this request."""
 
 
 # ---------------------------------------------------------------------------

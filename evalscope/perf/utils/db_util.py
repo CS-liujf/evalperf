@@ -39,6 +39,10 @@ class DatabaseColumns:
     IS_STREAM = 'is_stream'
     CACHED_TOKENS = 'cached_tokens'
     FIRST_OUTPUT_TYPE = 'first_output_type'
+    TRACE_ID = 'trace_id'
+    CONVERSATION_ID = 'conversation_id'
+    TURN_INDEX = 'turn_index'
+    WORKER_ID = 'worker_id'
 
 
 def load_prompt(prompt_path_or_text):
@@ -78,17 +82,27 @@ def create_result_table(cursor: sqlite3.Cursor, *, table: Literal['result', 'tra
                       {DatabaseColumns.REQUEST_ID} TEXT,
                       {DatabaseColumns.IS_STREAM} INTEGER,
                       {DatabaseColumns.CACHED_TOKENS} INTEGER,
-                      {DatabaseColumns.FIRST_OUTPUT_TYPE} TEXT
+                      {DatabaseColumns.FIRST_OUTPUT_TYPE} TEXT,
+                      {DatabaseColumns.TRACE_ID} TEXT,
+                      {DatabaseColumns.CONVERSATION_ID} TEXT,
+                      {DatabaseColumns.TURN_INDEX} INTEGER,
+                      {DatabaseColumns.WORKER_ID} INTEGER
                    )"""
     )
     # `CREATE TABLE IF NOT EXISTS` leaves an existing table untouched, so a database
     # written before these columns existed has to be brought up to date here.
     # Existing rows keep NULL.
     existing = {row[1] for row in cursor.execute(f'PRAGMA table_info({table})')}
-    if DatabaseColumns.CACHED_TOKENS not in existing:
-        cursor.execute(f'ALTER TABLE {table} ADD COLUMN {DatabaseColumns.CACHED_TOKENS} INTEGER')
-    if DatabaseColumns.FIRST_OUTPUT_TYPE not in existing:
-        cursor.execute(f'ALTER TABLE {table} ADD COLUMN {DatabaseColumns.FIRST_OUTPUT_TYPE} TEXT')
+    for col_name, col_type in (
+        (DatabaseColumns.CACHED_TOKENS, 'INTEGER'),
+        (DatabaseColumns.FIRST_OUTPUT_TYPE, 'TEXT'),
+        (DatabaseColumns.TRACE_ID, 'TEXT'),
+        (DatabaseColumns.CONVERSATION_ID, 'TEXT'),
+        (DatabaseColumns.TURN_INDEX, 'INTEGER'),
+        (DatabaseColumns.WORKER_ID, 'INTEGER'),
+    ):
+        if col_name not in existing:
+            cursor.execute(f'ALTER TABLE {table} ADD COLUMN {col_name} {col_type}')
 
 
 def insert_benchmark_data(
@@ -100,6 +114,7 @@ def insert_benchmark_data(
     inter_token_latencies = json.dumps(benchmark_data.inter_chunk_latency)
     response_messages = encode_data(benchmark_data.response_messages)
 
+    turn_index = benchmark_data.input_num_turns if benchmark_data.input_num_turns > 0 else None
     # Columns common to both success and failure cases
     common_columns = (
         request,
@@ -110,6 +125,10 @@ def insert_benchmark_data(
         benchmark_data.completed_time,
         benchmark_data.request_id,
         int(benchmark_data.is_stream),
+        benchmark_data.trace_id,
+        benchmark_data.conversation_id,
+        turn_index,
+        benchmark_data.worker_id,
     )
 
     if benchmark_data.success:
@@ -128,18 +147,22 @@ def insert_benchmark_data(
                       {DatabaseColumns.REQUEST}, {DatabaseColumns.START_TIME}, {DatabaseColumns.INTER_TOKEN_LATENCIES},
                       {DatabaseColumns.SUCCESS}, {DatabaseColumns.RESPONSE_MESSAGES}, {DatabaseColumns.COMPLETED_TIME},
                       {DatabaseColumns.REQUEST_ID}, {DatabaseColumns.IS_STREAM},
+                      {DatabaseColumns.TRACE_ID}, {DatabaseColumns.CONVERSATION_ID},
+                      {DatabaseColumns.TURN_INDEX}, {DatabaseColumns.WORKER_ID},
                       {DatabaseColumns.LATENCY}, {DatabaseColumns.FIRST_CHUNK_LATENCY}, {DatabaseColumns.PROMPT_TOKENS},
                       {DatabaseColumns.COMPLETION_TOKENS}, {DatabaseColumns.MAX_GPU_MEMORY_COST},
                       {DatabaseColumns.TIME_PER_OUTPUT_TOKEN}, {DatabaseColumns.CACHED_TOKENS},
                       {DatabaseColumns.FIRST_OUTPUT_TYPE}
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
         cursor.execute(query, common_columns + additional_columns)
     else:
         query = f"""INSERT INTO {table}(
                       {DatabaseColumns.REQUEST}, {DatabaseColumns.START_TIME}, {DatabaseColumns.INTER_TOKEN_LATENCIES},
                       {DatabaseColumns.SUCCESS}, {DatabaseColumns.RESPONSE_MESSAGES}, {DatabaseColumns.COMPLETED_TIME},
-                      {DatabaseColumns.REQUEST_ID}, {DatabaseColumns.IS_STREAM}
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"""
+                      {DatabaseColumns.REQUEST_ID}, {DatabaseColumns.IS_STREAM},
+                      {DatabaseColumns.TRACE_ID}, {DatabaseColumns.CONVERSATION_ID},
+                      {DatabaseColumns.TURN_INDEX}, {DatabaseColumns.WORKER_ID}
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
         cursor.execute(query, common_columns)
 
 

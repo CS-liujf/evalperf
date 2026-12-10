@@ -32,6 +32,8 @@ export interface Series {
   themeColors?: { light: string; dark: string }
   /** Markers at the points of a line or an area. */
   markers?: boolean
+  /** Step-line interpolation mode (for line/area series such as concurrency over time). */
+  step?: 'start' | 'middle' | 'end'
   /** Stack group name; series sharing a stack name accumulate on top of each other. */
   stack?: string
   /** Optional per-point labels (parallel to points), shown in item tooltips such as scatter plots. */
@@ -84,6 +86,10 @@ export interface ChartSpec {
     decimals?: number
     /** Optional per-index extra lines appended to axis tooltips (parallel to x positions). */
     pointDetails?: Array<TooltipDetail[] | undefined>
+    /** Optional per-x-value extra lines appended to axis tooltips (safe when series insert null breaks). */
+    pointDetailsByX?: Record<number, TooltipDetail[] | undefined>
+    /** Optional vertical dashed boundary lines on a continuous x axis (e.g. trace boundaries). */
+    markLines?: Array<{ x: number; label?: string }>
   }
   /**
    * One panel is a single chart. Several are stacked above each other over the same x
