@@ -21,13 +21,20 @@ import {
   NTag,
 } from 'naive-ui'
 import { computed, h, nextTick, ref, watch } from 'vue'
-import type { PerfInlineAccuracyResponse, PerfInlineAccuracyTurn } from '../../api/generated/contracts'
+import { format } from '../../api/client'
+import type {
+  PerfInlineAccuracyDomain,
+  PerfInlineAccuracyResponse,
+  PerfInlineAccuracyTurn,
+  PerfTraceItem,
+} from '../../api/generated/contracts'
 import ChartCard from '../../charts/ChartCard.vue'
 import DataGrid from '../../components/DataGrid.vue'
 import InlineTurnDetail from '../../components/InlineTurnDetail.vue'
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
 import { type InlineScoreMode, inlineAccuracyChartSpec } from '../../domain/perf/inlineAccuracyChart'
 import { SEMANTIC_PATH_GUIDE_MD } from '../../domain/perf/semanticGuide'
+import { buildTraceIdentityMap } from '../../domain/perf/traceMatch'
 import { dark } from '../../state'
 
 const props = defineProps<{
@@ -37,9 +44,11 @@ const props = defineProps<{
   report?: PerfInlineAccuracyResponse
   loading?: boolean
   error?: string
+  traces?: PerfTraceItem[]
+  selectedTraceId?: string | null
 }>()
 
-const emit = defineEmits<{ retry: [] }>()
+const emit = defineEmits<{ retry: []; 'update:selectedTraceId': [value: string | null] }>()
 
 type OutcomeFilter = 'all' | 'perfect' | 'partial' | 'zero' | 'missing'
 
@@ -116,7 +125,29 @@ function rawModelOf(turn: PerfInlineAccuracyTurn): string[] {
   return turn.model_actions ?? []
 }
 
-const allRows = computed<TurnRow[]>(() =>
+const traceList = computed(() => props.traces ?? [])
+const hasMultipleTraces = computed(() => traceList.value.length > 1)
+const traceIdentityMap = computed(() => buildTraceIdentityMap(traceList.value))
+const activeTraceIdentity = computed(() =>
+  props.selectedTraceId ? (traceIdentityMap.value.get(props.selectedTraceId) ?? null) : null,
+)
+const traceOptions = computed(() => [
+  { label: `All traces (${traceList.value.length})`, value: '__all__' },
+  ...traceList.value.map((t, idx) => {
+    const id = traceIdentityMap.value.get(t.trace_id)
+    const rep = id && id.repeat > 1 ? ` #${id.repeat}` : ''
+    return {
+      label: `#${idx + 1} ${t.conversation_id || t.trace_id}${rep} · ${t.turn_count} turns · ${format(t.trace_latency_s, 1)}s`,
+      value: t.trace_id,
+    }
+  }),
+])
+const traceSelectValue = computed(() => props.selectedTraceId ?? '__all__')
+function changeTrace(value: string) {
+  emit('update:selectedTraceId', value === '__all__' ? null : value)
+}
+
+const fullRows = computed<TurnRow[]>(() =>
   (props.report?.per_turn ?? []).map((turn, idx) => ({
     ...turn,
     index: idx + 1,
@@ -129,6 +160,27 @@ const allRows = computed<TurnRow[]>(() =>
     modelTargetsList: turn.model_targets ?? [],
   })),
 )
+
+const allRows = computed<TurnRow[]>(() => {
+  const target = activeTraceIdentity.value
+  if (!target) return fullRows.value
+  const exact = fullRows.value.filter(
+    (row) => row.conversation_id === target.conversationId && (row.repeat ?? 1) === target.repeat,
+  )
+  if (exact.length > 0) return exact
+  return fullRows.value.filter((row) => row.conversation_id === target.conversationId)
+})
+
+const scopedExcluded = computed(() => {
+  const items = props.report?.excluded_turns ?? []
+  const target = activeTraceIdentity.value
+  if (!target) return items
+  const exact = items.filter(
+    (item) => item.conversation_id === target.conversationId && (item.repeat ?? 1) === target.repeat,
+  )
+  if (exact.length > 0) return exact
+  return items.filter((item) => item.conversation_id === target.conversationId)
+})
 
 const counts = computed(() => {
   let perfect = 0
@@ -145,7 +197,234 @@ const counts = computed(() => {
   return { perfect, partial, zero, missing }
 })
 
-const domainEntries = computed(() => Object.entries(props.report?.domains ?? {}))
+const summaryStats = computed(() => {
+  if (!activeTraceIdentity.value && props.report) {
+    return {
+      semanticScore: props.report.semantic_score ?? null,
+      rawScore: props.report.score ?? null,
+      toolCallValidityRate: props.report.tool_call_validity_rate ?? null,
+      scored: props.report.turns.scored,
+      issued: props.report.turns.issued,
+      missing: props.report.turns.missing,
+      excluded: props.report.turns.excluded,
+      meanCompletionTokens: props.report.osl?.mean_completion_tokens ?? null,
+      meanExpectedCompletionTokens: props.report.osl?.mean_expected_completion_tokens ?? null,
+      oslRatioLabel: props.report.osl?.token_length_ratio != null ? 'Output / GT (Tokens)' : 'Output / GT (Chars)',
+      oslRatioValue: props.report.osl?.token_length_ratio ?? props.report.osl?.char_length_ratio ?? null,
+      domains: Object.entries(props.report.domains ?? {}) as Array<[string, PerfInlineAccuracyDomain]>,
+    }
+  }
+  const rows = allRows.value
+  const mean = (vals: number[]) => (vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null)
+  const rawScore = mean(rows.map((r) => r.score))
+  const semVals = rows.map((r) => r.semantic_score).filter((v): v is number => v != null)
+  const semanticScore = mean(semVals)
+  const validFlags = rows.map((r) => r.tool_call_valid).filter((v): v is boolean => v != null)
+  const toolCallValidityRate = validFlags.length ? validFlags.filter(Boolean).length / validFlags.length : null
+  const compToks = rows.map((r) => r.completion_tokens).filter((v): v is number => v != null)
+  const expToks = rows.map((r) => r.expected_completion_tokens).filter((v): v is number => v != null)
+  const meanComp = mean(compToks)
+  const meanExp = mean(expToks)
+  const tokRatio = meanComp != null && meanExp != null && meanExp > 0 ? meanComp / meanExp : null
+  const modelChars = rows.map((r) => r.model_chars).filter((v): v is number => v != null)
+  const gtChars = rows.map((r) => r.gt_chars).filter((v): v is number => v != null)
+  const meanModelChars = mean(modelChars)
+  const meanGtChars = mean(gtChars)
+  const charRatio =
+    meanModelChars != null && meanGtChars != null && meanGtChars > 0 ? meanModelChars / meanGtChars : null
+
+  const byDomain = new Map<string, { raw: number[]; sem: number[]; count: number }>()
+  for (const r of rows) {
+    const entry = byDomain.get(r.domain) ?? { raw: [], sem: [], count: 0 }
+    entry.raw.push(r.score)
+    if (r.semantic_score != null) entry.sem.push(r.semantic_score)
+    entry.count += 1
+    byDomain.set(r.domain, entry)
+  }
+  const domains: Array<[string, PerfInlineAccuracyDomain]> = [...byDomain.entries()].map(([name, info]) => [
+    name,
+    { score: mean(info.raw), semantic_score: mean(info.sem), scored: info.count },
+  ])
+
+  return {
+    semanticScore,
+    rawScore,
+    toolCallValidityRate,
+    scored: rows.length,
+    issued: rows.length + scopedExcluded.value.length,
+    missing: counts.value.missing,
+    excluded: scopedExcluded.value.length,
+    meanCompletionTokens: meanComp,
+    meanExpectedCompletionTokens: meanExp,
+    oslRatioLabel: tokRatio != null ? 'Output / GT (Tokens)' : 'Output / GT (Chars)',
+    oslRatioValue: tokRatio ?? charRatio,
+    domains,
+  }
+})
+
+interface TraceAccuracyRow {
+  traceId: string
+  label: string
+  conversationId: string
+  repeat: number
+  semanticScore: number | null
+  rawScore: number | null
+  toolCallValidityRate: number | null
+  scored: number
+  issued: number
+  missing: number
+  meanCompletionTokens: number | null
+  meanExpectedCompletionTokens: number | null
+  oslRatio: number | null
+  oslRatioKind: 'tokens' | 'chars'
+}
+
+const showPerTraceView = computed(() => hasMultipleTraces.value && !activeTraceIdentity.value)
+
+function meanOf(vals: number[]): number | null {
+  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null
+}
+
+const perTraceAccuracyRows = computed<TraceAccuracyRow[]>(() => {
+  if (!showPerTraceView.value) return []
+  const excludedAll = props.report?.excluded_turns ?? []
+  return traceList.value.map((trace) => {
+    const id = traceIdentityMap.value.get(trace.trace_id)
+    const convId = id?.conversationId ?? trace.conversation_id ?? trace.trace_id
+    const repeat = id?.repeat ?? 1
+    const exactRows = fullRows.value.filter((r) => r.conversation_id === convId && (r.repeat ?? 1) === repeat)
+    const rows = exactRows.length > 0 ? exactRows : fullRows.value.filter((r) => r.conversation_id === convId)
+    const exactExcluded = excludedAll.filter((e) => e.conversation_id === convId && (e.repeat ?? 1) === repeat)
+    const excludedCount =
+      exactExcluded.length > 0 ? exactExcluded.length : excludedAll.filter((e) => e.conversation_id === convId).length
+
+    const rawScore = meanOf(rows.map((r) => r.score))
+    const semanticScore = meanOf(rows.map((r) => r.semantic_score).filter((v): v is number => v != null))
+    const validFlags = rows.map((r) => r.tool_call_valid).filter((v): v is boolean => v != null)
+    const toolCallValidityRate = validFlags.length ? validFlags.filter(Boolean).length / validFlags.length : null
+    const meanComp = meanOf(rows.map((r) => r.completion_tokens).filter((v): v is number => v != null))
+    const meanExp = meanOf(rows.map((r) => r.expected_completion_tokens).filter((v): v is number => v != null))
+    const tokRatio = meanComp != null && meanExp != null && meanExp > 0 ? meanComp / meanExp : null
+    const meanModelChars = meanOf(rows.map((r) => r.model_chars).filter((v): v is number => v != null))
+    const meanGtChars = meanOf(rows.map((r) => r.gt_chars).filter((v): v is number => v != null))
+    const charRatio =
+      meanModelChars != null && meanGtChars != null && meanGtChars > 0 ? meanModelChars / meanGtChars : null
+
+    return {
+      traceId: trace.trace_id,
+      label: repeat > 1 ? `${convId} #${repeat}` : convId,
+      conversationId: convId,
+      repeat,
+      semanticScore,
+      rawScore,
+      toolCallValidityRate,
+      scored: rows.length,
+      issued: rows.length + excludedCount,
+      missing: rows.filter((r) => r.missing).length,
+      meanCompletionTokens: meanComp,
+      meanExpectedCompletionTokens: meanExp,
+      oslRatio: tokRatio ?? charRatio,
+      oslRatioKind: tokRatio != null ? 'tokens' : 'chars',
+    }
+  })
+})
+
+const perTraceHasToolValid = computed(() => perTraceAccuracyRows.value.some((r) => r.toolCallValidityRate != null))
+const perTraceHasOsl = computed(() => perTraceAccuracyRows.value.some((r) => r.meanCompletionTokens != null))
+const perTraceHasRatio = computed(() => perTraceAccuracyRows.value.some((r) => r.oslRatio != null))
+const perTraceRatioTitle = computed(() =>
+  perTraceAccuracyRows.value.some((r) => r.oslRatio != null && r.oslRatioKind === 'tokens')
+    ? 'Output / GT (Tokens)'
+    : 'Output / GT (Chars)',
+)
+
+const perTraceColumns = computed<DataTableColumns<TraceAccuracyRow>>(() => {
+  const cols: DataTableColumns<TraceAccuracyRow> = [
+    {
+      key: 'label',
+      title: 'Trace / Conversation',
+      width: 260,
+      ellipsis: { tooltip: true },
+      render: (row) => h('span', { class: 'trace-link' }, row.label),
+    },
+  ]
+  if (hasSemantic.value) {
+    cols.push({
+      key: 'semanticScore',
+      title: 'Semantic Score',
+      minWidth: 135,
+      align: 'right',
+      sorter: (a, b) => (a.semanticScore ?? -1) - (b.semanticScore ?? -1),
+      render: (row) => formatPct(row.semanticScore),
+    })
+  }
+  cols.push({
+    key: 'rawScore',
+    title: hasSemantic.value ? 'Raw IoU' : 'Inline Accuracy',
+    minWidth: 120,
+    align: 'right',
+    sorter: (a, b) => (a.rawScore ?? -1) - (b.rawScore ?? -1),
+    render: (row) => formatPct(row.rawScore),
+  })
+  if (perTraceHasToolValid.value) {
+    cols.push({
+      key: 'toolCallValidityRate',
+      title: 'Tool-Call Valid',
+      minWidth: 135,
+      align: 'right',
+      sorter: (a, b) => (a.toolCallValidityRate ?? -1) - (b.toolCallValidityRate ?? -1),
+      render: (row) => formatPct(row.toolCallValidityRate, 1),
+    })
+  }
+  cols.push({
+    key: 'scored',
+    title: 'Scored / Issued',
+    minWidth: 130,
+    align: 'right',
+    sorter: (a, b) => a.scored - b.scored,
+    render: (row) =>
+      row.missing > 0
+        ? h(NFlex, { justify: 'end', align: 'center', size: 6, wrap: false }, () => [
+            h('span', `${row.scored} / ${row.issued}`),
+            h(NTag, { size: 'tiny', type: 'error', bordered: false }, () => `${row.missing} miss`),
+          ])
+        : `${row.scored} / ${row.issued}`,
+  })
+  if (perTraceHasOsl.value) {
+    cols.push({
+      key: 'meanCompletionTokens',
+      title: 'Mean OSL',
+      minWidth: 155,
+      align: 'right',
+      sorter: (a, b) => (a.meanCompletionTokens ?? -1) - (b.meanCompletionTokens ?? -1),
+      render: (row) => {
+        if (row.meanCompletionTokens == null) return '—'
+        if (row.meanExpectedCompletionTokens != null) {
+          return `${row.meanCompletionTokens.toFixed(1)} / ${row.meanExpectedCompletionTokens.toFixed(1)} tok`
+        }
+        return `${row.meanCompletionTokens.toFixed(1)} tok`
+      },
+    })
+  }
+  if (perTraceHasRatio.value) {
+    cols.push({
+      key: 'oslRatio',
+      title: perTraceRatioTitle.value,
+      minWidth: 165,
+      align: 'right',
+      sorter: (a, b) => (a.oslRatio ?? -1) - (b.oslRatio ?? -1),
+      render: (row) => (row.oslRatio != null ? `${row.oslRatio.toFixed(2)}×` : '—'),
+    })
+  }
+  return cols
+})
+
+const perTraceRowProps = (row: TraceAccuracyRow) => ({
+  style: 'cursor: pointer;',
+  onClick: () => emit('update:selectedTraceId', row.traceId),
+})
+
+const domainEntries = computed(() => summaryStats.value.domains)
 
 const outcomeOptions = computed(() => {
   const opts: Array<{ label: string; value: OutcomeFilter }> = [
@@ -197,7 +476,7 @@ const filteredRows = computed(() => {
 })
 
 const chartSpec = computed(() =>
-  props.report ? inlineAccuracyChartSpec(props.report.per_turn, activeMode.value) : undefined,
+  props.report && allRows.value.length ? inlineAccuracyChartSpec(allRows.value, activeMode.value) : undefined,
 )
 
 const chartTableColumns = computed(() => [
@@ -230,7 +509,7 @@ const chartTableRows = computed(() =>
 
 const excludedColumns = ['Conversation', 'Repeat', 'Turn', 'Domain', 'Reason']
 const excludedRows = computed(() =>
-  (props.report?.excluded_turns ?? []).map((item) => ({
+  scopedExcluded.value.map((item) => ({
     Conversation: item.conversation_id,
     Repeat: item.repeat ?? 1,
     Turn: item.turn,
@@ -494,11 +773,6 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
   return cols
 })
 
-const oslRatioLabel = computed(() =>
-  props.report?.osl?.token_length_ratio != null ? 'Output / GT (Tokens)' : 'Output / GT (Chars)',
-)
-const oslRatioValue = computed(() => props.report?.osl?.token_length_ratio ?? props.report?.osl?.char_length_ratio)
-
 function formatPct(value: number | null | undefined, digits = 2): string {
   return value == null ? '—' : `${(value * 100).toFixed(digits)}%`
 }
@@ -576,11 +850,22 @@ function exportCsv() {
 
 <template>
   <n-card title="Inline Accuracy" :bordered="false" class="inline-accuracy-card">
-    <template v-if="hasSemantic" #header-extra>
-      <n-radio-group v-model:value="scoreMode" size="small">
-        <n-radio-button value="semantic">Semantic + Path</n-radio-button>
-        <n-radio-button value="iou">Raw IoU</n-radio-button>
-      </n-radio-group>
+    <template v-if="hasSemantic || hasMultipleTraces" #header-extra>
+      <n-flex align="center" :size="10" :wrap="true">
+        <n-radio-group v-if="hasSemantic" v-model:value="scoreMode" size="small">
+          <n-radio-button value="semantic">Semantic + Path</n-radio-button>
+          <n-radio-button value="iou">Raw IoU</n-radio-button>
+        </n-radio-group>
+        <n-select
+          v-if="hasMultipleTraces"
+          :value="traceSelectValue"
+          :options="traceOptions"
+          size="small"
+          filterable
+          style="min-width: 240px; max-width: 380px"
+          @update:value="changeTrace"
+        />
+      </n-flex>
     </template>
 
     <n-alert v-if="error" type="error" class="block">
@@ -591,27 +876,27 @@ function exportCsv() {
       <template v-if="report">
         <n-flex align="center" :size="32" :wrap="true" class="summary-bar">
           <n-statistic v-if="hasSemantic" label="Semantic Score" class="tabular">
-            {{ formatPct(report.semantic_score) }}
+            {{ formatPct(summaryStats.semanticScore) }}
           </n-statistic>
           <n-statistic :label="hasSemantic ? 'Raw IoU' : 'Inline Accuracy'" class="tabular">
-            {{ formatPct(report.score) }}
+            {{ formatPct(summaryStats.rawScore) }}
           </n-statistic>
-          <n-statistic v-if="report.tool_call_validity_rate != null" label="Tool-Call Valid" class="tabular">
-            {{ formatPct(report.tool_call_validity_rate, 1) }}
+          <n-statistic v-if="summaryStats.toolCallValidityRate != null" label="Tool-Call Valid" class="tabular">
+            {{ formatPct(summaryStats.toolCallValidityRate, 1) }}
           </n-statistic>
           <n-statistic label="Scored / Issued" class="tabular">
-            {{ report.turns.scored }} / {{ report.turns.issued }}
+            {{ summaryStats.scored }} / {{ summaryStats.issued }}
           </n-statistic>
-          <n-statistic v-if="report.osl?.mean_completion_tokens != null" label="Mean OSL" class="tabular">
-            <template v-if="report.osl?.mean_expected_completion_tokens != null">
-              {{ report.osl.mean_completion_tokens.toFixed(1) }} / {{ report.osl.mean_expected_completion_tokens.toFixed(1) }} tok
+          <n-statistic v-if="summaryStats.meanCompletionTokens != null" label="Mean OSL" class="tabular">
+            <template v-if="summaryStats.meanExpectedCompletionTokens != null">
+              {{ summaryStats.meanCompletionTokens.toFixed(1) }} / {{ summaryStats.meanExpectedCompletionTokens.toFixed(1) }} tok
             </template>
             <template v-else>
-              {{ report.osl.mean_completion_tokens.toFixed(1) }} tok
+              {{ summaryStats.meanCompletionTokens.toFixed(1) }} tok
             </template>
           </n-statistic>
-          <n-statistic v-if="oslRatioValue != null" :label="oslRatioLabel" class="tabular">
-            {{ oslRatioValue.toFixed(2) }}×
+          <n-statistic v-if="summaryStats.oslRatioValue != null" :label="summaryStats.oslRatioLabel" class="tabular">
+            {{ summaryStats.oslRatioValue.toFixed(2) }}×
           </n-statistic>
           <template v-if="domainEntries.length > 1">
             <n-statistic
@@ -627,21 +912,37 @@ function exportCsv() {
             <n-tag size="small" type="success" :bordered="false">Exact: {{ counts.perfect }}</n-tag>
             <n-tag size="small" type="warning" :bordered="false">Partial: {{ counts.partial }}</n-tag>
             <n-tag size="small" type="error" :bordered="false">Zero: {{ counts.zero }}</n-tag>
-            <n-tag v-if="report.turns.missing > 0" size="small" type="error">
-              Missing: {{ report.turns.missing }}
+            <n-tag v-if="summaryStats.missing > 0" size="small" type="error">
+              Missing: {{ summaryStats.missing }}
             </n-tag>
-            <n-tag v-if="report.turns.excluded > 0" size="small" :bordered="false">
-              Excluded: {{ report.turns.excluded }}
+            <n-tag v-if="summaryStats.excluded > 0" size="small" :bordered="false">
+              Excluded: {{ summaryStats.excluded }}
             </n-tag>
           </n-flex>
         </n-flex>
 
-        <n-collapse :default-expanded-names="['inline_chart', 'inline_turns']">
+        <template v-if="showPerTraceView">
+          <p class="muted per-trace-hint">
+            Showing per-trace inline accuracy summary. Click any trace row (or select one above) to inspect per-turn scores and verification details.
+          </p>
+          <n-data-table
+            size="small"
+            :columns="perTraceColumns"
+            :data="perTraceAccuracyRows"
+            :row-key="(row: TraceAccuracyRow) => row.traceId"
+            :row-props="perTraceRowProps"
+            :bordered="false"
+            :scroll-x="960"
+            :pagination="perTraceAccuracyRows.length > 10 ? { pageSize: 10 } : false"
+          />
+        </template>
+
+        <n-collapse v-else :default-expanded-names="['inline_chart', 'inline_turns']">
           <n-collapse-item v-if="chartSpec" name="inline_chart" title="Per-turn Score">
             <chart-card
               :title="activeMode === 'semantic' ? 'Per-turn Semantic + Path Score' : 'Per-turn Raw IoU Score'"
               :spec="chartSpec"
-              :uid="`inline_accuracy_turns_${activeMode}`"
+              :uid="`inline_accuracy_turns_${selectedTraceId ?? 'all'}_${activeMode}`"
               :height="280"
               :columns="chartTableColumns"
               :rows="chartTableRows"
@@ -727,6 +1028,12 @@ function exportCsv() {
 }
 .loading-placeholder {
   min-height: 120px;
+}
+.per-trace-hint {
+  margin: 0 0 10px;
+}
+.inline-accuracy-card :deep(.trace-link) {
+  font-weight: 500;
 }
 .inline-accuracy-card :deep(.header-with-help) {
   display: inline-flex;

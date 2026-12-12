@@ -1,10 +1,12 @@
 <script lang="ts" setup>
+import type { DataTableColumns } from 'naive-ui'
 import {
   NAlert,
   NButton,
   NCard,
   NCollapse,
   NCollapseItem,
+  NDataTable,
   NDescriptions,
   NDescriptionsItem,
   NEmpty,
@@ -28,6 +30,7 @@ import type {
   PerfRequestsResponse,
   PerfRunItem,
   PerfRunsListResponse,
+  PerfWorkloadThroughputRow,
 } from '../../api/generated/contracts'
 import ChartCard from '../../charts/ChartCard.vue'
 import DataGrid from '../../components/DataGrid.vue'
@@ -36,6 +39,7 @@ import { percentileCharts as describePercentileCharts } from '../../domain/perf/
 import { resolveProvider } from '../../domain/perf/providerResolution'
 import { requestCharts as describeRequestCharts } from '../../domain/perf/requestCharts'
 import { sweepCharts as describeSweepCharts } from '../../domain/perf/sweepCharts'
+import { buildTraceIdentityMap } from '../../domain/perf/traceMatch'
 import { rootPath } from '../../state'
 import InlineAccuracyCard from './InlineAccuracyCard.vue'
 import TracesOverviewCard from './TracesOverviewCard.vue'
@@ -169,6 +173,19 @@ const loadingInlineAccuracy = ref(false)
 let inlineAccuracyController: AbortController | undefined
 const traces = computed(() => metrics.value?.traces ?? [])
 const hasMultipleTraces = computed(() => traces.value.length > 1)
+const traceIdentityMap = computed(() => buildTraceIdentityMap(traces.value))
+const workloadThroughput = computed(() => metrics.value?.workload_throughput ?? [])
+const workloadColumns: DataTableColumns<PerfWorkloadThroughputRow> = [
+  { title: 'Throughput Metric', key: 'metric', minWidth: 180 },
+  { title: 'Overall', key: 'overall', align: 'right', render: (r) => format(r.overall, 2) },
+  { title: 'Steady State', key: 'steady_state', align: 'right', render: (r) => format(r.steady_state, 2) },
+  { title: 'Last Window', key: 'last_window', align: 'right', render: (r) => format(r.last_window, 2) },
+]
+const runMetricsDefaultExpanded = computed(() => [
+  ...(workloadThroughput.value.length ? ['workload_throughput'] : []),
+  'percentile_charts',
+  'percentile_table',
+])
 const effectiveParallel = computed(() => metrics.value?.parallel ?? run.value?.parallel ?? 1)
 const showSequentialViewToggle = computed(
   () => hasMultipleTraces.value && !selectedTraceId.value && effectiveParallel.value <= 1,
@@ -179,10 +196,14 @@ const effectiveAllMode = computed<'overview' | 'sequence'>(() => {
 })
 const traceOptions = computed(() => [
   { label: `All traces (${traces.value.length})`, value: '__all__' },
-  ...traces.value.map((t, idx) => ({
-    label: `#${idx + 1} ${t.conversation_id || t.trace_id} · ${t.turn_count} turns · ${format(t.trace_latency_s, 1)}s`,
-    value: t.trace_id,
-  })),
+  ...traces.value.map((t, idx) => {
+    const id = traceIdentityMap.value.get(t.trace_id)
+    const rep = id && id.repeat > 1 ? ` #${id.repeat}` : ''
+    return {
+      label: `#${idx + 1} ${t.conversation_id || t.trace_id}${rep} · ${t.turn_count} turns · ${format(t.trace_latency_s, 1)}s`,
+      value: t.trace_id,
+    }
+  }),
 ])
 const traceSelectValue = computed(() => selectedTraceId.value ?? '__all__')
 function changeTrace(value: string) {
@@ -421,22 +442,28 @@ onBeforeUnmount(() => {
             <n-flex justify="space-between" align="center" :size="32" :wrap="true"><n-select v-model:value="selected"
                 :options="runs.map(r => ({ label: r.name, value: r.dir_name }))"
                 style="min-width: 220px; max-width: 440px" /><n-flex v-if="run" align="center" :size="100" :wrap="true"
-                class="run-stats"><n-statistic label="Concurrency">{{ run.parallel === -1 ? 'INF' : run.parallel
+                class="run-stats"><n-statistic label="Parallel">{{ run.parallel === -1 ? 'INF' : run.parallel
                 }}</n-statistic><n-statistic label="Number of requests" :value="run.total_requests" /><n-statistic
                 label="Request rate">{{ run.rate === null || run.rate === -1 ? 'Closed loop' : `${run.rate} req/s`
                 }}</n-statistic></n-flex></n-flex>
           </n-card>
           <template v-if="run">
-            <inline-accuracy-card v-if="run.has_inline_accuracy" class="section" :root="root" :path="path"
-              :run="selected" :report="inlineAccuracy" :loading="loadingInlineAccuracy" :error="inlineAccuracyError"
-              @retry="loadInlineAccuracy" />
-            <n-card title="Percentiles" :bordered="false" class="section">
-              <n-collapse v-if="percentileRows.length" :default-expanded-names="['percentile_charts', 'percentile_table']">
-                <n-collapse-item name="percentile_charts" title="Charts">
+            <n-card v-if="workloadThroughput.length || percentileRows.length" title="Run Metrics" :bordered="false" class="section">
+              <n-collapse :key="`${selected}-${workloadThroughput.length > 0}`" :default-expanded-names="runMetricsDefaultExpanded">
+                <n-collapse-item v-if="workloadThroughput.length" name="workload_throughput" title="Workload Throughput">
+                  <n-data-table
+                    size="small"
+                    :columns="workloadColumns"
+                    :data="workloadThroughput"
+                    :row-key="(r: PerfWorkloadThroughputRow) => r.metric"
+                    :bordered="false"
+                  />
+                </n-collapse-item>
+                <n-collapse-item v-if="percentileRows.length" name="percentile_charts" title="Percentiles · Charts">
                   <div class="charts-grid"><chart-card v-for="chart in percentileCharts" :key="chart.id" :title="chart.title"
                       :spec="chart.spec" :columns="percentileColumns" :rows="percentileRows" /></div>
                 </n-collapse-item>
-                <n-collapse-item name="percentile_table" title="Table">
+                <n-collapse-item v-if="percentileRows.length" name="percentile_table" title="Percentiles · Table">
                   <data-grid name="percentiles" :columns="percentileColumns" :rows="percentileRows" />
                 </n-collapse-item>
               </n-collapse>
@@ -448,8 +475,21 @@ onBeforeUnmount(() => {
               :parallel="effectiveParallel"
               :selected-trace-id="selectedTraceId"
               :trace-summary="metrics?.trace_summary"
-              :workload-throughput="metrics?.workload_throughput"
               :inline-accuracy="inlineAccuracy"
+              @update:selected-trace-id="selectedTraceId = $event"
+            />
+            <inline-accuracy-card
+              v-if="run.has_inline_accuracy"
+              class="section"
+              :root="root"
+              :path="path"
+              :run="selected"
+              :report="inlineAccuracy"
+              :loading="loadingInlineAccuracy"
+              :error="inlineAccuracyError"
+              :traces="traces"
+              :selected-trace-id="selectedTraceId"
+              @retry="loadInlineAccuracy"
               @update:selected-trace-id="selectedTraceId = $event"
             />
             <n-card title="Requests" :bordered="false">

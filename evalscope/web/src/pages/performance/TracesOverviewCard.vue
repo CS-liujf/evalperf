@@ -1,21 +1,16 @@
 <script lang="ts" setup>
 import type { DataTableColumns } from 'naive-ui'
-import { NButton, NCard, NCollapse, NCollapseItem, NDataTable, NFlex, NTag, NTooltip } from 'naive-ui'
+import { NCard, NCollapse, NCollapseItem, NDataTable, NFlex, NTag, NTooltip } from 'naive-ui'
 import { computed, h } from 'vue'
 import { format } from '../../api/client'
-import type {
-  PerfInlineAccuracyResponse,
-  PerfTraceItem,
-  PerfTraceSummaryRow,
-  PerfWorkloadThroughputRow,
-} from '../../api/generated/contracts'
+import type { PerfInlineAccuracyResponse, PerfTraceItem, PerfTraceSummaryRow } from '../../api/generated/contracts'
+import { buildTraceIdentityMap, traceIdentityKey } from '../../domain/perf/traceMatch'
 
 const props = defineProps<{
   traces: PerfTraceItem[]
   parallel?: number | null
   selectedTraceId: string | null
   traceSummary?: PerfTraceSummaryRow[] | null
-  workloadThroughput?: PerfWorkloadThroughputRow[] | null
   inlineAccuracy?: PerfInlineAccuracyResponse
 }>()
 
@@ -25,35 +20,57 @@ const isConcurrent = computed(() => (props.parallel ?? 1) > 1)
 const hasCacheHit = computed(() => props.traces.some((t) => t.cache_hit_rate != null))
 const hasWorkerId = computed(() => props.traces.some((t) => t.worker_id != null))
 
-/** Map conversation_id -> average inline accuracy score (semantic when present, else raw IoU). */
-const inlineScoreByConv = computed(() => {
+const traceIdentityMap = computed(() => buildTraceIdentityMap(props.traces))
+
+/** Map ``conversation_id::repeat`` -> average inline accuracy score (semantic when present, else raw IoU). */
+const inlineScoreByKey = computed(() => {
   const perTurn = props.inlineAccuracy?.per_turn ?? []
-  if (!perTurn.length) return new Map<string, number>()
+  if (!perTurn.length) return { exact: new Map<string, number>(), fallback: new Map<string, number>() }
   const useSemantic = props.inlineAccuracy?.semantic_score != null
-  const acc = new Map<string, { sum: number; count: number }>()
+  const exactAcc = new Map<string, { sum: number; count: number }>()
+  const convAcc = new Map<string, { sum: number; count: number }>()
   for (const t of perTurn) {
     const val = useSemantic && t.semantic_score != null ? t.semantic_score : t.score
-    const prev = acc.get(t.conversation_id)
-    if (prev) {
-      prev.sum += val
-      prev.count += 1
+    const key = traceIdentityKey(t.conversation_id, t.repeat)
+    const prevExact = exactAcc.get(key)
+    if (prevExact) {
+      prevExact.sum += val
+      prevExact.count += 1
     } else {
-      acc.set(t.conversation_id, { sum: val, count: 1 })
+      exactAcc.set(key, { sum: val, count: 1 })
+    }
+    const prevConv = convAcc.get(t.conversation_id)
+    if (prevConv) {
+      prevConv.sum += val
+      prevConv.count += 1
+    } else {
+      convAcc.set(t.conversation_id, { sum: val, count: 1 })
     }
   }
-  const out = new Map<string, number>()
-  for (const [k, v] of acc) out.set(k, (v.sum / v.count) * 100)
-  return out
+  const exact = new Map<string, number>()
+  for (const [k, v] of exactAcc) exact.set(k, (v.sum / v.count) * 100)
+  const fallback = new Map<string, number>()
+  for (const [k, v] of convAcc) fallback.set(k, (v.sum / v.count) * 100)
+  return { exact, fallback }
 })
 
-const hasInlineScores = computed(() =>
-  props.traces.some((t) => t.conversation_id != null && inlineScoreByConv.value.has(t.conversation_id)),
-)
+function inlineScoreFor(trace: PerfTraceItem): number | undefined {
+  const id = traceIdentityMap.value.get(trace.trace_id)
+  if (!id) return undefined
+  return (
+    inlineScoreByKey.value.exact.get(traceIdentityKey(id.conversationId, id.repeat)) ??
+    inlineScoreByKey.value.fallback.get(id.conversationId)
+  )
+}
+
+const hasInlineScores = computed(() => props.traces.some((t) => inlineScoreFor(t) != null))
 
 const activeTrace = computed(() => props.traces.find((t) => t.trace_id === props.selectedTraceId))
 
 function displayName(trace: PerfTraceItem): string {
-  return trace.conversation_id || trace.trace_id
+  const base = trace.conversation_id || trace.trace_id
+  const id = traceIdentityMap.value.get(trace.trace_id)
+  return id && id.repeat > 1 ? `${base} #${id.repeat}` : base
 }
 
 function toggleTrace(traceId: string): void {
@@ -142,17 +159,12 @@ function barStatusClass(trace: PerfTraceItem): string {
 const traceSummaryColumns: DataTableColumns<PerfTraceSummaryRow> = [
   { title: 'Metric', key: 'metric', minWidth: 165 },
   { title: 'Mean', key: 'mean', align: 'right', render: (r) => format(r.mean, 2) },
+  { title: 'Min', key: 'min', align: 'right', render: (r) => format(r.min, 2) },
   { title: 'P50', key: 'p50', align: 'right', render: (r) => format(r.p50, 2) },
   { title: 'P90', key: 'p90', align: 'right', render: (r) => format(r.p90, 2) },
+  { title: 'P95', key: 'p95', align: 'right', render: (r) => format(r.p95, 2) },
   { title: 'P99', key: 'p99', align: 'right', render: (r) => format(r.p99, 2) },
   { title: 'Max', key: 'max', align: 'right', render: (r) => format(r.max, 2) },
-]
-
-const workloadColumns: DataTableColumns<PerfWorkloadThroughputRow> = [
-  { title: 'Throughput Metric', key: 'metric', minWidth: 165 },
-  { title: 'Overall', key: 'overall', align: 'right', render: (r) => format(r.overall, 2) },
-  { title: 'Steady State', key: 'steady_state', align: 'right', render: (r) => format(r.steady_state, 2) },
-  { title: 'Last Window', key: 'last_window', align: 'right', render: (r) => format(r.last_window, 2) },
 ]
 
 const traceTableColumns = computed<DataTableColumns<PerfTraceItem>>(() => {
@@ -160,7 +172,7 @@ const traceTableColumns = computed<DataTableColumns<PerfTraceItem>>(() => {
     {
       title: 'Trace / Conversation',
       key: 'trace_id',
-      minWidth: 200,
+      width: 260,
       ellipsis: { tooltip: true },
       render: (row) =>
         h(NFlex, { align: 'center', size: 6, wrap: false }, () => [
@@ -177,14 +189,14 @@ const traceTableColumns = computed<DataTableColumns<PerfTraceItem>>(() => {
     {
       title: 'Turns',
       key: 'turn_count',
-      width: 72,
+      width: 84,
       align: 'right',
       sorter: (a, b) => a.turn_count - b.turn_count,
     },
     {
       title: 'Status',
       key: 'failed_count',
-      width: 90,
+      width: 84,
       align: 'center',
       render: (row) =>
         h(
@@ -200,7 +212,7 @@ const traceTableColumns = computed<DataTableColumns<PerfTraceItem>>(() => {
     {
       title: 'Trace Latency (s)',
       key: 'trace_latency_s',
-      width: 135,
+      minWidth: 155,
       align: 'right',
       sorter: (a, b) => a.trace_latency_s - b.trace_latency_s,
       render: (row) => format(row.trace_latency_s, 1),
@@ -208,7 +220,7 @@ const traceTableColumns = computed<DataTableColumns<PerfTraceItem>>(() => {
     {
       title: 'First TTFT (ms)',
       key: 'first_turn_ttft_ms',
-      width: 125,
+      minWidth: 140,
       align: 'right',
       sorter: (a, b) => (a.first_turn_ttft_ms ?? -1) - (b.first_turn_ttft_ms ?? -1),
       render: (row) => (row.first_turn_ttft_ms != null ? format(row.first_turn_ttft_ms, 0) : '—'),
@@ -216,7 +228,7 @@ const traceTableColumns = computed<DataTableColumns<PerfTraceItem>>(() => {
     {
       title: 'Avg TTFT (ms)',
       key: 'avg_ttft_ms',
-      width: 120,
+      minWidth: 130,
       align: 'right',
       sorter: (a, b) => (a.avg_ttft_ms ?? -1) - (b.avg_ttft_ms ?? -1),
       render: (row) => (row.avg_ttft_ms != null ? format(row.avg_ttft_ms, 0) : '—'),
@@ -224,7 +236,7 @@ const traceTableColumns = computed<DataTableColumns<PerfTraceItem>>(() => {
     {
       title: 'Avg TPOT (ms)',
       key: 'avg_tpot_ms',
-      width: 120,
+      minWidth: 130,
       align: 'right',
       sorter: (a, b) => (a.avg_tpot_ms ?? -1) - (b.avg_tpot_ms ?? -1),
       render: (row) => (row.avg_tpot_ms != null ? format(row.avg_tpot_ms, 1) : '—'),
@@ -232,7 +244,7 @@ const traceTableColumns = computed<DataTableColumns<PerfTraceItem>>(() => {
     {
       title: 'Tokens (P / C)',
       key: 'total_prompt_tokens',
-      width: 145,
+      minWidth: 145,
       align: 'right',
       sorter: (a, b) => a.total_prompt_tokens - b.total_prompt_tokens,
       render: (row) => `${format(row.total_prompt_tokens, 0)} / ${format(row.total_completion_tokens, 0)}`,
@@ -242,7 +254,7 @@ const traceTableColumns = computed<DataTableColumns<PerfTraceItem>>(() => {
     cols.push({
       title: 'Cache Hit',
       key: 'cache_hit_rate',
-      width: 100,
+      width: 112,
       align: 'right',
       sorter: (a, b) => (a.cache_hit_rate ?? -1) - (b.cache_hit_rate ?? -1),
       render: (row) => (row.cache_hit_rate != null ? `${format(row.cache_hit_rate, 1)}%` : '—'),
@@ -252,38 +264,15 @@ const traceTableColumns = computed<DataTableColumns<PerfTraceItem>>(() => {
     cols.push({
       title: 'Inline Score',
       key: 'inline_score',
-      width: 110,
+      width: 122,
       align: 'right',
-      sorter: (a, b) =>
-        (inlineScoreByConv.value.get(a.conversation_id ?? '') ?? -1) -
-        (inlineScoreByConv.value.get(b.conversation_id ?? '') ?? -1),
+      sorter: (a, b) => (inlineScoreFor(a) ?? -1) - (inlineScoreFor(b) ?? -1),
       render: (row) => {
-        const s = row.conversation_id != null ? inlineScoreByConv.value.get(row.conversation_id) : undefined
+        const s = inlineScoreFor(row)
         return s != null ? `${format(s, 1)}%` : '—'
       },
     })
   }
-  cols.push({
-    title: '',
-    key: 'action',
-    width: 88,
-    align: 'center',
-    render: (row) =>
-      h(
-        NButton,
-        {
-          size: 'tiny',
-          quaternary: row.trace_id !== props.selectedTraceId,
-          secondary: row.trace_id === props.selectedTraceId,
-          type: 'info',
-          onClick: (e: MouseEvent) => {
-            e.stopPropagation()
-            toggleTrace(row.trace_id)
-          },
-        },
-        () => (row.trace_id === props.selectedTraceId ? 'Selected' : 'Inspect'),
-      ),
-  })
   return cols
 })
 
@@ -293,8 +282,11 @@ const traceRowProps = (row: PerfTraceItem) => ({
   onClick: () => toggleTrace(row.trace_id),
 })
 
-const hasSummaryTables = computed(() => Boolean(props.traceSummary?.length || props.workloadThroughput?.length))
-const defaultExpanded = computed(() => ['trace_timeline', 'trace_table'])
+const defaultExpanded = computed(() => [
+  ...(props.traceSummary?.length ? ['trace_summary'] : []),
+  'trace_timeline',
+  'trace_table',
+])
 </script>
 
 <template>
@@ -316,32 +308,19 @@ const defaultExpanded = computed(() => ['trace_timeline', 'trace_table'])
     </template>
 
     <n-collapse :default-expanded-names="defaultExpanded">
-      <n-collapse-item v-if="hasSummaryTables" name="trace_summary" title="Trace & Workload Summary">
-        <div class="summary-grid">
-          <n-card v-if="traceSummary?.length" size="small" title="Trace-Level Distribution" :bordered="true">
-            <n-data-table
-              size="small"
-              :columns="traceSummaryColumns"
-              :data="traceSummary"
-              :row-key="(r: PerfTraceSummaryRow) => r.metric"
-              :bordered="false"
-            />
-          </n-card>
-          <n-card v-if="workloadThroughput?.length" size="small" title="Workload Throughput" :bordered="true">
-            <n-data-table
-              size="small"
-              :columns="workloadColumns"
-              :data="workloadThroughput"
-              :row-key="(r: PerfWorkloadThroughputRow) => r.metric"
-              :bordered="false"
-            />
-          </n-card>
-        </div>
+      <n-collapse-item v-if="traceSummary?.length" name="trace_summary" title="Trace-Level Distribution">
+        <n-data-table
+          size="small"
+          :columns="traceSummaryColumns"
+          :data="traceSummary"
+          :row-key="(r: PerfTraceSummaryRow) => r.metric"
+          :bordered="false"
+        />
       </n-collapse-item>
 
       <n-collapse-item name="trace_timeline" :title="isConcurrent ? 'Worker Execution Timeline' : 'Trace Timeline'">
         <p class="muted timeline-hint">
-          Click any trace bar to drill down into its per-turn charts and requests below.
+          Click any trace bar to drill down into Inline Accuracy and Requests below.
         </p>
         <div class="timeline-scroll">
           <div v-for="lane in timelineLanes" :key="lane.label" class="timeline-row">
@@ -409,7 +388,7 @@ const defaultExpanded = computed(() => ['trace_timeline', 'trace_table'])
           :row-props="traceRowProps"
           :bordered="false"
           :pagination="traces.length > 10 ? { pageSize: 10 } : false"
-          :scroll-x="960"
+          :scroll-x="1280"
         />
       </n-collapse-item>
     </n-collapse>
@@ -417,11 +396,6 @@ const defaultExpanded = computed(() => ['trace_timeline', 'trace_table'])
 </template>
 
 <style scoped>
-.summary-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
-  gap: 14px;
-}
 .timeline-hint {
   margin: 0 0 10px;
 }
