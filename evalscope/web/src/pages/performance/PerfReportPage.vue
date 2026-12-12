@@ -33,6 +33,7 @@ import type {
   PerfRunsListResponse,
   PerfWorkloadThroughputRow,
 } from '../../api/generated/contracts'
+import { buildQueryKey, useCachedQuery } from '../../api/useCachedQuery'
 import ChartCard from '../../charts/ChartCard.vue'
 import DataGrid from '../../components/DataGrid.vue'
 import RequestConversation from '../../components/RequestConversation.vue'
@@ -61,18 +62,109 @@ const runs = ref<PerfRunItem[]>([])
 const selected = ref('')
 const tab = ref('runs')
 const error = ref('')
-const requestError = ref('')
 const loading = ref(false)
-const loadingRequests = ref(false)
-const requests = ref<PerfRequestsResponse>()
 const status = ref('all')
 const page = ref(1)
 const pageSize = ref(50)
 const selectedTraceId = ref<string | null>(null)
 const allViewMode = ref<'auto' | 'overview' | 'sequence'>('auto')
+const runMetricsExpanded = ref<string[]>([
+  'workload_throughput',
+  'run_timeline',
+  'turn_profile',
+  'percentile_charts',
+  'percentile_table',
+])
 let detailController: AbortController | undefined
-let requestController: AbortController | undefined
 const run = computed(() => runs.value.find((r) => r.dir_name === selected.value))
+
+// Reset filter/pagination state before the cached queries evaluate their next keys.
+watch(selected, () => {
+  page.value = 1
+  status.value = 'all'
+  selectedTraceId.value = null
+  allViewMode.value = 'auto'
+  runMetricsExpanded.value = [
+    'workload_throughput',
+    'run_timeline',
+    'turn_profile',
+    'percentile_charts',
+    'percentile_table',
+  ]
+})
+watch(selectedTraceId, () => {
+  page.value = 1
+})
+
+// The request charts are drawn on the page from every request of the run; the table is paged.
+const requestsQuery = useCachedQuery<PerfRequestsResponse>(
+  () =>
+    selected.value
+      ? buildQueryKey('/api/v1/perf/requests', {
+          root_path: root.value,
+          path: path.value,
+          run: selected.value,
+          status: status.value === 'all' ? undefined : status.value,
+          trace_id: selectedTraceId.value || undefined,
+          page: page.value,
+          page_size: pageSize.value,
+        })
+      : null,
+  (signal) =>
+    api<PerfRequestsResponse>(
+      '/api/v1/perf/requests',
+      {
+        root_path: root.value,
+        path: path.value,
+        run: selected.value,
+        status: status.value === 'all' ? undefined : status.value,
+        trace_id: selectedTraceId.value || undefined,
+        page: page.value,
+        page_size: pageSize.value,
+      },
+      signal,
+    ),
+  { keepPreviousData: true },
+)
+const { data: requests, error: requestError, loading: loadingRequests } = requestsQuery
+
+const metricsQuery = useCachedQuery<PerfRequestMetricsResponse>(
+  () =>
+    selected.value
+      ? buildQueryKey('/api/v1/perf/request-metrics', {
+          root_path: root.value,
+          path: path.value,
+          run: selected.value,
+        })
+      : null,
+  (signal) =>
+    api<PerfRequestMetricsResponse>(
+      '/api/v1/perf/request-metrics',
+      { root_path: root.value, path: path.value, run: selected.value },
+      signal,
+    ),
+  { keepPreviousData: true },
+)
+const { data: metrics, error: metricsError, loading: loadingMetrics } = metricsQuery
+
+const inlineAccuracyQuery = useCachedQuery<PerfInlineAccuracyResponse>(
+  () =>
+    selected.value && run.value?.has_inline_accuracy
+      ? buildQueryKey('/api/v1/perf/inline-accuracy', {
+          root_path: root.value,
+          path: path.value,
+          run: selected.value,
+        })
+      : null,
+  (signal) =>
+    api<PerfInlineAccuracyResponse>(
+      '/api/v1/perf/inline-accuracy',
+      { root_path: root.value, path: path.value, run: selected.value },
+      signal,
+    ),
+  { keepPreviousData: true },
+)
+const { data: inlineAccuracy, error: inlineAccuracyError, loading: loadingInlineAccuracy } = inlineAccuracyQuery
 // Fields already shown in the top report header card (or page title).
 const HEADER_BASIC_KEYS = new Set([
   'Alias',
@@ -170,15 +262,6 @@ const summaryRows = computed(
       ),
     ) || [],
 )
-// The request charts are drawn on the page from every request of the run; the table is paged.
-const metrics = ref<PerfRequestMetricsResponse>()
-const metricsError = ref('')
-const loadingMetrics = ref(false)
-let metricsController: AbortController | undefined
-const inlineAccuracy = ref<PerfInlineAccuracyResponse>()
-const inlineAccuracyError = ref('')
-const loadingInlineAccuracy = ref(false)
-let inlineAccuracyController: AbortController | undefined
 const traces = computed(() => metrics.value?.traces ?? [])
 const hasMultipleTraces = computed(() => traces.value.length > 1)
 const traceIdentityMap = computed(() => buildTraceIdentityMap(traces.value))
@@ -218,13 +301,6 @@ const runTurnProfileCharts = computed(() => {
   }
   return out
 })
-const runMetricsExpanded = ref<string[]>([
-  'workload_throughput',
-  'run_timeline',
-  'turn_profile',
-  'percentile_charts',
-  'percentile_table',
-])
 const showSequentialViewToggle = computed(
   () => hasMultipleTraces.value && !selectedTraceId.value && effectiveParallel.value <= 1,
 )
@@ -258,94 +334,12 @@ const requestCharts = computed(() =>
   }),
 )
 const percentileCharts = computed(() => describePercentileCharts(percentileRows.value, inputOnly.value))
-const metricsCache = new Map<string, PerfRequestMetricsResponse>()
-const inlineAccuracyCache = new Map<string, PerfInlineAccuracyResponse>()
-function runCacheKey(runName: string): string {
-  return `${root.value}\0${path.value}\0${runName}`
-}
-async function loadMetrics(force = false) {
-  metricsController?.abort()
-  if (!selected.value) return
-  const key = runCacheKey(selected.value)
-  if (!force) {
-    const cached = metricsCache.get(key)
-    if (cached) {
-      metrics.value = cached
-      metricsError.value = ''
-      loadingMetrics.value = false
-      return
-    }
-  }
-  const current = new AbortController()
-  metricsController = current
-  loadingMetrics.value = true
-  metricsError.value = ''
-  try {
-    const res = await api<PerfRequestMetricsResponse>(
-      '/api/v1/perf/request-metrics',
-      { root_path: root.value, path: path.value, run: selected.value },
-      current.signal,
-    )
-    if (!current.signal.aborted) {
-      metricsCache.set(key, res)
-      metrics.value = res
-    }
-  } catch (e) {
-    if (!current.signal.aborted) {
-      metrics.value = undefined
-      metricsError.value = e instanceof Error ? e.message : String(e)
-    }
-  } finally {
-    if (!current.signal.aborted) loadingMetrics.value = false
-  }
-}
-async function loadInlineAccuracy(force = false) {
-  inlineAccuracyController?.abort()
-  if (!selected.value || !run.value?.has_inline_accuracy) {
-    inlineAccuracy.value = undefined
-    inlineAccuracyError.value = ''
-    loadingInlineAccuracy.value = false
-    return
-  }
-  const key = runCacheKey(selected.value)
-  if (!force) {
-    const cached = inlineAccuracyCache.get(key)
-    if (cached) {
-      inlineAccuracy.value = cached
-      inlineAccuracyError.value = ''
-      loadingInlineAccuracy.value = false
-      return
-    }
-  }
-  const current = new AbortController()
-  inlineAccuracyController = current
-  loadingInlineAccuracy.value = true
-  inlineAccuracyError.value = ''
-  try {
-    const res = await api<PerfInlineAccuracyResponse>(
-      '/api/v1/perf/inline-accuracy',
-      { root_path: root.value, path: path.value, run: selected.value },
-      current.signal,
-    )
-    if (!current.signal.aborted) {
-      inlineAccuracyCache.set(key, res)
-      inlineAccuracy.value = res
-    }
-  } catch (e) {
-    if (!current.signal.aborted) {
-      inlineAccuracy.value = undefined
-      inlineAccuracyError.value = e instanceof Error ? e.message : String(e)
-    }
-  } finally {
-    if (!current.signal.aborted) loadingInlineAccuracy.value = false
-  }
-}
 const sweepCharts = computed(() => describeSweepCharts(detail.value?.summary_rows ?? [], inputOnly.value))
 async function load() {
   detailController?.abort()
-  requestController?.abort()
-  metricsController?.abort()
-  inlineAccuracyController?.abort()
+  requestsQuery.reset()
+  metricsQuery.reset()
+  inlineAccuracyQuery.reset()
   const current = new AbortController()
   detailController = current
   loading.value = true
@@ -353,12 +347,6 @@ async function load() {
   detail.value = undefined
   runs.value = []
   selected.value = ''
-  metricsCache.clear()
-  inlineAccuracyCache.clear()
-  requests.value = undefined
-  metrics.value = undefined
-  inlineAccuracy.value = undefined
-  inlineAccuracyError.value = ''
   if (!path.value) {
     error.value = 'The URL is missing the path parameter'
     loading.value = false
@@ -380,36 +368,6 @@ async function load() {
     if (!current.signal.aborted) loading.value = false
   }
 }
-async function loadRequests() {
-  requestController?.abort()
-  if (!selected.value) return
-  const current = new AbortController()
-  requestController = current
-  loadingRequests.value = true
-  requestError.value = ''
-  try {
-    requests.value = await api<PerfRequestsResponse>(
-      '/api/v1/perf/requests',
-      {
-        root_path: root.value,
-        path: path.value,
-        run: selected.value,
-        status: status.value === 'all' ? undefined : status.value,
-        trace_id: selectedTraceId.value || undefined,
-        page: page.value,
-        page_size: pageSize.value,
-      },
-      current.signal,
-    )
-  } catch (e) {
-    if (!current.signal.aborted) {
-      requests.value = undefined
-      requestError.value = e instanceof Error ? e.message : String(e)
-    }
-  } finally {
-    if (!current.signal.aborted) loadingRequests.value = false
-  }
-}
 watch(
   () => [root.value, path.value],
   () => {
@@ -417,37 +375,6 @@ watch(
   },
   { immediate: true },
 )
-watch(selected, () => {
-  page.value = 1
-  status.value = 'all'
-  selectedTraceId.value = null
-  allViewMode.value = 'auto'
-  runMetricsExpanded.value = [
-    'workload_throughput',
-    'run_timeline',
-    'turn_profile',
-    'percentile_charts',
-    'percentile_table',
-  ]
-  // Keep previous run's metrics/inlineAccuracy mounted while fetching an uncached run
-  // so Workload Throughput / Timeline / Turn Profile never unmount and jump the layout.
-  const key = selected.value ? runCacheKey(selected.value) : ''
-  const cachedMetrics = key ? metricsCache.get(key) : undefined
-  if (cachedMetrics) metrics.value = cachedMetrics
-  const cachedInline = key ? inlineAccuracyCache.get(key) : undefined
-  if (cachedInline) inlineAccuracy.value = cachedInline
-  inlineAccuracyError.value = ''
-  void loadRequests()
-  void loadMetrics()
-  void loadInlineAccuracy()
-})
-watch(selectedTraceId, () => {
-  page.value = 1
-  void loadRequests()
-})
-watch([page, status, pageSize], () => {
-  void loadRequests()
-})
 function changeStatus(value: string) {
   page.value = 1
   status.value = value
@@ -464,9 +391,6 @@ function back() {
 }
 onBeforeUnmount(() => {
   detailController?.abort()
-  requestController?.abort()
-  metricsController?.abort()
-  inlineAccuracyController?.abort()
 })
 </script>
 <template>
@@ -562,7 +486,7 @@ onBeforeUnmount(() => {
                     :columns="requestColumns"
                     :rows="requestRows"
                     :help-markdown="WALL_CLOCK_TIMELINE_GUIDE_MD"
-                    @retry="loadMetrics(true)"
+                    @retry="metricsQuery.refresh()"
                   />
                 </n-collapse-item>
                 <n-collapse-item v-if="runTurnProfileCharts.length" name="turn_profile" title="Turn Profile">
@@ -578,7 +502,7 @@ onBeforeUnmount(() => {
                       :columns="requestColumns"
                       :rows="requestRows"
                       :help-markdown="TURN_PROFILE_GUIDE_MD"
-                      @retry="loadMetrics(true)"
+                      @retry="metricsQuery.refresh()"
                     />
                   </div>
                 </n-collapse-item>
@@ -612,7 +536,7 @@ onBeforeUnmount(() => {
               :error="inlineAccuracyError"
               :traces="traces"
               :selected-trace-id="selectedTraceId"
-              @retry="loadInlineAccuracy(true)"
+              @retry="inlineAccuracyQuery.refresh()"
               @update:selected-trace-id="selectedTraceId = $event"
             />
             <n-card title="Requests" :bordered="false">
@@ -643,7 +567,7 @@ onBeforeUnmount(() => {
                     <div class="charts-grid"><chart-card v-for="chart in requestCharts" :key="`${selectedTraceId ?? 'all'}-${chart.id}`" :title="chart.title"
                         :class="{ 'wide-chart': chart.wide }" :spec="chart.spec" :note="chart.note" :uid="`${selectedTraceId ?? 'all'}-${chart.id}`"
                         :loading="loadingMetrics" :error="metricsError" :columns="requestColumns" :rows="requestRows"
-                        @retry="loadMetrics(true)" /></div>
+                        @retry="metricsQuery.refresh()" /></div>
                   </n-collapse-item>
                   <n-collapse-item name="requests_table" title="Table">
                     <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="section"><n-select :value="status" @update:value="changeStatus" style="width:180px"
@@ -652,7 +576,7 @@ onBeforeUnmount(() => {
                         quaternary type="info" @click="exportRequests">Download CSV</n-button>
                     </n-flex>
                     <n-alert v-if="requestError" type="error" class="section">{{ requestError }} <n-button
-                        @click="loadRequests">Retry</n-button></n-alert>
+                        @click="requestsQuery.refresh()">Retry</n-button></n-alert>
                     <data-grid ref="requestsTable" :exportable="false" :paged="false" row-key="Index" :expand="expandRequest" name="requests" :columns="requestColumns"
                       :rows="requestRows" :loading="loadingRequests" />
                     <n-pagination class="pagination" v-model:page="page" :page-size="pageSize"

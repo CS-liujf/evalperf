@@ -1,17 +1,35 @@
 <script lang="ts" setup>
-import { NAlert, NCard, NSkeleton } from 'naive-ui'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { NAlert, NButton, NCard, NSkeleton } from 'naive-ui'
+import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../api/client'
 import type { PerfInlineAccuracyTurnDetailResponse } from '../api/generated/contracts'
+import { buildQueryKey, useCachedQuery } from '../api/useCachedQuery'
 import { renderMarkdown } from '../domain/markdown/vditorWarmup'
 import { formatAssistantMessageMarkdown } from '../domain/perf/messageMarkdown'
 import { dark } from '../state'
 
 const props = defineProps<{ root: string; path: string; run: string; index: number }>()
 
-const detail = ref<PerfInlineAccuracyTurnDetailResponse>()
-const error = ref('')
-const loading = ref(true)
+const {
+  data: detail,
+  error,
+  loading,
+  refresh,
+} = useCachedQuery<PerfInlineAccuracyTurnDetailResponse>(
+  () =>
+    buildQueryKey('/api/v1/perf/inline-accuracy-turn', {
+      root_path: props.root,
+      path: props.path,
+      run: props.run,
+      index: props.index,
+    }),
+  (signal) =>
+    api<PerfInlineAccuracyTurnDetailResponse>(
+      '/api/v1/perf/inline-accuracy-turn',
+      { root_path: props.root, path: props.path, run: props.run, index: props.index },
+      signal,
+    ),
+)
 const expectedEl = ref<HTMLElement>()
 const modelEl = ref<HTMLElement>()
 
@@ -24,69 +42,51 @@ const modelMd = computed(() =>
     : formatAssistantMessageMarkdown(detail.value?.model, 'Model output unavailable.'),
 )
 
-function render(): void {
+async function render(): Promise<void> {
+  if (loading.value || !detail.value) return
   const opts = { cdn: '/vditor', theme: dark.value ? 'dark' : 'light' } as const
-  void nextTick()
-    .then(() =>
-      Promise.all([
-        expectedEl.value ? renderMarkdown(expectedEl.value, expectedMd.value, opts) : Promise.resolve(),
-        modelEl.value ? renderMarkdown(modelEl.value, modelMd.value, opts) : Promise.resolve(),
-      ]),
-    )
-    .catch((e) => console.warn('[vditor] inline turn detail failed:', e))
-}
-
-let controller: AbortController | undefined
-async function load() {
-  controller?.abort()
-  const current = new AbortController()
-  controller = current
-  loading.value = true
-  error.value = ''
   try {
-    const response = await api<PerfInlineAccuracyTurnDetailResponse>(
-      '/api/v1/perf/inline-accuracy-turn',
-      { root_path: props.root, path: props.path, run: props.run, index: props.index },
-      current.signal,
-    )
-    if (!current.signal.aborted) {
-      detail.value = response
-      render()
-    }
+    await Promise.all([
+      expectedEl.value ? renderMarkdown(expectedEl.value, expectedMd.value, opts) : Promise.resolve(),
+      modelEl.value ? renderMarkdown(modelEl.value, modelMd.value, opts) : Promise.resolve(),
+    ])
   } catch (e) {
-    if (!current.signal.aborted) error.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    if (!current.signal.aborted) loading.value = false
+    console.warn('[vditor] inline turn detail failed:', e)
   }
 }
 
+onMounted(() => {
+  void render()
+})
+
 watch(
-  () => [props.root, props.path, props.run, props.index],
+  [detail, loading, dark],
   () => {
-    void load()
+    void render()
   },
-  { immediate: true },
+  { flush: 'post' },
 )
-watch(dark, render)
-onBeforeUnmount(() => controller?.abort())
 </script>
 
 <template>
-  <n-alert v-if="error" type="error">{{ error }}</n-alert>
+  <n-alert v-if="error" type="error">
+    {{ error }}
+    <n-button size="tiny" quaternary @click="refresh()">Retry</n-button>
+  </n-alert>
   <div v-else class="turn-detail-grid">
     <n-card size="small" title="Expected (Reference)" :bordered="true" :segmented="{ content: true }" class="turn-card">
       <div v-if="loading" class="skeleton-body">
         <n-skeleton text :repeat="3" />
         <n-skeleton text style="width: 60%" />
       </div>
-      <div v-show="!loading" class="pane-body"><div ref="expectedEl" /></div>
+      <div v-show="!loading && !!detail" class="pane-body"><div ref="expectedEl" /></div>
     </n-card>
     <n-card size="small" title="Model Output" :bordered="true" :segmented="{ content: true }" class="turn-card">
       <div v-if="loading" class="skeleton-body">
         <n-skeleton text :repeat="3" />
         <n-skeleton text style="width: 60%" />
       </div>
-      <div v-show="!loading" class="pane-body"><div ref="modelEl" /></div>
+      <div v-show="!loading && !!detail" class="pane-body"><div ref="modelEl" /></div>
     </n-card>
   </div>
 </template>

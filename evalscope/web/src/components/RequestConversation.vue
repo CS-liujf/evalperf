@@ -1,8 +1,9 @@
 <script lang="ts" setup>
 import { NAlert, NButton, NCard, NFlex, NRadioButton, NRadioGroup, NSkeleton, NTag } from 'naive-ui'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { api, format } from '../api/client'
 import type { PerfRequestConversationResponse, PerfRequestReproResponse } from '../api/generated/contracts'
+import { buildQueryKey, useCachedQuery } from '../api/useCachedQuery'
 // Also imported for its warm-up: the markdown engine starts loading with the report page,
 // so an expanded row shows highlighted content without a stall.
 import { renderMarkdown } from '../domain/markdown/vditorWarmup'
@@ -13,14 +14,49 @@ const MAX_VDITOR_REPRO_CHARS = 250_000
 
 const props = defineProps<{ root: string; path: string; run: string; rowId: number }>()
 
-const data = ref<PerfRequestConversationResponse>()
-const error = ref('')
-const loading = ref(true)
-
 const view = ref<'formatted' | 'repro'>('formatted')
-const repro = ref<PerfRequestReproResponse>()
-const reproLoading = ref(false)
-const reproError = ref('')
+watch(
+  () => [props.root, props.path, props.run, props.rowId],
+  () => {
+    view.value = 'formatted'
+  },
+)
+
+const convQuery = useCachedQuery<PerfRequestConversationResponse>(
+  () =>
+    buildQueryKey('/api/v1/perf/request-conversation', {
+      root_path: props.root,
+      path: props.path,
+      run: props.run,
+      row_id: props.rowId,
+    }),
+  (signal) =>
+    api<PerfRequestConversationResponse>(
+      '/api/v1/perf/request-conversation',
+      { root_path: props.root, path: props.path, run: props.run, row_id: props.rowId },
+      signal,
+    ),
+)
+const { data, error, loading } = convQuery
+
+const reproQuery = useCachedQuery<PerfRequestReproResponse>(
+  () =>
+    view.value === 'repro'
+      ? buildQueryKey('/api/v1/perf/request-repro', {
+          root_path: props.root,
+          path: props.path,
+          run: props.run,
+          row_id: props.rowId,
+        })
+      : null,
+  (signal) =>
+    api<PerfRequestReproResponse>(
+      '/api/v1/perf/request-repro',
+      { root_path: props.root, path: props.path, run: props.run, row_id: props.rowId },
+      signal,
+    ),
+)
+const { data: repro, error: reproError, loading: reproLoading } = reproQuery
 
 const chatEl = ref<HTMLElement>()
 const prevEl = ref<HTMLElement>()
@@ -68,88 +104,28 @@ const reproSummary = computed(() => {
   return `1 line · Target (${repro.value.target_message_count} msgs, no prior prefix)`
 })
 
-function renderActivePanes(): void {
+async function renderActivePanes(): Promise<void> {
+  if (loading.value || !data.value) return
   const opts = { cdn: '/vditor', theme: dark.value ? 'dark' : 'light' } as const
-  void nextTick()
-    .then(async () => {
-      if (view.value === 'repro') {
-        if (repro.value && !reproTooLargeForVditor.value && reproEl.value) {
-          await renderMarkdown(reproEl.value, fenced('json', repro.value.jsonl), opts)
-        }
-        return
-      }
-      if (isAgentic.value) {
-        await Promise.all([
-          prevEl.value ? renderMarkdown(prevEl.value, prevMarkdown.value, opts) : Promise.resolve(),
-          outputEl.value ? renderMarkdown(outputEl.value, outputMarkdown.value, opts) : Promise.resolve(),
-        ])
-        return
-      }
-      if (chatEl.value) {
-        await renderMarkdown(chatEl.value, chatMarkdown.value, opts)
-      }
-    })
-    .catch((e) => console.warn('[vditor] request conversation failed:', e))
-}
-
-let convController: AbortController | undefined
-let reproController: AbortController | undefined
-
-async function loadConversation() {
-  convController?.abort()
-  reproController?.abort()
-  const current = new AbortController()
-  convController = current
-  loading.value = true
-  error.value = ''
-  view.value = 'formatted'
-  repro.value = undefined
-  reproError.value = ''
-  reproLoading.value = false
   try {
-    const response = await api<PerfRequestConversationResponse>(
-      '/api/v1/perf/request-conversation',
-      { root_path: props.root, path: props.path, run: props.run, row_id: props.rowId },
-      current.signal,
-    )
-    if (!current.signal.aborted) {
-      data.value = response
-      loading.value = false
-      renderActivePanes()
+    if (view.value === 'repro') {
+      if (!reproLoading.value && repro.value && !reproTooLargeForVditor.value && reproEl.value) {
+        await renderMarkdown(reproEl.value, fenced('json', repro.value.jsonl), opts)
+      }
+      return
+    }
+    if (isAgentic.value) {
+      await Promise.all([
+        prevEl.value ? renderMarkdown(prevEl.value, prevMarkdown.value, opts) : Promise.resolve(),
+        outputEl.value ? renderMarkdown(outputEl.value, outputMarkdown.value, opts) : Promise.resolve(),
+      ])
+      return
+    }
+    if (chatEl.value) {
+      await renderMarkdown(chatEl.value, chatMarkdown.value, opts)
     }
   } catch (e) {
-    if (!current.signal.aborted) {
-      error.value = e instanceof Error ? e.message : String(e)
-      loading.value = false
-    }
-  }
-}
-
-async function ensureRepro(): Promise<PerfRequestReproResponse | null> {
-  if (repro.value) return repro.value
-  reproController?.abort()
-  const current = new AbortController()
-  reproController = current
-  reproLoading.value = true
-  reproError.value = ''
-  try {
-    const response = await api<PerfRequestReproResponse>(
-      '/api/v1/perf/request-repro',
-      { root_path: props.root, path: props.path, run: props.run, row_id: props.rowId },
-      current.signal,
-    )
-    if (!current.signal.aborted) {
-      repro.value = response
-      reproLoading.value = false
-      return response
-    }
-    return null
-  } catch (e) {
-    if (!current.signal.aborted) {
-      reproError.value = e instanceof Error ? e.message : String(e)
-      reproLoading.value = false
-    }
-    return null
+    console.warn('[vditor] request conversation failed:', e)
   }
 }
 
@@ -167,31 +143,24 @@ function handleDownloadRepro() {
   URL.revokeObjectURL(url)
 }
 
+onMounted(() => {
+  void renderActivePanes()
+})
+
 watch(
-  () => [props.root, props.path, props.run, props.rowId],
+  [data, loading, repro, reproLoading, view, dark],
   () => {
-    void loadConversation()
+    void renderActivePanes()
   },
-  { immediate: true },
+  { flush: 'post' },
 )
-
-watch(view, async (nextView) => {
-  if (nextView === 'repro') {
-    await ensureRepro()
-  }
-  renderActivePanes()
-})
-
-watch(dark, renderActivePanes)
-
-onBeforeUnmount(() => {
-  convController?.abort()
-  reproController?.abort()
-})
 </script>
 
 <template>
-  <n-alert v-if="error" type="error">{{ error }}</n-alert>
+  <n-alert v-if="error" type="error">
+    {{ error }}
+    <n-button size="tiny" quaternary @click="convQuery.refresh()">Retry</n-button>
+  </n-alert>
   <div v-else class="conv-wrap">
     <div v-if="loading" class="turn-detail-grid">
       <n-card size="small" :bordered="true" class="conv-card">
@@ -260,7 +229,7 @@ onBeforeUnmount(() => {
           </div>
           <n-alert v-else-if="reproError" type="error">
             {{ reproError }}
-            <n-button size="tiny" quaternary @click="ensureRepro().then(renderActivePanes)">Retry</n-button>
+            <n-button size="tiny" quaternary @click="reproQuery.refresh()">Retry</n-button>
           </n-alert>
           <template v-else-if="repro">
             <pre v-if="reproTooLargeForVditor" class="raw-repro"><code>{{ repro.jsonl }}</code></pre>
