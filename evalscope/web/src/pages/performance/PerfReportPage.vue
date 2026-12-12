@@ -12,8 +12,6 @@ import {
   NEmpty,
   NFlex,
   NPagination,
-  NRadioButton,
-  NRadioGroup,
   NSelect,
   NSkeleton,
   NSpin,
@@ -67,7 +65,6 @@ const status = ref('all')
 const page = ref(1)
 const pageSize = ref(50)
 const selectedTraceId = ref<string | null>(null)
-const allViewMode = ref<'auto' | 'overview' | 'sequence'>('auto')
 const runMetricsExpanded = ref<string[]>([
   'workload_throughput',
   'run_timeline',
@@ -83,7 +80,6 @@ watch(selected, () => {
   page.value = 1
   status.value = 'all'
   selectedTraceId.value = null
-  allViewMode.value = 'auto'
   runMetricsExpanded.value = [
     'workload_throughput',
     'run_timeline',
@@ -301,13 +297,6 @@ const runTurnProfileCharts = computed(() => {
   }
   return out
 })
-const showSequentialViewToggle = computed(
-  () => hasMultipleTraces.value && !selectedTraceId.value && effectiveParallel.value <= 1,
-)
-const effectiveAllMode = computed<'overview' | 'sequence'>(() => {
-  if (allViewMode.value !== 'auto') return allViewMode.value
-  return effectiveParallel.value > 1 || traces.value.length > 5 ? 'overview' : 'sequence'
-})
 const traceOptions = computed(() => [
   { label: `All traces (${traces.value.length})`, value: '__all__' },
   ...traces.value.map((t, idx) => {
@@ -330,7 +319,6 @@ const requestCharts = computed(() =>
     parallel: effectiveParallel.value,
     traces: traces.value,
     selectedTraceId: selectedTraceId.value,
-    allViewMode: allViewMode.value,
   }),
 )
 const percentileCharts = computed(() => describePercentileCharts(percentileRows.value, inputOnly.value))
@@ -541,29 +529,18 @@ onBeforeUnmount(() => {
             />
             <n-card title="Requests" :bordered="false">
               <template v-if="hasMultipleTraces" #header-extra>
-                <n-flex align="center" :size="10" :wrap="true">
-                  <n-radio-group
-                    v-if="showSequentialViewToggle"
-                    :value="effectiveAllMode"
-                    size="small"
-                    @update:value="allViewMode = $event"
-                  >
-                    <n-radio-button value="sequence">Sequence</n-radio-button>
-                    <n-radio-button value="overview">Overview</n-radio-button>
-                  </n-radio-group>
-                  <n-select
-                    :value="traceSelectValue"
-                    :options="traceOptions"
-                    size="small"
-                    filterable
-                    style="min-width: 240px; max-width: 380px"
-                    @update:value="changeTrace"
-                  />
-                </n-flex>
+                <n-select
+                  :value="traceSelectValue"
+                  :options="traceOptions"
+                  size="small"
+                  filterable
+                  style="min-width: 240px; max-width: 380px"
+                  @update:value="changeTrace"
+                />
               </template>
               <template v-if="run.has_requests">
                 <n-collapse :default-expanded-names="['request_charts', 'requests_table']">
-                  <n-collapse-item name="request_charts" title="Charts">
+                  <n-collapse-item v-if="requestCharts.length" name="request_charts" title="Charts">
                     <div class="charts-grid"><chart-card v-for="chart in requestCharts" :key="`${selectedTraceId ?? 'all'}-${chart.id}`" :title="chart.title"
                         :class="{ 'wide-chart': chart.wide }" :spec="chart.spec" :note="chart.note" :uid="`${selectedTraceId ?? 'all'}-${chart.id}`"
                         :loading="loadingMetrics" :error="metricsError" :columns="requestColumns" :rows="requestRows"

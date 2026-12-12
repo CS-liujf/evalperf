@@ -36,9 +36,6 @@ interface SequenceContext {
   /** X coordinate for each item in ``requests`` (1..N for request index, or turn_index when drilled down). */
   xPositions: number[]
   xLabel: string
-  /** Indices (into ``requests``) where a new trace starts (index > 0). */
-  traceBreaks: Set<number>
-  markLines?: Array<{ x: number; label?: string }>
   pointDetailsByX?: Record<number, TooltipDetail[] | undefined>
 }
 
@@ -47,39 +44,17 @@ function shortTraceLabel(traceId: string, convId?: string | null): string {
   return raw.length > 22 ? `${raw.slice(0, 20)}…` : raw
 }
 
-function buildSequenceContext(
-  requests: Requests,
-  options: { drilledDown: boolean; multiTraceSequence: boolean },
-): SequenceContext {
-  const xPositions = options.drilledDown
+function buildSequenceContext(requests: Requests, drilledDown: boolean): SequenceContext {
+  const xPositions = drilledDown
     ? requests.map((r, i) => (r.turn_index != null && r.turn_index > 0 ? r.turn_index : i + 1))
     : requests.map((_, i) => requestNumber(i))
-  const xLabel = options.drilledDown ? 'Turn' : 'Request Index'
-
-  const traceBreaks = new Set<number>()
-  const markLines: Array<{ x: number; label?: string }> = []
-  if (options.multiTraceSequence) {
-    let traceOrdinal = 1
-    for (let i = 1; i < requests.length; i++) {
-      const prevTid = requests[i - 1].trace_id
-      const curTid = requests[i].trace_id
-      if (curTid && curTid !== prevTid) {
-        traceOrdinal += 1
-        traceBreaks.add(i)
-        markLines.push({ x: xPositions[i] - 0.5, label: `T${traceOrdinal}` })
-      }
-    }
-  }
+  const xLabel = drilledDown ? 'Turn' : 'Request Index'
 
   let hasDetails = false
   const pointDetailsByX: Record<number, TooltipDetail[] | undefined> = {}
   requests.forEach((request, i) => {
     const details: TooltipDetail[] = []
-    if (options.multiTraceSequence && request.trace_id) {
-      const traceName = shortTraceLabel(request.trace_id, request.conversation_id)
-      const turnPart = request.turn_index != null ? ` · Turn #${request.turn_index}` : ''
-      details.push(`Trace: ${traceName}${turnPart}`)
-    } else if (options.drilledDown) {
+    if (drilledDown) {
       details.push(`Global Request #${request.index + 1}`)
     }
     const chunkSummary =
@@ -104,22 +79,12 @@ function buildSequenceContext(
   return {
     xPositions,
     xLabel,
-    traceBreaks,
-    ...(markLines.length ? { markLines } : {}),
     ...(hasDetails ? { pointDetailsByX } : {}),
   }
 }
 
-/** Insert null gap markers before trace boundaries so line/area series never bridge unrelated traces. */
-function pointsWithBreaks(ctx: SequenceContext, values: Array<number | null>): Array<[number, number | null]> {
-  const out: Array<[number, number | null]> = []
-  for (let i = 0; i < values.length; i++) {
-    if (ctx.traceBreaks.has(i) && i > 0) {
-      out.push([(ctx.xPositions[i - 1] + ctx.xPositions[i]) / 2, null])
-    }
-    out.push([ctx.xPositions[i], values[i]])
-  }
-  return out
+function sequencePoints(ctx: SequenceContext, values: Array<number | null>): Array<[number, number | null]> {
+  return values.map((value, i) => [ctx.xPositions[i], value])
 }
 
 function line(
@@ -131,7 +96,7 @@ function line(
   extra: Partial<Series> = {},
 ): Series {
   const values = requests.map((request) => orZero(pick(request)))
-  return { name, kind: 'line', color, points: pointsWithBreaks(ctx, values), ...extra }
+  return { name, kind: 'line', color, points: sequencePoints(ctx, values), ...extra }
 }
 
 /**
@@ -155,7 +120,6 @@ function sequenceAxis(ctx: SequenceContext): ChartSpec['x'] {
     label: ctx.xLabel,
     ticks,
     range: [minX, Math.max(last, minX + 1)],
-    ...(ctx.markLines ? { markLines: ctx.markLines } : {}),
     ...(ctx.pointDetailsByX ? { pointDetailsByX: ctx.pointDetailsByX } : {}),
   }
 }
@@ -255,7 +219,7 @@ function latencyBreakdownSpec(requests: Requests, ctx: SequenceContext): ChartSp
             color: CHART_COLORS.purple,
             tooltipOnly: true,
             ...SECONDS,
-            points: pointsWithBreaks(ctx, totalValues),
+            points: sequencePoints(ctx, totalValues),
           },
         ],
       },
@@ -284,7 +248,7 @@ function cacheHitSpec(requests: Requests, ctx: SequenceContext): ChartSpec {
             kind: 'area',
             color: CHART_COLORS.green,
             decimals: 1,
-            points: pointsWithBreaks(ctx, cacheHitValues(requests)),
+            points: sequencePoints(ctx, cacheHitValues(requests)),
           },
         ],
       },
@@ -331,7 +295,7 @@ function contextSpec(requests: Requests, ctx: SequenceContext, withCacheHit: boo
       color: CHART_COLORS.latency,
       markers: false,
       decimals: 0,
-      points: pointsWithBreaks(ctx, cachedValues),
+      points: sequencePoints(ctx, cachedValues),
     },
     {
       name: 'Prompt tokens',
@@ -339,7 +303,7 @@ function contextSpec(requests: Requests, ctx: SequenceContext, withCacheHit: boo
       color: CHART_COLORS.purple,
       decimals: 0,
       tooltipOnly: true,
-      points: pointsWithBreaks(
+      points: sequencePoints(
         ctx,
         requests.map((request) => request.prompt_tokens),
       ),
@@ -353,7 +317,7 @@ function contextSpec(requests: Requests, ctx: SequenceContext, withCacheHit: boo
       unit: '%',
       decimals: 1,
       tooltipOnly: true,
-      points: pointsWithBreaks(ctx, cacheHitValues(requests)),
+      points: sequencePoints(ctx, cacheHitValues(requests)),
     })
   }
   const hasMedianItl = requests.some((request) => request.median_itl_ms != null)
@@ -592,15 +556,15 @@ export interface RequestChartsOptions {
   parallel?: number | null
   traces?: PerfTraceItem[] | null
   selectedTraceId?: string | null
-  /** Multi-trace All-scope mode: 'auto' chooses overview for parallel>1 or >5 traces, sequence for <=5 sequential traces. */
-  allViewMode?: 'auto' | 'overview' | 'sequence'
 }
 
 /**
  * The chart cards of the Requests section, in the order they are shown.
  *
- * Adapts automatically between single-trace (or drilled-down trace), sequential
- * multi-trace, and concurrent multi-parallel runs.
+ * - Single-trace run (or drilled down into a specific trace): full per-turn / per-request
+ *   sequence charts plus scaling scatters.
+ * - Multi-trace run in All traces scope (both Parallel = 1 and Parallel > 1): unified
+ *   cross-trace scaling scatters.
  */
 export function requestCharts(requests: Requests | undefined, options: RequestChartsOptions): ChartDef[] {
   const nTraces = options.traces?.length ?? 0
@@ -632,14 +596,14 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
     return placeholders
   }
 
-  // Case A: Single-trace (either 1x1 run or drilled down into a single trace).
+  // Single-trace (either 1x1 run or drilled down into a single trace).
   if (!isMultiTrace || selectedTrace) {
     const scoped = selectedTrace
       ? requests
           .filter((r) => r.trace_id === selectedTrace)
           .sort((a, b) => (a.turn_index ?? a.index) - (b.turn_index ?? b.index))
       : requests
-    const ctx = buildSequenceContext(scoped, { drilledDown: Boolean(selectedTrace), multiTraceSequence: false })
+    const ctx = buildSequenceContext(scoped, Boolean(selectedTrace))
     const axisName = selectedTrace ? 'Turn' : 'Request Index'
     const charts: ChartDef[] = [
       options.inputOnly
@@ -683,68 +647,19 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
     return charts
   }
 
-  // Multi-trace All-scope: choose between Overview (Wall-Clock + Turn Profile + Scatters)
-  // vs Sequence (boundary-marked Request Index charts + Turn Profile + Scatters).
-  const mode = options.allViewMode ?? 'auto'
-  const useOverview = mode === 'overview' || (mode === 'auto' && (isConcurrent || nTraces > 5))
+  // Multi-trace All-traces scope (unified across Parallel = 1 and Parallel > 1):
+  // show cross-trace scaling scatters; users drill down into a trace for per-turn sequence charts.
   const inFlight = isConcurrent ? computeInFlightAtStart(requests) : undefined
-
-  if (useOverview) {
-    const charts: ChartDef[] = []
-    if (!options.inputOnly) {
-      const ttftScaling = ttftScalingSpec(requests, options.hasCachedTokens, { showTrace: true, inFlight })
-      charts.push({
-        id: 'ttft_scaling',
-        title: options.hasCachedTokens ? 'TTFT vs Uncached Prompt Tokens' : 'TTFT vs Prompt Tokens',
-        spec: ttftScaling,
-        note: !ttftScaling ? 'No completed requests with TTFT measurements in this run.' : undefined,
-      })
-      const tpotScaling = tpotScalingSpec(requests, { showTrace: true, inFlight })
-      charts.push({
-        id: 'tpot_scaling',
-        title: 'TPOT vs Context Length',
-        spec: tpotScaling,
-        note: !tpotScaling ? 'No completed requests with TPOT measurements in this run.' : undefined,
-      })
-    }
-    return charts
-  }
-
-  // Sequential small multi-trace (parallel <= 1, 2..5 traces) in Sequence view:
-  // break lines and mark trace boundaries cleanly, plus include Scaling Scatters.
-  const ctx = buildSequenceContext(requests, { drilledDown: false, multiTraceSequence: true })
-  const charts: ChartDef[] = [
-    options.inputOnly
-      ? { id: 'latency', title: 'Latency vs Request Index', spec: latencySpec(requests, ctx) }
-      : {
-          id: 'latency',
-          title: 'Latency breakdown vs Request Index',
-          wide: true,
-          spec: latencyBreakdownSpec(requests, ctx),
-        },
-    {
-      id: 'cache',
-      title: 'Cache hit rate vs Request Index',
-      spec: options.hasCachedTokens ? cacheHitSpec(requests, ctx) : undefined,
-      note: !options.hasCachedTokens ? 'The server did not report cached tokens for this run.' : undefined,
-    },
-    { id: 'tokens', title: 'Tokens vs Request Index', spec: tokensSpec(requests, ctx, !options.inputOnly) },
-  ]
+  const charts: ChartDef[] = []
   if (!options.inputOnly) {
-    charts.push({
-      id: 'context',
-      title: 'Time vs Context Tokens',
-      wide: true,
-      spec: contextSpec(requests, ctx, options.hasCachedTokens),
-    })
-    const ttftScaling = ttftScalingSpec(requests, options.hasCachedTokens, { showTrace: true })
+    const ttftScaling = ttftScalingSpec(requests, options.hasCachedTokens, { showTrace: true, inFlight })
     charts.push({
       id: 'ttft_scaling',
       title: options.hasCachedTokens ? 'TTFT vs Uncached Prompt Tokens' : 'TTFT vs Prompt Tokens',
       spec: ttftScaling,
       note: !ttftScaling ? 'No completed requests with TTFT measurements in this run.' : undefined,
     })
-    const tpotScaling = tpotScalingSpec(requests, { showTrace: true })
+    const tpotScaling = tpotScalingSpec(requests, { showTrace: true, inFlight })
     charts.push({
       id: 'tpot_scaling',
       title: 'TPOT vs Context Length',
