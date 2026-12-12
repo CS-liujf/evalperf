@@ -850,22 +850,27 @@ function exportCsv() {
 
 <template>
   <n-card title="Inline Accuracy" :bordered="false" class="inline-accuracy-card">
-    <template v-if="hasSemantic || hasMultipleTraces" #header-extra>
-      <n-flex align="center" :size="10" :wrap="true">
-        <n-radio-group v-if="hasSemantic" v-model:value="scoreMode" size="small">
-          <n-radio-button value="semantic">Semantic + Path</n-radio-button>
-          <n-radio-button value="iou">Raw IoU</n-radio-button>
-        </n-radio-group>
+    <template v-if="(hasSemantic && !showPerTraceView) || hasMultipleTraces" #header-extra>
+      <div class="header-controls">
         <n-select
           v-if="hasMultipleTraces"
           :value="traceSelectValue"
           :options="traceOptions"
           size="small"
           filterable
-          style="min-width: 240px; max-width: 380px"
+          class="trace-select"
           @update:value="changeTrace"
         />
-      </n-flex>
+        <n-radio-group
+          v-if="hasSemantic && !showPerTraceView"
+          v-model:value="scoreMode"
+          size="small"
+          class="score-mode-group"
+        >
+          <n-radio-button value="semantic">Semantic + Path</n-radio-button>
+          <n-radio-button value="iou">Raw IoU</n-radio-button>
+        </n-radio-group>
+      </div>
     </template>
 
     <n-alert v-if="error" type="error" class="block">
@@ -1031,6 +1036,28 @@ function exportCsv() {
 }
 .per-trace-hint {
   margin: 0 0 10px;
+}
+.header-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+.trace-select {
+  width: 300px;
+}
+.score-mode-group {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .header-controls {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .trace-select {
+    width: 240px;
+  }
 }
 .inline-accuracy-card :deep(.trace-link) {
   font-weight: 500;
