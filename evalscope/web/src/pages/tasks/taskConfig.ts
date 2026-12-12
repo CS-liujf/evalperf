@@ -44,6 +44,8 @@ export interface PerfDraft {
   multiTurn: boolean
   minTurns: string
   maxTurns: string
+  /** Optional 1-based trace indices ([1, 3, 5] or [[1, 3], [2, 4]]), overriding number when set. */
+  conversationIndices: string
   /** Request body fields merged into every request, as JSON text. */
   extraArgs: string
 }
@@ -94,6 +96,7 @@ export function createPerfDraft(): PerfDraft {
     multiTurn: false,
     minTurns: '1',
     maxTurns: '',
+    conversationIndices: '',
     extraArgs: '',
   }
 }
@@ -145,6 +148,142 @@ function positiveList(text: string, label: string): number[] {
     throw new Error(`${label} must be a comma-separated list of positive integers, without empty entries.`)
   }
   return parts.map(Number)
+}
+
+type ConversationSelection = number[] | number[][]
+
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
+}
+
+function splitTopLevel(text: string, label: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (ch === '[') {
+      depth++
+    } else if (ch === ']') {
+      depth--
+      if (depth < 0) throw new Error(`${label} has an unmatched closing bracket "]".`)
+    } else if (ch === ',' && depth === 0) {
+      parts.push(text.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  if (depth !== 0) throw new Error(`${label} has an unclosed opening bracket "[".`)
+  parts.push(text.slice(start).trim())
+  return parts
+}
+
+/**
+ * Best-effort preview of per-run conversation counts derived from the
+ * ``Conversation indices`` field while editing. Returns ``null`` when empty,
+ * ``"Auto"`` while an expression is incomplete, or comma-separated counts.
+ */
+export function deriveConversationCounts(text: string): string | null {
+  if (!text.trim()) return null
+  try {
+    const tokens = splitTopLevel(text, 'Conversation indices')
+    if (tokens.some((token) => !token)) return 'Auto'
+    const counts = tokens.map((token) => {
+      if (token.startsWith('[')) {
+        const parsed: unknown = JSON.parse(token)
+        if (!Array.isArray(parsed) || parsed.length === 0) return null
+        if (parsed.every(isPositiveInt)) return parsed.length
+        if (parsed.every((item) => Array.isArray(item) && item.length > 0 && item.every(isPositiveInt))) {
+          return (parsed as number[][]).reduce((sum, list) => sum + list.length, 0)
+        }
+        return null
+      }
+      if (/^\d+$/.test(token) && Number.isSafeInteger(Number(token)) && Number(token) >= 1) {
+        return Number(token)
+      }
+      return null
+    })
+    if (counts.some((c) => c === null)) return 'Auto'
+    return counts.join(', ')
+  } catch {
+    return 'Auto'
+  }
+}
+
+function parseConversationIndices(
+  text: string,
+  parallel: number[],
+): { number: number[]; conversationIndices?: Array<ConversationSelection | null> } {
+  const label = 'Conversation indices'
+  const tokens = splitTopLevel(text, label)
+  if (tokens.some((token) => !token)) {
+    throw new Error(`${label} must not contain empty entries.`)
+  }
+  if (tokens.length !== parallel.length) {
+    throw new Error(`Parallelism and ${label.toLowerCase()} lists must have the same length.`)
+  }
+
+  const counts: number[] = []
+  const selections: Array<ConversationSelection | null> = []
+  let hasExplicitSelection = false
+
+  tokens.forEach((token, idx) => {
+    const runLabel = `Run #${idx + 1}`
+    const p = parallel[idx]
+    if (token.startsWith('[')) {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(token)
+      } catch {
+        throw new Error(
+          `${label} (${runLabel}): invalid bracket syntax "${token}". Use e.g. [1, 3, 5] or [[1, 3], [2, 4]].`,
+        )
+      }
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        throw new Error(`${label} (${runLabel}): trace index array must be non-empty.`)
+      }
+      if (parsed.every(isPositiveInt)) {
+        counts.push(parsed.length)
+        selections.push(parsed)
+        hasExplicitSelection = true
+      } else if (parsed.every((item) => Array.isArray(item))) {
+        if (parsed.length !== p) {
+          throw new Error(
+            `${label} (${runLabel}): nested trace list has ${parsed.length} worker slot(s), which must match Parallel = ${p}.`,
+          )
+        }
+        const workerLists: number[][] = []
+        let total = 0
+        for (let w = 0; w < parsed.length; w++) {
+          const inner = parsed[w] as unknown[]
+          if (inner.length === 0 || !inner.every(isPositiveInt)) {
+            throw new Error(
+              `${label} (${runLabel}, worker ${w}): each nested list must contain 1-based positive integers.`,
+            )
+          }
+          workerLists.push(inner)
+          total += inner.length
+        }
+        counts.push(total)
+        selections.push(workerLists)
+        hasExplicitSelection = true
+      } else {
+        throw new Error(
+          `${label} (${runLabel}): trace list must contain 1-based positive integers ([1, 3, 5]) or one level of nested worker lists ([[1, 3], [2, 4]]).`,
+        )
+      }
+      return
+    }
+
+    if (!/^\d+$/.test(token) || !Number.isSafeInteger(Number(token)) || Number(token) < 1) {
+      throw new Error(
+        `${label} (${runLabel}) must be a 1-based trace index array ([1, 3, 5] or [[1, 3], [2, 4]]) or a positive integer count.`,
+      )
+    }
+    counts.push(Number(token))
+    selections.push(null)
+  })
+
+  return hasExplicitSelection ? { number: counts, conversationIndices: selections } : { number: counts }
 }
 
 function evalPayload(draft: EvalDraft): JsonObject {
@@ -235,10 +374,21 @@ export function datasetFields(
 
 function perfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[]): JsonObject {
   const parallel = positiveList(draft.parallel, 'Parallelism')
-  const number = positiveList(draft.number, 'Request count')
-  if (parallel.length !== number.length)
-    throw new Error('Parallelism and request count lists must have the same length.')
+  let number: number[]
+  let conversationIndices: Array<ConversationSelection | null> | undefined
+  if (draft.multiTurn && draft.conversationIndices.trim()) {
+    const parsed = parseConversationIndices(draft.conversationIndices, parallel)
+    number = parsed.number
+    conversationIndices = parsed.conversationIndices
+  } else {
+    const countLabel = draft.multiTurn ? 'Conversation count' : 'Request count'
+    number = positiveList(draft.number, countLabel)
+    if (parallel.length !== number.length) {
+      throw new Error(`Parallelism and ${countLabel.toLowerCase()} lists must have the same length.`)
+    }
+  }
   const payload: JsonObject = { parallel, number, stream: draft.stream, multi_turn: draft.multiTurn }
+  if (conversationIndices) payload.conversation_indices = conversationIndices
   if (draft.alias.trim()) payload.alias = draft.alias.trim()
   for (const [field, key, label, min, integer] of [
     ['rate', 'rate', 'Request rate', -1, false],

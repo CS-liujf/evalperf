@@ -178,16 +178,24 @@ class TrieReplayBase(RandomDatasetPlugin):
     def build_messages(self) -> Iterator[Conversation]:
         """Yield each trace as a ``Conversation`` of pre-synthesized turns."""
         path = self._resolve_dataset_path()
+        trace_idx = 0
         for line in self.dataset_line_by_line(path):
             line = line.strip()
             if not line:
                 continue
             try:
                 trace = json.loads(line)
-                yield self._trace_to_conversation(trace)
+                conv = self._trace_to_conversation(trace)
             except (json.JSONDecodeError, KeyError, ValueError, TypeError) as e:
                 logger.warning(f'Skipping malformed trace: {e}')
                 continue
+            trace_idx += 1
+            raw_id = trace.get('conversation_id') or trace.get('id')
+            conv_id = str(raw_id) if raw_id else f'trace_{trace_idx}'
+            for turn in conv:
+                if not turn.conversation_id:
+                    turn.conversation_id = conv_id
+            yield conv
 
 
 @register_dataset('trie_agentic_coding')

@@ -55,6 +55,13 @@ def _at_least_one(value: int) -> int:
     return max(value, 1) if value <= 0 else value
 
 
+def _is_pos_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+ConversationSelection = Union[List[int], List[List[int]]]
+
+
 class Arguments(BaseArgument):
     # Model and API
     model: Optional[str] = None
@@ -438,6 +445,18 @@ class Arguments(BaseArgument):
     multi_turn_args: Optional[MultiTurnArgs] = None
     """Advanced multi-turn conversation parameters (MultiTurnArgs). Pass as JSON string via CLI."""
 
+    conversation_indices: Optional[Union[ConversationSelection, List[Optional[ConversationSelection]]]] = None
+    """Optional 1-based conversation index selection per run (multi-turn mode only).
+
+    Each sweep entry paired with ``--parallel`` / ``--number`` is one of:
+    - ``None``: default count mode (first ``number`` conversations).
+    - ``List[int]`` (1D): explicit 1-based indices dispatched via a shared worker pool.
+    - ``List[List[int]]`` (2D): worker-pinned 1-based index lists whose outer length
+      equals that run's ``parallel`` value (worker ``i`` runs ``entry[i]`` in order).
+
+    Duplicate indices are allowed; out-of-range indices raise an error when loading the dataset.
+    """
+
     # --- Field validators ---
 
     @field_validator('max_tokens', mode='before')
@@ -501,6 +520,34 @@ class Arguments(BaseArgument):
     @classmethod
     def _validate_parallel(cls, v: Any) -> Any:
         return _as_list_if_scalar(v)
+
+    @field_validator('conversation_indices', mode='before')
+    @classmethod
+    def _validate_conversation_indices(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except Exception as e:
+                raise ValueError(f'Failed to parse conversation_indices JSON: {e}') from e
+        if not isinstance(v, list):
+            raise ValueError('conversation_indices must be a list of 1-based positive integers or nested lists.')
+
+        def _reject_invalid_leaf(node: Any) -> None:
+            if node is None:
+                return
+            if isinstance(node, bool):
+                raise ValueError('conversation_indices must contain positive integers (>= 1), not booleans.')
+            if isinstance(node, list):
+                for item in node:
+                    _reject_invalid_leaf(item)
+                return
+            if not isinstance(node, int) or node < 1:
+                raise ValueError(f'conversation_indices entries must be positive integers (>= 1), got {node!r}.')
+
+        _reject_invalid_leaf(v)
+        return v
 
     @field_validator('db_commit_interval', mode='after')
     @classmethod
@@ -765,6 +812,65 @@ class Arguments(BaseArgument):
             )
         if any(p <= 0 for p in self.parallel):
             raise ValueError(f'--parallel values must be > 0, but got: {self.parallel}')
+        self._validate_conversation_indices_sweep()
+
+    def _validate_conversation_indices_sweep(self) -> None:
+        if self.conversation_indices is None:
+            return
+        if not self.multi_turn:
+            raise ValueError('conversation_indices requires multi_turn=True.')
+
+        selections = self.conversation_indices
+        if not selections:
+            raise ValueError('conversation_indices cannot be empty.')
+
+        # Normalize convenient single-run shorthands:
+        #   [1, 3, 5] -> [[1, 3, 5]]
+        #   [[1, 3], [2, 4]] with parallel=[2] -> [[[1, 3], [2, 4]]]
+        if all(_is_pos_int(x) for x in selections):
+            selections = [selections]
+        elif (
+            len(self.parallel) == 1
+            and self.parallel[0] > 1
+            and len(selections) == self.parallel[0]
+            and all(isinstance(x, list) and len(x) > 0 and all(_is_pos_int(y) for y in x) for x in selections)
+        ):
+            selections = [selections]
+        self.conversation_indices = selections
+
+        if len(selections) != len(self.parallel):
+            raise ValueError(
+                f'The length of conversation_indices ({len(selections)}) must match '
+                f'parallel ({len(self.parallel)}).'
+            )
+
+        for idx, (sel, p, n) in enumerate(zip(selections, self.parallel, self.number)):
+            run_label = f'Run #{idx + 1}'
+            if sel is None:
+                continue
+            if not isinstance(sel, list) or not sel:
+                raise ValueError(f'{run_label}: trace index list must be a non-empty list of positive integers.')
+            if all(_is_pos_int(x) for x in sel):
+                if len(sel) != n:
+                    raise ValueError(f'{run_label}: trace index count ({len(sel)}) must match number ({n}).')
+            elif all(isinstance(x, list) for x in sel):
+                if len(sel) != p:
+                    raise ValueError(
+                        f'{run_label}: nested trace list has {len(sel)} worker slot(s), which must match parallel ({p}).'
+                    )
+                total = 0
+                for w_idx, worker_list in enumerate(sel):
+                    if not worker_list or not all(_is_pos_int(x) for x in worker_list):
+                        raise ValueError(
+                            f'{run_label} worker {w_idx}: nested trace list must contain positive 1-based integers.'
+                        )
+                    total += len(worker_list)
+                if total != n:
+                    raise ValueError(f'{run_label}: total nested trace count ({total}) must match number ({n}).')
+            else:
+                raise ValueError(
+                    f'{run_label}: trace index list cannot mix integers and nested lists, or exceed 2 levels.'
+                )
 
     @contextmanager
     def output_context(self, path: str):
@@ -1053,6 +1159,17 @@ def _add_multi_turn_arguments(parser: argparse.ArgumentParser) -> None:
             'Note: min_turns and max_turns are top-level --min-turns / --max-turns arguments '
             '(per-conversation turn count is sampled from [min_turns, max_turns]); '
             'use top-level --num-workers for live construction parallelism.'
+        ),
+    )
+    parser.add_argument(
+        '--conversation-indices',
+        type=str,
+        default=None,
+        dest='conversation_indices',
+        help=(
+            'Optional JSON list of 1-based conversation indices to replay in multi-turn mode. '
+            'Use a 1D list like "[1, 3, 5]" for a shared pool or a 2D nested list like '
+            '"[[1, 3], [2, 4]]" to pin trace queues per worker when --parallel > 1.'
         ),
     )
 

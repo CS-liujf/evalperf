@@ -191,6 +191,7 @@ class ShareGPTMultiTurnBase(ShareGPTDatasetPluginBase):
         if not self.query_parameters.dataset_path or os.path.isdir(self.query_parameters.dataset_path):
             self.query_parameters.dataset_path = self.download_hub_file(file_name=self.FILE_NAME)
 
+        trace_idx = 0
         for item in self.dataset_line_by_line(self.query_parameters.dataset_path):
             item = json.loads(item)
             conversation = item.get('conversation', [])
@@ -207,6 +208,11 @@ class ShareGPTMultiTurnBase(ShareGPTDatasetPluginBase):
             first_user_content = turns[0].messages[0]['content']
             is_valid, _ = self.check_prompt_length(first_user_content)
             if is_valid:
+                trace_idx += 1
+                conv_id = f'trace_{trace_idx}'
+                for turn in turns:
+                    if not turn.conversation_id:
+                        turn.conversation_id = conv_id
                 yield turns
 
 

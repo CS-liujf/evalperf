@@ -40,7 +40,7 @@ context and produce meaningless evaluation results.
 """
 
 import asyncio
-from typing import TYPE_CHECKING, List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Tuple, Union
 
 from evalscope.perf.arguments import Arguments
 from evalscope.perf.core.http_client import AioHttpClient
@@ -64,6 +64,16 @@ from evalscope.utils.tqdm_utils import TqdmLogging as tqdm
 logger = get_logger()
 
 
+def _resolve_active_selection(args: Arguments) -> Optional[Union[List[int], List[List[int]]]]:
+    """Return the active run's 1D or 2D 1-based conversation index selection, if any."""
+    sel = args.conversation_indices
+    if sel is None:
+        return None
+    if isinstance(args.number, list):
+        return sel[0] if sel else None
+    return sel
+
+
 @exception_handler
 async def run_multi_turn_benchmark(
     args: Arguments,
@@ -82,27 +92,65 @@ async def run_multi_turn_benchmark(
     api_plugin = api_plugin_class(args)
 
     # ------------------------------------------------------------------
-    # 1. Load all conversations from the dataset
+    # 1. Load conversations from the dataset
     # ------------------------------------------------------------------
     logger.info(f'Loading conversations from dataset: {args.dataset}')
     dataset_plugin = DatasetRegistry.get_class(args.dataset)(args)
+    active_selection = _resolve_active_selection(args)
 
-    # Cap preloading to the total conversation count (benchmark + warmup)
-    # so the strategy has enough conversations without cycling warmup prompts
-    # into the benchmark portion.
-    _max_preload = args.total_count
+    if active_selection is not None:
+        is_worker_pinned = isinstance(active_selection[0], list)
+        flat_indices: List[int] = (
+            [idx for worker_list in active_selection for idx in worker_list]
+            if is_worker_pinned
+            else list(active_selection)
+        )
+        max_index = max(flat_indices)
+        _max_preload = max(max_index, args.warmup_count)
+    else:
+        is_worker_pinned = False
+        max_index = 0
+        # Cap preloading to the total conversation count (benchmark + warmup)
+        # so the strategy has enough conversations without cycling warmup prompts
+        # into the benchmark portion.
+        _max_preload = args.total_count
+
     with tqdm(desc='Loading[conversations]', logger=logger) as pbar:
-        all_conversations: List[Conversation] = []
+        pool: List[Conversation] = []
         for conv in dataset_plugin.build_messages():
-            all_conversations.append(conv)
+            pool.append(conv)
             pbar.update(1)
-            if len(all_conversations) >= _max_preload:
+            if len(pool) >= _max_preload:
                 break
 
-    if not all_conversations:
+    if not pool:
         raise ValueError(f'Dataset "{args.dataset}" produced no conversations!')
 
-    logger.info(f'Loaded {len(all_conversations)} conversations')
+    worker_conversations: Optional[List[List[Conversation]]] = None
+    warmup_conversations: Optional[List[Conversation]] = None
+    if active_selection is not None:
+        if max_index > len(pool):
+            raise ValueError(
+                f'Requested trace index {max_index} is out of range: dataset "{args.dataset}" '
+                f'only contains {len(pool)} conversation(s) (valid 1-based indices: 1..{len(pool)}).'
+            )
+        if args.warmup_count > 0:
+            warmup_conversations = pool[: args.warmup_count]
+        if is_worker_pinned:
+            worker_conversations = [
+                [pool[idx - 1] for idx in worker_list] for worker_list in active_selection  # type: ignore[union-attr]
+            ]
+            all_conversations = [conv for worker_list in worker_conversations for conv in worker_list]
+            logger.info(
+                f'Selected {len(all_conversations)} worker-pinned conversations '
+                f'across {len(worker_conversations)} workers (indices: {active_selection})'
+            )
+        else:
+            all_conversations = [pool[idx - 1] for idx in active_selection]  # type: ignore[index]
+            logger.info(f'Selected {len(all_conversations)} conversations (indices: {active_selection})')
+    else:
+        all_conversations = pool
+        logger.info(f'Loaded {len(all_conversations)} conversations')
 
     # ------------------------------------------------------------------
     # 2. Setup shared state
@@ -123,6 +171,8 @@ async def run_multi_turn_benchmark(
             client=client,
             queue=queue,
             all_conversations=all_conversations,
+            worker_conversations=worker_conversations,
+            warmup_conversations=warmup_conversations,
         )
         metrics, trace_summary, workload_timeline, result_db_path = await run_benchmark_pipeline(
             strategy.run(), queue, args, api_plugin

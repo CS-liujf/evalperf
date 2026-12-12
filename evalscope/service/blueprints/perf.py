@@ -159,6 +159,7 @@ def _run_preflight_connection_test(perf_args: PerfArguments) -> Optional[str]:
     probe_args.parallel = 1
     probe_args.number = 1
     probe_args.rate = -1
+    probe_args.conversation_indices = None
     if not probe_args.tokenize_prompt:
         probe_args.tokenizer_path = None
     api_plugin_class = ApiRegistry.get_class(probe_args.api)
@@ -203,8 +204,8 @@ def run_performance_test():
 
     try:
         perf_args = PerfArguments.from_dict(data)
-    except (ValueError, TypeError):
-        return jsonify({'error': 'Invalid performance configuration'}), 400
+    except (ValueError, TypeError) as error:
+        return jsonify({'error': f'Invalid performance configuration: {error}'}), 400
     try:
         _validate_performance_config(perf_args)
     except ValueError as error:

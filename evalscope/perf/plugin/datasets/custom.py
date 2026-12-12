@@ -96,6 +96,7 @@ class CustomMultiTurnDatasetPlugin(DatasetPluginBase):
         tool wait.
         """
         max_turns = self.query_parameters.max_turns
+        trace_idx = 0
 
         for line in self.dataset_line_by_line(self.query_parameters.dataset_path):
             line = line.strip()
@@ -133,19 +134,19 @@ class CustomMultiTurnDatasetPlugin(DatasetPluginBase):
 
             # Length filter: check the first user message of the first turn as a proxy
             first_msg = next((m for m in turns[0].messages if m.get('role') == 'user'), None)
-            if first_msg is None:
-                yield turns
-                continue
+            if first_msg is not None:
+                first_user_content = first_msg['content']
+                if isinstance(first_user_content, str):
+                    is_valid, _ = self.check_prompt_length(first_user_content)
+                    if not is_valid:
+                        continue
 
-            first_user_content = first_msg['content']
-            if not isinstance(first_user_content, str):
-                # Vision messages or other non-text content: skip length check
-                yield turns
-                continue
-
-            is_valid, _ = self.check_prompt_length(first_user_content)
-            if is_valid:
-                yield turns
+            trace_idx += 1
+            conv_id = f'trace_{trace_idx}'
+            for turn in turns:
+                if not turn.conversation_id:
+                    turn.conversation_id = conv_id
+            yield turns
 
 
 if __name__ == '__main__':

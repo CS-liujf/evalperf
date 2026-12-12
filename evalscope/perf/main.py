@@ -35,12 +35,15 @@ logger = get_logger()
 
 def run_one_benchmark(args: Arguments, output_path: str = None):
     """Run a single benchmark with given parallel/rate and number settings."""
+    was_sweep = isinstance(args.number, list)
     if isinstance(args.parallel, list):
         args.parallel = args.parallel[0]
     if isinstance(args.number, list):
         args.number = args.number[0]
     if isinstance(args.rate, list):
         args.rate = args.rate[0]
+    if was_sweep and args.conversation_indices is not None:
+        args.conversation_indices = args.conversation_indices[0]
 
     logger.info('Starting benchmark with args: ')
     logger.info(args.model_copy(update={'url': sanitize_endpoint(args.url)}))
@@ -100,6 +103,7 @@ def run_multi_benchmark(args: Arguments, output_path: str = None):
     """Run multiple benchmarks with different parallel/rate and number combinations."""
     results = {}
     number_list = copy.deepcopy(args.number)
+    selection_list = copy.deepcopy(args.conversation_indices) if args.conversation_indices is not None else None
 
     if args.open_loop:
         sweep_attr = 'rate'
@@ -123,6 +127,7 @@ def run_multi_benchmark(args: Arguments, output_path: str = None):
     for i, (number, sweep_val) in pbar:
         args.number = number
         setattr(args, sweep_attr, sweep_val)
+        args.conversation_indices = copy.deepcopy(selection_list[i]) if selection_list is not None else None
 
         cur_run_name = run_name_fmt.format(sweep=sweep_val, number=number)
         cur_output_path = os.path.join(output_path, cur_run_name)

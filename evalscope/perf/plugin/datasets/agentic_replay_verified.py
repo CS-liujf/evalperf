@@ -215,7 +215,18 @@ class AgenticReplayVerifiedPlugin(DatasetPluginBase):
                     conv_order.append(conv_key)
                 rows_by_conv[conv_key].append(row)
 
-        if parsed_args.shuffle:
+        explicit_shuffle = isinstance(self.query_parameters.dataset_args, dict) and (
+            'shuffle' in self.query_parameters.dataset_args
+        )
+        should_shuffle = parsed_args.shuffle and (
+            self.query_parameters.conversation_indices is None or explicit_shuffle
+        )
+        if parsed_args.shuffle and not should_shuffle:
+            logger.info(
+                'conversation_indices is set; preserving JSONL conversation order '
+                '(pass dataset_args={"shuffle": true} to index into the shuffled order).'
+            )
+        if should_shuffle:
             rng = random.Random(parsed_args.seed)
             rng.shuffle(conv_order)
 

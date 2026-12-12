@@ -20,7 +20,14 @@ import type { PerfDatasetEntry } from '../../api/generated/contracts'
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
 import { dark } from '../../state'
 import { PERF_DATASET_GUIDE_MD } from './perfDatasetGuide'
-import { datasetFields, type EvalDraft, needsTokenizer, type PerfDraft, type TaskKind } from './taskConfig'
+import {
+  datasetFields,
+  deriveConversationCounts,
+  type EvalDraft,
+  needsTokenizer,
+  type PerfDraft,
+  type TaskKind,
+} from './taskConfig'
 
 const props = withDefaults(
   defineProps<{
@@ -39,6 +46,12 @@ const performance = computed(() => (props.kind === 'perf' ? (props.modelValue as
 const datasetOptions = computed(() => props.perfDatasets.map((entry) => ({ label: entry.name, value: entry.name })))
 const tokenizerRequired = computed(
   () => !!performance.value && needsTokenizer(performance.value.dataset, props.perfDatasets),
+)
+const hasConversationIndices = computed(() =>
+  Boolean(performance.value?.multiTurn && performance.value.conversationIndices.trim()),
+)
+const derivedConversationCount = computed(() =>
+  performance.value ? (deriveConversationCounts(performance.value.conversationIndices) ?? '') : '',
 )
 // What the selected dataset can use inside the "Dataset path and options" section.
 const datasetSection = computed(() =>
@@ -247,7 +260,12 @@ watch(dark, () => {
           </NGi>
           <NGi>
             <NFormItem :label="performance.multiTurn ? 'Conversation count' : 'Request count'" required>
-              <NInput :value="performance.number" placeholder="10, 40, 80" @update:value="updatePerf({ number: $event })" />
+              <NInput
+                :value="hasConversationIndices ? derivedConversationCount : performance.number"
+                :disabled="disabled || hasConversationIndices"
+                placeholder="10, 40, 80"
+                @update:value="updatePerf({ number: $event })"
+              />
             </NFormItem>
           </NGi>
           <NGi>
@@ -308,6 +326,21 @@ watch(dark, () => {
                 </NFormItem>
               </NGi>
             </NGrid>
+            <NFormItem v-if="performance.multiTurn" label="Conversation indices (optional, 1-based)">
+              <NInput
+                class="json-input"
+                type="textarea"
+                :autosize="{ minRows: 1, maxRows: 4 }"
+                :value="performance.conversationIndices"
+                placeholder="e.g. [1, 3, 5, 8] or [[1, 3, 5], [2, 4, 6]] (leave empty to use Conversation count)"
+                @update:value="updatePerf({ conversationIndices: $event })"
+              />
+              <template #feedback>
+                Overrides Conversation count when set. Use <code>[1, 3, 5]</code> for a shared pool,
+                <code>[[1, 3], [2, 4]]</code> to pin queues per worker (outer length = Parallel), or comma-separated runs
+                for a sweep (e.g. <code>[1, 3, 5], [[1, 2], [3, 4]], 8</code>).
+              </template>
+            </NFormItem>
           </NCollapseItem>
           <NCollapseItem
             v-if="datasetSection.path !== 'unused' || datasetSection.args"

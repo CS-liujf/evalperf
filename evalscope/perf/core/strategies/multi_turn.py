@@ -70,15 +70,17 @@ class MultiTurnStrategy(BenchmarkStrategy):
         client: 'AioHttpClient',
         queue: asyncio.Queue,
         all_conversations: List[Conversation],
+        worker_conversations: Optional[List[List[Conversation]]] = None,
+        warmup_conversations: Optional[List[Conversation]] = None,
     ) -> None:
         super().__init__(args, api_plugin, client, queue)
         self._all_conversations = all_conversations
-        # Conversation cycling index – safe without a lock because asyncio is
-        # single-threaded/cooperative.  Warmup and benchmark still pull disjoint
-        # conversations from the dataset; the hand-off fix changes only when
-        # workers move from warmup work to measured work, not which conversations
-        # are measured.
+        self._worker_conversations = worker_conversations
+        self._warmup_conversations = warmup_conversations
+        # Conversation cycling indices – safe without a lock because asyncio is
+        # single-threaded/cooperative.
         self._conv_index = 0
+        self._warmup_conv_index = 0
         self._warmup_count = self.args.warmup_count
 
         # Shared dispatch state.  ``_phase_counter`` claims work items from one
@@ -110,14 +112,164 @@ class MultiTurnStrategy(BenchmarkStrategy):
         self._conv_index += 1
         return conv
 
+    def _next_warmup_conversation(self) -> Conversation:
+        """Return the next warmup conversation (uses dedicated pool when provided)."""
+        if self._warmup_conversations:
+            conv = self._warmup_conversations[self._warmup_conv_index % len(self._warmup_conversations)]
+            self._warmup_conv_index += 1
+            return conv
+        return self._next_conversation()
+
     def _next_trace_id(self, is_warmup: bool) -> str:
         """Allocate a unique trace_id string for one claimed conversation."""
         seq = self._next_trace_seq
         self._next_trace_seq += 1
         return f'{"warmup" if is_warmup else "bench"}-{seq}'
 
+    async def _run_conversation(self, worker_id: int, conversation: Conversation, is_warmup: bool) -> None:
+        """Execute all turns of a single claimed conversation sequentially."""
+        trace_id = self._next_trace_id(is_warmup)
+        # Accumulated context sent with each turn.  Real assistant responses
+        # are appended after each successful turn so the next turn sees the
+        # growing history (unless ``turn.fixed_history`` is True).
+        context: List[Message] = []
+        total_turns = len(conversation)
+        rid = conversation[0].rid
+        conv_id = conversation[0].conversation_id or rid or trace_id
+        self._conv_repeat_counts[conv_id] += 1
+        repeat_id = self._conv_repeat_counts[conv_id]
+
+        for turn_idx, turn in enumerate(conversation):
+            # turn: Turn – delta messages plus optional per-turn overrides.
+
+            # Respect per-conversation max_turns.
+            if self.args.max_turns is not None and turn_idx >= self.args.max_turns:
+                break
+
+            # Trace-replay datasets may specify a per-turn pre-send wait to
+            # simulate tool-call latency.  No-op for legacy plugins.
+            if turn.tool_call_latency:
+                await asyncio.sleep(turn.tool_call_latency)
+
+            if turn.fixed_history:
+                messages_to_send = [m.copy() for m in turn.messages]
+                if turn.enable_salt:
+                    messages_to_send = _apply_trajectory_salt(messages_to_send, repeat_id, conv_id)
+            else:
+                # Append this turn's delta to the growing context.
+                context.extend([m.copy() for m in turn.messages])
+                messages_to_send = list(context)
+
+            # Rate limiting: apply a Poisson inter-request sleep so
+            # multi-turn runs honour the configured arrival rate.
+            if self.args.rate != -1:
+                interval = np.random.exponential(1.0 / self.args.rate)
+                await asyncio.sleep(interval)
+
+            # Send the turn.  Per-turn ``max_tokens`` (from trace replay)
+            # overrides the global ``--max-tokens`` when set.
+            request = self.api_plugin.build_request(messages_to_send)
+            if request is None:
+                logger.error(
+                    f'worker={worker_id} turn={turn_idx}: build_request returned None; abandoning conversation.'
+                )
+                break
+            if turn.tools:
+                request['tools'] = turn.tools
+            if turn.extra_headers:
+                existing_headers = request.get(BODY_META_HEADERS)
+                merged_headers = dict(existing_headers) if isinstance(existing_headers, dict) else {}
+                merged_headers.update(turn.extra_headers)
+                request[BODY_META_HEADERS] = merged_headers
+            if turn.max_tokens is not None:
+                self.api_plugin.set_request_max_tokens(request, turn.max_tokens)
+            if rid:
+                request.setdefault('rid', f'{rid}_t{turn_idx + 1}')
+            benchmark_data = await self.client.post(request)
+
+            # Inject multi-turn specific metadata.
+            benchmark_data.is_warmup = is_warmup
+            benchmark_data.input_num_turns = turn_idx + 1
+            benchmark_data.trace_id = trace_id
+            benchmark_data.conversation_id = turn.conversation_id or conv_id
+            benchmark_data.worker_id = worker_id
+            benchmark_data.is_first_turn = turn_idx == 0
+
+            # Ensure token counts are available before computing cache ratio.
+            if benchmark_data.success:
+                benchmark_data.finalize(self.api_plugin)
+
+            # Record measured turns for inline accuracy verification when paired ground truth exists.
+            if not is_warmup and turn.expected_assistant is not None:
+                model_message = (
+                    reconstruct_assistant_message(benchmark_data.response_messages, benchmark_data.is_stream)
+                    if benchmark_data.success
+                    else None
+                )
+                self.inline_eval_records.append(
+                    {
+                        'conversation_id': turn.conversation_id or conv_id,
+                        'repeat': repeat_id,
+                        'client_turn': turn.turn_number if turn.turn_number is not None else (turn_idx + 1),
+                        'expected_assistant': turn.expected_assistant,
+                        'model_message': model_message,
+                        'completion_tokens': benchmark_data.completion_tokens if benchmark_data.success else None,
+                    }
+                )
+
+            # Determine whether this is the last turn of the conversation:
+            # • normal completion: final index in the dataset
+            # • max_turns cap: next iteration would be skipped
+            # • request failure: conversation is abandoned after this turn
+            effective_last = (
+                turn_idx == total_turns - 1
+                or (self.args.max_turns is not None and turn_idx + 1 >= self.args.max_turns)
+                or not benchmark_data.success
+            )
+
+            # Enqueue for metrics collection.
+            benchmark_data.is_last_turn = effective_last
+            await self.queue.put(benchmark_data)
+
+            if not benchmark_data.success:
+                logger.debug(
+                    f'worker={worker_id} turn={turn_idx} failed ({benchmark_data.error}), abandoning conversation.'
+                )
+                break
+
+            # Append real response to context for next turn (only for non-fixed-history datasets).
+            if not turn.fixed_history:
+                context.append(
+                    {
+                        'role': 'assistant',
+                        'content': benchmark_data.generated_text,
+                    }
+                )
+
     async def _worker(self, worker_id: int) -> None:
         """Process conversations until the current work stream is exhausted."""
+        if self._worker_conversations is not None:
+            # Drain shared warmup budget first if warmup is configured.
+            while self._phase_counter < self._phase_warmup_budget:
+                self._phase_counter += 1
+                conversation = self._next_warmup_conversation()
+                if not conversation:
+                    self._phase_counter -= 1
+                    continue
+                await self._run_conversation(worker_id, conversation, is_warmup=True)
+
+            # Execute this worker's pinned conversation queue sequentially.
+            assigned = self._worker_conversations[worker_id] if worker_id < len(self._worker_conversations) else []
+            for conversation in assigned:
+                if self._phase_deadline is not None and time.perf_counter() >= self._phase_deadline:
+                    return
+                if self._phase_deadline is None and self._phase_duration is not None:
+                    self._phase_deadline = self._compute_deadline(self._phase_duration)
+                if not conversation:
+                    continue
+                await self._run_conversation(worker_id, conversation, is_warmup=False)
+            return
+
         while True:
             # Atomically claim a conversation slot before awaiting to prevent
             # other workers from overshooting the stream budget.
@@ -136,141 +288,14 @@ class MultiTurnStrategy(BenchmarkStrategy):
                     self._phase_deadline = self._compute_deadline(self._phase_duration)
 
             self._phase_counter += 1
-            conversation = self._next_conversation()
-            trace_id = self._next_trace_id(is_warmup)
+            conversation = self._next_warmup_conversation() if is_warmup else self._next_conversation()
 
             if not conversation:
                 # Degenerate conversation with no turns – skip without counting.
                 self._phase_counter -= 1
                 continue
 
-            # Accumulated context sent with each turn.  Real assistant responses
-            # are appended after each successful turn so the next turn sees the
-            # growing history (unless ``turn.fixed_history`` is True).
-            context: List[Message] = []
-            total_turns = len(conversation)
-            rid = conversation[0].rid
-            conv_id = conversation[0].conversation_id or rid or trace_id
-            self._conv_repeat_counts[conv_id] += 1
-            repeat_id = self._conv_repeat_counts[conv_id]
-
-            for turn_idx, turn in enumerate(conversation):
-                # turn: Turn – delta messages plus optional per-turn overrides.
-
-                # Respect per-conversation max_turns.
-                if self.args.max_turns is not None and turn_idx >= self.args.max_turns:
-                    # Mark the last successfully enqueued turn as conversation-final.
-                    # The turn at turn_idx was never sent, so turn_idx-1 was the last.
-                    # Nothing to mark here; the previous iteration already set is_last_turn
-                    # via the look-ahead below if it was the effective last turn.
-                    break
-
-                # Trace-replay datasets may specify a per-turn pre-send wait to
-                # simulate tool-call latency.  No-op for legacy plugins.
-                if turn.tool_call_latency:
-                    await asyncio.sleep(turn.tool_call_latency)
-
-                if turn.fixed_history:
-                    messages_to_send = [m.copy() for m in turn.messages]
-                    if turn.enable_salt:
-                        messages_to_send = _apply_trajectory_salt(messages_to_send, repeat_id, conv_id)
-                else:
-                    # Append this turn's delta to the growing context.
-                    context.extend([m.copy() for m in turn.messages])
-                    messages_to_send = list(context)
-
-                # Rate limiting: apply a Poisson inter-request sleep so
-                # multi-turn runs honour the configured arrival rate.
-                # Relative-time pacing is appropriate here because the dominant
-                # delay between turns is the API response latency (seconds),
-                # not event-loop jitter (microseconds).  The sleep is simply
-                # an additional throttle after each response is received.
-                if self.args.rate != -1:
-                    interval = np.random.exponential(1.0 / self.args.rate)
-                    await asyncio.sleep(interval)
-
-                # Send the turn.  Per-turn ``max_tokens`` (from trace replay)
-                # overrides the global ``--max-tokens`` when set.
-                request = self.api_plugin.build_request(messages_to_send)
-                if request is None:
-                    logger.error(
-                        f'worker={worker_id} turn={turn_idx}: build_request returned None; abandoning conversation.'
-                    )
-                    break
-                if turn.tools:
-                    request['tools'] = turn.tools
-                if turn.extra_headers:
-                    existing_headers = request.get(BODY_META_HEADERS)
-                    merged_headers = dict(existing_headers) if isinstance(existing_headers, dict) else {}
-                    merged_headers.update(turn.extra_headers)
-                    request[BODY_META_HEADERS] = merged_headers
-                if turn.max_tokens is not None:
-                    self.api_plugin.set_request_max_tokens(request, turn.max_tokens)
-                if rid:
-                    request.setdefault('rid', f'{rid}_t{turn_idx + 1}')
-                benchmark_data = await self.client.post(request)
-
-                # Inject multi-turn specific metadata.
-                benchmark_data.is_warmup = is_warmup
-                benchmark_data.input_num_turns = turn_idx + 1
-                benchmark_data.trace_id = trace_id
-                benchmark_data.conversation_id = turn.conversation_id or conv_id
-                benchmark_data.worker_id = worker_id
-                benchmark_data.is_first_turn = turn_idx == 0
-
-                # Ensure token counts are available before computing cache ratio.
-                # Some OpenAI-compatible servers omit ``usage`` in the stream, so
-                # prompt_tokens / completion_tokens remain None until finalize() is
-                # called.  finalize() is idempotent.
-                if benchmark_data.success:
-                    benchmark_data.finalize(self.api_plugin)
-
-                # Record measured turns for inline accuracy verification when paired ground truth exists.
-                if not is_warmup and turn.expected_assistant is not None:
-                    model_message = (
-                        reconstruct_assistant_message(benchmark_data.response_messages, benchmark_data.is_stream)
-                        if benchmark_data.success
-                        else None
-                    )
-                    self.inline_eval_records.append(
-                        {
-                            'conversation_id': turn.conversation_id or conv_id,
-                            'repeat': repeat_id,
-                            'client_turn': turn.turn_number if turn.turn_number is not None else (turn_idx + 1),
-                            'expected_assistant': turn.expected_assistant,
-                            'model_message': model_message,
-                            'completion_tokens': benchmark_data.completion_tokens if benchmark_data.success else None,
-                        }
-                    )
-
-                # Determine whether this is the last turn of the conversation:
-                # • normal completion: final index in the dataset
-                # • max_turns cap: next iteration would be skipped
-                # • request failure: conversation is abandoned after this turn
-                effective_last = (
-                    turn_idx == total_turns - 1
-                    or (self.args.max_turns is not None and turn_idx + 1 >= self.args.max_turns)
-                    or not benchmark_data.success
-                )
-
-                # Enqueue for metrics collection.
-                benchmark_data.is_last_turn = effective_last
-                await self.queue.put(benchmark_data)
-
-                if not benchmark_data.success:
-                    logger.debug(
-                        f'worker={worker_id} turn={turn_idx} failed ({benchmark_data.error}), abandoning conversation.'
-                    )
-                    break
-
-                # Append real response to context for next turn (only for non-fixed-history datasets).
-                if not turn.fixed_history:
-                    context.append(
-                        {
-                            'role': 'assistant',
-                            'content': benchmark_data.generated_text,
-                        }
-                    )
+            await self._run_conversation(worker_id, conversation, is_warmup)
 
     async def run(self) -> None:
         self._log_warmup_handoff()

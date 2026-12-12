@@ -143,8 +143,8 @@ const busy = computed(() => submitting.value.eval || submitting.value.perf)
 // they rewrite the form. Starting a task stays available either way, and a
 // form is always locked while its own task is being submitted.
 const editing = ref<{ connection: boolean; eval: boolean; perf: boolean }>({ connection: true, eval: true, perf: true })
-// Which configuration (Evaluation / Performance) the Configuration card shows.
-const configTab = ref<TaskKind>('eval')
+// Which configuration (Performance / Evaluation) the Configuration card shows.
+const configTab = ref<TaskKind>('perf')
 const connectionLocked = computed(() => !editing.value.connection || busy.value)
 const evalLocked = computed(() => !editing.value.eval || submitting.value.eval)
 const perfLocked = computed(() => !editing.value.perf || submitting.value.perf)
@@ -305,7 +305,10 @@ try {
     'Saved task settings could not be read. Defaults are in use; the saved entry has not been deleted.'
 }
 if (typeof route.query.model === 'string') connection.value.model = route.query.model
-if (typeof route.query.dataset === 'string') evaluation.value.datasets = route.query.dataset
+if (typeof route.query.dataset === 'string') {
+  evaluation.value.datasets = route.query.dataset
+  configTab.value = 'eval'
+}
 watch([connection, evaluation, performance, rememberKey], persistWorkspace, { deep: true })
 
 async function loadDatasets() {
@@ -979,44 +982,6 @@ onBeforeUnmount(() => {
               @update:value="(value: boolean) => (editing[configTab] = value)" /></n-flex>
         </template>
         <n-tabs v-model:value="configTab" type="segment" animated>
-          <n-tab-pane name="eval" tab="Evaluation">
-            <n-flex vertical :size="16">
-              <n-flex align="center" :size="12" :wrap="true">
-                <n-select :value="selectedConfig.eval"
-                  :options="configs.eval.map(e => ({ label: e.name, value: e.id }))"
-                  placeholder="Load a saved evaluation configuration" clearable :disabled="evalLocked"
-                  class="library-select" @update:value="value => value && loadConfig('eval', value)" />
-                <n-button quaternary type="info" :disabled="evalLocked" @click="evalFileInput?.click()">Import
-                  JSON</n-button>
-                <n-button type="error" secondary :disabled="!selectedConfig.eval || evalLocked"
-                  @click="deleteConfig('eval')">Delete</n-button>
-                <input ref="evalFileInput" type="file" accept=".json,application/json" hidden
-                  @change="importConfig('eval', $event)" />
-              </n-flex>
-              <n-card size="small">
-                <task-config-form kind="eval" v-model="evaluation" :disabled="evalLocked" />
-                <n-alert v-if="validationError.eval" type="error">{{ validationError.eval }}</n-alert>
-                <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
-                  <n-flex :size="12">
-                    <n-popconfirm placement="bottom" :style="{ maxWidth: '360px', overflowWrap: 'anywhere' }"
-                      :show="confirmStart === 'eval'" positive-text="Start" negative-text="Cancel"
-                      @update:show="value => { if (!value) confirmStart = null }" @positive-click="confirm('eval')">
-                      <template #trigger><n-button type="info" :loading="submitting.eval" :disabled="submitting.eval"
-                          @click="start('eval')">Start task</n-button></template>
-                      <span>Start evaluation task? This will send requests to <strong>{{ connection.url }}</strong>
-                        using
-                        <strong>{{ connection.model }}</strong>.</span>
-                    </n-popconfirm>
-                    <n-button @click="previewPayload('eval')">Preview payload</n-button><n-button
-                      @click="saveConfig('eval')">Save</n-button><n-button quaternary type="info"
-                      @click="exportConfig('eval')">Export JSON</n-button>
-                  </n-flex>
-                  <n-button dashed :disabled="evalLocked" @click="resetDraft('eval')"><template #icon><n-icon
-                        :component="ArrowUndo" /></template>Reset</n-button>
-                </n-flex>
-              </n-card>
-            </n-flex>
-          </n-tab-pane>
           <n-tab-pane name="perf" tab="Performance">
             <n-flex vertical :size="16">
               <n-flex align="center" :size="12" :wrap="true">
@@ -1051,6 +1016,44 @@ onBeforeUnmount(() => {
                       @click="exportConfig('perf')">Export JSON</n-button>
                   </n-flex>
                   <n-button dashed :disabled="perfLocked" @click="resetDraft('perf')"><template #icon><n-icon
+                        :component="ArrowUndo" /></template>Reset</n-button>
+                </n-flex>
+              </n-card>
+            </n-flex>
+          </n-tab-pane>
+          <n-tab-pane name="eval" tab="Evaluation">
+            <n-flex vertical :size="16">
+              <n-flex align="center" :size="12" :wrap="true">
+                <n-select :value="selectedConfig.eval"
+                  :options="configs.eval.map(e => ({ label: e.name, value: e.id }))"
+                  placeholder="Load a saved evaluation configuration" clearable :disabled="evalLocked"
+                  class="library-select" @update:value="value => value && loadConfig('eval', value)" />
+                <n-button quaternary type="info" :disabled="evalLocked" @click="evalFileInput?.click()">Import
+                  JSON</n-button>
+                <n-button type="error" secondary :disabled="!selectedConfig.eval || evalLocked"
+                  @click="deleteConfig('eval')">Delete</n-button>
+                <input ref="evalFileInput" type="file" accept=".json,application/json" hidden
+                  @change="importConfig('eval', $event)" />
+              </n-flex>
+              <n-card size="small">
+                <task-config-form kind="eval" v-model="evaluation" :disabled="evalLocked" />
+                <n-alert v-if="validationError.eval" type="error">{{ validationError.eval }}</n-alert>
+                <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
+                  <n-flex :size="12">
+                    <n-popconfirm placement="bottom" :style="{ maxWidth: '360px', overflowWrap: 'anywhere' }"
+                      :show="confirmStart === 'eval'" positive-text="Start" negative-text="Cancel"
+                      @update:show="value => { if (!value) confirmStart = null }" @positive-click="confirm('eval')">
+                      <template #trigger><n-button type="info" :loading="submitting.eval" :disabled="submitting.eval"
+                          @click="start('eval')">Start task</n-button></template>
+                      <span>Start evaluation task? This will send requests to <strong>{{ connection.url }}</strong>
+                        using
+                        <strong>{{ connection.model }}</strong>.</span>
+                    </n-popconfirm>
+                    <n-button @click="previewPayload('eval')">Preview payload</n-button><n-button
+                      @click="saveConfig('eval')">Save</n-button><n-button quaternary type="info"
+                      @click="exportConfig('eval')">Export JSON</n-button>
+                  </n-flex>
+                  <n-button dashed :disabled="evalLocked" @click="resetDraft('eval')"><template #icon><n-icon
                         :component="ArrowUndo" /></template>Reset</n-button>
                 </n-flex>
               </n-card>
