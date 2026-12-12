@@ -35,6 +35,13 @@ import type {
 import ChartCard from '../../charts/ChartCard.vue'
 import DataGrid from '../../components/DataGrid.vue'
 import RequestConversation from '../../components/RequestConversation.vue'
+import {
+  TURN_PROFILE_GUIDE_MD,
+  turnProfileContextSpec,
+  turnProfileTimingSpec,
+  WALL_CLOCK_TIMELINE_GUIDE_MD,
+  wallClockTimelineSpec,
+} from '../../domain/perf/multiTraceCharts'
 import { percentileCharts as describePercentileCharts } from '../../domain/perf/percentileCharts'
 import { resolveProvider } from '../../domain/perf/providerResolution'
 import { requestCharts as describeRequestCharts } from '../../domain/perf/requestCharts'
@@ -181,12 +188,42 @@ const workloadColumns: DataTableColumns<PerfWorkloadThroughputRow> = [
   { title: 'Steady State', key: 'steady_state', align: 'right', render: (r) => format(r.steady_state, 2) },
   { title: 'Last Window', key: 'last_window', align: 'right', render: (r) => format(r.last_window, 2) },
 ]
+const effectiveParallel = computed(() => metrics.value?.parallel ?? run.value?.parallel ?? 1)
+const runTimelineSpec = computed(() => {
+  if (!metrics.value?.requests?.length) return undefined
+  if (!hasMultipleTraces.value && effectiveParallel.value <= 1) return undefined
+  return wallClockTimelineSpec(metrics.value.requests, {
+    inputOnly: inputOnly.value,
+    hasCachedTokens: metrics.value.has_cached_tokens ?? false,
+  })
+})
+const runTimelineTitle = computed(() =>
+  effectiveParallel.value > 1 ? 'Concurrency, Throughput & Latency over Time' : 'Throughput & Latency over Time',
+)
+const runTurnProfileCharts = computed(() => {
+  if (!metrics.value?.requests?.length || !hasMultipleTraces.value || inputOnly.value) return []
+  const out: Array<{ id: string; title: string; spec: NonNullable<ReturnType<typeof turnProfileTimingSpec>> }> = []
+  const timing = turnProfileTimingSpec(metrics.value.requests)
+  if (timing) out.push({ id: 'turn_timing', title: 'Turn Profile — TTFT & TPOT (P50 / P90)', spec: timing })
+  const context = turnProfileContextSpec(metrics.value.requests, metrics.value.has_cached_tokens ?? false)
+  if (context) {
+    out.push({
+      id: 'turn_context',
+      title: metrics.value.has_cached_tokens
+        ? 'Turn Profile — Prompt & Cache Hit (P50)'
+        : 'Turn Profile — Tokens (P50)',
+      spec: context,
+    })
+  }
+  return out
+})
 const runMetricsDefaultExpanded = computed(() => [
   ...(workloadThroughput.value.length ? ['workload_throughput'] : []),
+  ...(runTimelineSpec.value ? ['run_timeline'] : []),
+  ...(runTurnProfileCharts.value.length ? ['turn_profile'] : []),
   'percentile_charts',
   'percentile_table',
 ])
-const effectiveParallel = computed(() => metrics.value?.parallel ?? run.value?.parallel ?? 1)
 const showSequentialViewToggle = computed(
   () => hasMultipleTraces.value && !selectedTraceId.value && effectiveParallel.value <= 1,
 )
@@ -448,8 +485,16 @@ onBeforeUnmount(() => {
                 }}</n-statistic></n-flex></n-flex>
           </n-card>
           <template v-if="run">
-            <n-card v-if="workloadThroughput.length || percentileRows.length" title="Run Metrics" :bordered="false" class="section">
-              <n-collapse :key="`${selected}-${workloadThroughput.length > 0}`" :default-expanded-names="runMetricsDefaultExpanded">
+            <n-card
+              v-if="workloadThroughput.length || runTimelineSpec || runTurnProfileCharts.length || percentileRows.length"
+              title="Run Metrics"
+              :bordered="false"
+              class="section"
+            >
+              <n-collapse
+                :key="`${selected}-${workloadThroughput.length > 0}-${Boolean(runTimelineSpec)}-${runTurnProfileCharts.length > 0}`"
+                :default-expanded-names="runMetricsDefaultExpanded"
+              >
                 <n-collapse-item v-if="workloadThroughput.length" name="workload_throughput" title="Workload Throughput">
                   <n-data-table
                     size="small"
@@ -458,6 +503,36 @@ onBeforeUnmount(() => {
                     :row-key="(r: PerfWorkloadThroughputRow) => r.metric"
                     :bordered="false"
                   />
+                </n-collapse-item>
+                <n-collapse-item v-if="runTimelineSpec" name="run_timeline" title="Timeline">
+                  <chart-card
+                    :title="runTimelineTitle"
+                    :spec="runTimelineSpec"
+                    :uid="`${selected}-run-timeline`"
+                    :loading="loadingMetrics"
+                    :error="metricsError"
+                    :columns="requestColumns"
+                    :rows="requestRows"
+                    :help-markdown="WALL_CLOCK_TIMELINE_GUIDE_MD"
+                    @retry="loadMetrics"
+                  />
+                </n-collapse-item>
+                <n-collapse-item v-if="runTurnProfileCharts.length" name="turn_profile" title="Turn Profile">
+                  <div class="charts-grid">
+                    <chart-card
+                      v-for="chart in runTurnProfileCharts"
+                      :key="`${selected}-${chart.id}`"
+                      :title="chart.title"
+                      :spec="chart.spec"
+                      :uid="`${selected}-${chart.id}`"
+                      :loading="loadingMetrics"
+                      :error="metricsError"
+                      :columns="requestColumns"
+                      :rows="requestRows"
+                      :help-markdown="TURN_PROFILE_GUIDE_MD"
+                      @retry="loadMetrics"
+                    />
+                  </div>
                 </n-collapse-item>
                 <n-collapse-item v-if="percentileRows.length" name="percentile_charts" title="Percentiles · Charts">
                   <div class="charts-grid"><chart-card v-for="chart in percentileCharts" :key="chart.id" :title="chart.title"

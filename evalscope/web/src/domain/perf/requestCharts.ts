@@ -9,12 +9,7 @@
 import type { PerfRequestMetrics, PerfTraceItem } from '../../api/generated/contracts'
 import type { ChartDef, ChartSpec, Series, TooltipDetail } from '../../charts/spec'
 import { CHART_COLORS } from '../../charts/spec'
-import {
-  computeInFlightAtStart,
-  turnProfileContextSpec,
-  turnProfileTimingSpec,
-  wallClockTimelineSpec,
-} from './multiTraceCharts'
+import { computeInFlightAtStart } from './multiTraceCharts'
 
 type Requests = PerfRequestMetrics[]
 type Pick = (request: PerfRequestMetrics) => number | null | undefined
@@ -696,36 +691,7 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
 
   if (useOverview) {
     const charts: ChartDef[] = []
-    const timeline = wallClockTimelineSpec(requests, {
-      inputOnly: options.inputOnly,
-      hasCachedTokens: options.hasCachedTokens,
-    })
-    if (timeline) {
-      charts.push({
-        id: 'wall_timeline',
-        title: isConcurrent ? 'Concurrency, Throughput & Latency over Time' : 'Throughput & Latency over Time',
-        wide: true,
-        spec: timeline,
-      })
-    }
     if (!options.inputOnly) {
-      const turnTiming = turnProfileTimingSpec(requests)
-      if (turnTiming) {
-        charts.push({
-          id: 'turn_timing',
-          title: 'Turn Profile — TTFT & TPOT (P50 / P90)',
-          wide: true,
-          spec: turnTiming,
-        })
-      }
-      const turnContext = turnProfileContextSpec(requests, options.hasCachedTokens)
-      if (turnContext) {
-        charts.push({
-          id: 'turn_context',
-          title: options.hasCachedTokens ? 'Turn Profile — Prompt & Cache Hit (P50)' : 'Turn Profile — Tokens (P50)',
-          spec: turnContext,
-        })
-      }
       const ttftScaling = ttftScalingSpec(requests, options.hasCachedTokens, { showTrace: true, inFlight })
       charts.push({
         id: 'ttft_scaling',
@@ -745,7 +711,7 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
   }
 
   // Sequential small multi-trace (parallel <= 1, 2..5 traces) in Sequence view:
-  // break lines and mark trace boundaries cleanly, plus include Turn Profile & Scatters.
+  // break lines and mark trace boundaries cleanly, plus include Scaling Scatters.
   const ctx = buildSequenceContext(requests, { drilledDown: false, multiTraceSequence: true })
   const charts: ChartDef[] = [
     options.inputOnly
@@ -771,10 +737,6 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
       wide: true,
       spec: contextSpec(requests, ctx, options.hasCachedTokens),
     })
-    const turnTiming = turnProfileTimingSpec(requests)
-    if (turnTiming) {
-      charts.push({ id: 'turn_timing', title: 'Turn Profile — TTFT & TPOT (P50 / P90)', wide: true, spec: turnTiming })
-    }
     const ttftScaling = ttftScalingSpec(requests, options.hasCachedTokens, { showTrace: true })
     charts.push({
       id: 'ttft_scaling',

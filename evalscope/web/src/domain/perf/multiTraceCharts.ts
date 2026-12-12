@@ -15,6 +15,58 @@ const SMALL_MS: Partial<Series> = { unit: 'ms', decimals: 1 }
 const TOK_S: Partial<Series> = { unit: 'tok/s', decimals: 1 }
 const TOKENS: Partial<Series> = { unit: 'tokens', decimals: 0 }
 
+/** Markdown guide displayed in the help modal of the Run-level Wall-Clock Timeline chart. */
+export const WALL_CLOCK_TIMELINE_GUIDE_MD = `
+### 这张图是干什么用的？
+
+在多线程并发（\`parallel > 1\`）或多轨迹压测下，按请求序号（\`Request Index\`）排已经没有真实时间意义。本图将 **3 张共享同一条墙钟时间轴（\`Elapsed Time (s)\`）** 的子图竖向对齐，用来观察压测从第 \`0s\` 到结束整个过程中系统的真实负载演变，并在鼠标悬停时三图联动做根因定位：
+
+| 子图 | 展示指标 | 用来诊断什么 |
+| --- | --- | --- |
+| **上层** | \`In-flight (peak)\`（左轴）+ \`Completion tok/s\`（右轴） | 看是否打满目标并发、何时进入尾部排空（Tail Drain），以及输出吞吐是否随并发同步变化 |
+| **中层** | \`TTFT P50 / P90\`（左轴）+ \`TPOT P50\`（右轴） | 看稳态期延迟是否平稳、某段时间是否因排队或上下文变长出现延迟毛刺（\`TTFT P90\` 默认在图例中隐藏，可点击开启） |
+| **下层** | \`Cache hit (%)\`（左轴面积）+ \`New Prompt tok/s\`（右轴柱子） | 给中层 \`TTFT\` 波动做归因：某时刻 \`Cache hit\` 下滑、紫色柱子冒尖时，说明出现新轨迹冷启动或 KV Cache 驱逐，大量未命中 token 涌入 Prefill 拉高了 \`TTFT\` |
+
+---
+
+### \`In-flight\` 的含义
+
+**\`In-flight\`（在途请求数 / 实时并发数）** 指某一时刻**已经发出、但推理服务尚未返回完毕**（\`start_time <= t < completed_time\`）的并发请求个数。
+
+即使配置了 \`Parallel = 4\`，实际在途并发也未必全程等于 \`4\`：
+- **轮间间隙**：Agentic 多轮轨迹在每轮收到回复后会等待工具执行（\`tool_call_latency\`），这期间对应 Worker 不会向模型发起请求；
+- **启动爬坡与尾部排空（Tail Drain）**：压测后半段短轨迹陆续结束后，只剩 1~2 条长轨迹继续运行时，\`In-flight\` 会阶梯式回落到 \`3 → 2 → 1\`。
+
+图上绘制的 \`In-flight (peak)\` 表示每个时间窗口内出现过的**峰值在途并发数**。
+
+---
+
+### 时间分桶与最下层柱子个数的由来
+
+上、中、下三张子图共享同一组**等宽时间桶（Time Buckets）**，桶数按请求总数 \`N\` 自适应计算并限制在 \`10 ~ 48\` 之间：
+
+\`\`\`text
+bucketCount = clamp(round(sqrt(N) × 3), 10, 48)
+dt = 总时长 / bucketCount
+\`\`\`
+
+- 例如 92 条请求、总时长 \`258.5s\` 时，会切分为 \`29\` 个时间桶（每桶宽约 \`8.9s\`）；
+- 最下层**每个时间桶对应 1 根紫色柱子**，高度为该窗口内所有**刚完成请求**的未命中 Prompt Token 总和除以窗口时长 \`dt\`（即 \`New Prompt tok/s\`）；
+- 若某个时间桶内恰好没有任何请求完成，该桶的柱子高度为 \`0\`，中层与下层折线在该位置也会自动留空断线。
+`.trim()
+
+/** Markdown guide displayed in the help modal of Run-level Turn Profile charts. */
+export const TURN_PROFILE_GUIDE_MD = `
+### 按轮次聚合的轨迹剖面（Turn Profile）
+
+本图**不是针对某一条单独的 Trace**，而是将当前 Run 内**所有 Trace 各自的第 \`k\` 轮**按轮次编号（\`Turn 1, 2, 3, ...\`）横向对齐后做分位数聚合：
+
+- **\`Turn = 1\`**：汇总全部 Trace 的第 1 轮（冷启动 Prefill），计算该轮的 \`P50\`（中位数）与 \`P90\`；
+- **\`Turn = k\`**：汇总所有至少运行到第 \`k\` 轮的 Trace 在第 \`k\` 轮的指标（悬停 Tooltip 中的 \`Traces reaching turn k\` 显示参与统计的 Trace 数量；不足 2 条时 \`P90\` 自动留空）。
+
+**用途**：把多条长短不一的轨迹压成一条典型多轮对话随轮次演进的生命周期曲线，方便对比「首轮冷启动 vs 后续命中 KV Cache」的延迟变化，以及上下文变长时 \`TPOT\` 与缓存命中率的演变趋势。
+`.trim()
+
 function percentile(values: number[], p: number): number | null {
   if (!values.length) return null
   const sorted = [...values].sort((a, b) => a - b)
