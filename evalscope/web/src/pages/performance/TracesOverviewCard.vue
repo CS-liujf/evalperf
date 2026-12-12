@@ -1,7 +1,7 @@
 <script lang="ts" setup>
-import type { DataTableColumns } from 'naive-ui'
+import type { DataTableColumns, DataTableSortState } from 'naive-ui'
 import { NCard, NCollapse, NCollapseItem, NDataTable, NFlex, NTag, NTooltip } from 'naive-ui'
-import { computed, h } from 'vue'
+import { computed, h, ref, watch } from 'vue'
 import { format } from '../../api/client'
 import type { PerfInlineAccuracyResponse, PerfTraceItem, PerfTraceSummaryRow } from '../../api/generated/contracts'
 import { buildTraceIdentityMap, traceIdentityKey } from '../../domain/perf/traceMatch'
@@ -276,6 +276,61 @@ const traceTableColumns = computed<DataTableColumns<PerfTraceItem>>(() => {
   return cols
 })
 
+const TRACE_PAGE_SIZE = 10
+const tracePage = ref(1)
+const activeSorter = ref<DataTableSortState | null>(null)
+
+function handleSorterChange(sorter: DataTableSortState | DataTableSortState[] | null): void {
+  activeSorter.value = Array.isArray(sorter) ? (sorter[0] ?? null) : sorter
+}
+
+const orderedTraces = computed(() => {
+  const sorter = activeSorter.value
+  if (!sorter?.order) return props.traces
+  const col = traceTableColumns.value.find((c) => 'key' in c && c.key === sorter.columnKey)
+  if (!col || !('sorter' in col) || typeof col.sorter !== 'function') return props.traces
+  const cmp = col.sorter as (a: PerfTraceItem, b: PerfTraceItem) => number
+  const dir = sorter.order === 'descend' ? -1 : 1
+  return [...props.traces].sort((a, b) => cmp(a, b) * dir)
+})
+
+function syncPageToTrace(traceId: string | null): void {
+  if (!traceId || props.traces.length <= TRACE_PAGE_SIZE) return
+  const idx = orderedTraces.value.findIndex((t) => t.trace_id === traceId)
+  if (idx >= 0) {
+    tracePage.value = Math.floor(idx / TRACE_PAGE_SIZE) + 1
+  }
+}
+
+watch(
+  () => props.selectedTraceId,
+  (tid) => {
+    syncPageToTrace(tid)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.traces,
+  () => {
+    activeSorter.value = null
+    tracePage.value = 1
+    syncPageToTrace(props.selectedTraceId)
+  },
+)
+
+const tracePagination = computed(() =>
+  props.traces.length > TRACE_PAGE_SIZE
+    ? {
+        page: tracePage.value,
+        pageSize: TRACE_PAGE_SIZE,
+        'onUpdate:page': (page: number) => {
+          tracePage.value = page
+        },
+      }
+    : false,
+)
+
 const traceRowProps = (row: PerfTraceItem) => ({
   style: 'cursor: pointer;',
   class: row.trace_id === props.selectedTraceId ? 'selected-trace-row' : undefined,
@@ -387,8 +442,9 @@ const defaultExpanded = computed(() => [
           :row-key="(r: PerfTraceItem) => r.trace_id"
           :row-props="traceRowProps"
           :bordered="false"
-          :pagination="traces.length > 10 ? { pageSize: 10 } : false"
+          :pagination="tracePagination"
           :scroll-x="1280"
+          @update:sorter="handleSorterChange"
         />
       </n-collapse-item>
     </n-collapse>
