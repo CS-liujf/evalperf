@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { HelpCircleOutline } from '@vicons/ionicons-v5'
-import { NAlert, NButton, NCard, NFlex, NIcon, NModal, NSpin, NSwitch } from 'naive-ui'
+import { NAlert, NButton, NCard, NFlex, NIcon, NModal, NSkeleton, NSwitch } from 'naive-ui'
 import { type CSSProperties, computed, nextTick, ref, watch } from 'vue'
 import DataGrid from '../components/DataGrid.vue'
 import { renderMarkdown } from '../domain/markdown/vditorWarmup'
@@ -79,10 +79,16 @@ watch(dark, () => {
     </template>
     <n-alert v-if="error" type="error"><span v-text="error" /> <n-button size="tiny" @click="emit('retry')">Retry</n-button></n-alert>
     <n-alert v-else-if="note" type="default"><span v-text="note" /></n-alert>
-    <n-spin v-else :show="!!loading" class="chart-host" v-show="!table">
-      <chart-view v-if="spec" :spec="spec" :uid="uid" :height="height" />
-      <div v-else class="chart-placeholder" :style="{ height: height + 'px' }" />
-    </n-spin>
+    <template v-else>
+      <div v-if="loading && !table" class="chart-skeleton" :style="{ height: height + 'px' }">
+        <n-skeleton text style="width: 36%; height: 14px" />
+        <n-skeleton :sharp="false" style="flex: 1; width: 100%" />
+      </div>
+      <div v-show="!table && !loading" class="chart-host">
+        <chart-view v-if="spec" :spec="spec" :uid="uid" :height="height" />
+        <div v-else class="chart-placeholder" :style="{ height: height + 'px' }" />
+      </div>
+    </template>
     <data-grid v-if="table" :name="title" :columns="columns" :rows="rows" />
     <n-modal
       v-if="helpMarkdown"
@@ -100,6 +106,13 @@ watch(dark, () => {
 .chart-card { min-width: 0; overflow: visible; }
 .chart-card :deep(.n-card__content) { padding: 0 10px 12px; }
 .chart-placeholder { width: 100%; }
+.chart-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 6px 4px;
+  box-sizing: border-box;
+}
 </style>
 <style>
 .chart-help-modal .chart-help-md {

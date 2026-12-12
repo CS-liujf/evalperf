@@ -15,6 +15,7 @@ import {
   NRadioButton,
   NRadioGroup,
   NSelect,
+  NSkeleton,
   NSpin,
   NStatistic,
   NTabPane,
@@ -217,10 +218,10 @@ const runTurnProfileCharts = computed(() => {
   }
   return out
 })
-const runMetricsDefaultExpanded = computed(() => [
-  ...(workloadThroughput.value.length ? ['workload_throughput'] : []),
-  ...(runTimelineSpec.value ? ['run_timeline'] : []),
-  ...(runTurnProfileCharts.value.length ? ['turn_profile'] : []),
+const runMetricsExpanded = ref<string[]>([
+  'workload_throughput',
+  'run_timeline',
+  'turn_profile',
   'percentile_charts',
   'percentile_table',
 ])
@@ -257,19 +258,38 @@ const requestCharts = computed(() =>
   }),
 )
 const percentileCharts = computed(() => describePercentileCharts(percentileRows.value, inputOnly.value))
-async function loadMetrics() {
+const metricsCache = new Map<string, PerfRequestMetricsResponse>()
+const inlineAccuracyCache = new Map<string, PerfInlineAccuracyResponse>()
+function runCacheKey(runName: string): string {
+  return `${root.value}\0${path.value}\0${runName}`
+}
+async function loadMetrics(force = false) {
   metricsController?.abort()
   if (!selected.value) return
+  const key = runCacheKey(selected.value)
+  if (!force) {
+    const cached = metricsCache.get(key)
+    if (cached) {
+      metrics.value = cached
+      metricsError.value = ''
+      loadingMetrics.value = false
+      return
+    }
+  }
   const current = new AbortController()
   metricsController = current
   loadingMetrics.value = true
   metricsError.value = ''
   try {
-    metrics.value = await api<PerfRequestMetricsResponse>(
+    const res = await api<PerfRequestMetricsResponse>(
       '/api/v1/perf/request-metrics',
       { root_path: root.value, path: path.value, run: selected.value },
       current.signal,
     )
+    if (!current.signal.aborted) {
+      metricsCache.set(key, res)
+      metrics.value = res
+    }
   } catch (e) {
     if (!current.signal.aborted) {
       metrics.value = undefined
@@ -279,7 +299,7 @@ async function loadMetrics() {
     if (!current.signal.aborted) loadingMetrics.value = false
   }
 }
-async function loadInlineAccuracy() {
+async function loadInlineAccuracy(force = false) {
   inlineAccuracyController?.abort()
   if (!selected.value || !run.value?.has_inline_accuracy) {
     inlineAccuracy.value = undefined
@@ -287,16 +307,30 @@ async function loadInlineAccuracy() {
     loadingInlineAccuracy.value = false
     return
   }
+  const key = runCacheKey(selected.value)
+  if (!force) {
+    const cached = inlineAccuracyCache.get(key)
+    if (cached) {
+      inlineAccuracy.value = cached
+      inlineAccuracyError.value = ''
+      loadingInlineAccuracy.value = false
+      return
+    }
+  }
   const current = new AbortController()
   inlineAccuracyController = current
   loadingInlineAccuracy.value = true
   inlineAccuracyError.value = ''
   try {
-    inlineAccuracy.value = await api<PerfInlineAccuracyResponse>(
+    const res = await api<PerfInlineAccuracyResponse>(
       '/api/v1/perf/inline-accuracy',
       { root_path: root.value, path: path.value, run: selected.value },
       current.signal,
     )
+    if (!current.signal.aborted) {
+      inlineAccuracyCache.set(key, res)
+      inlineAccuracy.value = res
+    }
   } catch (e) {
     if (!current.signal.aborted) {
       inlineAccuracy.value = undefined
@@ -319,6 +353,8 @@ async function load() {
   detail.value = undefined
   runs.value = []
   selected.value = ''
+  metricsCache.clear()
+  inlineAccuracyCache.clear()
   requests.value = undefined
   metrics.value = undefined
   inlineAccuracy.value = undefined
@@ -386,9 +422,20 @@ watch(selected, () => {
   status.value = 'all'
   selectedTraceId.value = null
   allViewMode.value = 'auto'
-  requests.value = undefined
-  metrics.value = undefined
-  inlineAccuracy.value = undefined
+  runMetricsExpanded.value = [
+    'workload_throughput',
+    'run_timeline',
+    'turn_profile',
+    'percentile_charts',
+    'percentile_table',
+  ]
+  // Keep previous run's metrics/inlineAccuracy mounted while fetching an uncached run
+  // so Workload Throughput / Timeline / Turn Profile never unmount and jump the layout.
+  const key = selected.value ? runCacheKey(selected.value) : ''
+  const cachedMetrics = key ? metricsCache.get(key) : undefined
+  if (cachedMetrics) metrics.value = cachedMetrics
+  const cachedInline = key ? inlineAccuracyCache.get(key) : undefined
+  if (cachedInline) inlineAccuracy.value = cachedInline
   inlineAccuracyError.value = ''
   void loadRequests()
   void loadMetrics()
@@ -491,12 +538,13 @@ onBeforeUnmount(() => {
               :bordered="false"
               class="section"
             >
-              <n-collapse
-                :key="`${selected}-${workloadThroughput.length > 0}-${Boolean(runTimelineSpec)}-${runTurnProfileCharts.length > 0}`"
-                :default-expanded-names="runMetricsDefaultExpanded"
-              >
+              <n-collapse v-model:expanded-names="runMetricsExpanded">
                 <n-collapse-item v-if="workloadThroughput.length" name="workload_throughput" title="Workload Throughput">
+                  <div v-if="loadingMetrics" class="table-skeleton">
+                    <n-skeleton text :repeat="4" />
+                  </div>
                   <n-data-table
+                    v-else
                     size="small"
                     :columns="workloadColumns"
                     :data="workloadThroughput"
@@ -514,14 +562,14 @@ onBeforeUnmount(() => {
                     :columns="requestColumns"
                     :rows="requestRows"
                     :help-markdown="WALL_CLOCK_TIMELINE_GUIDE_MD"
-                    @retry="loadMetrics"
+                    @retry="loadMetrics(true)"
                   />
                 </n-collapse-item>
                 <n-collapse-item v-if="runTurnProfileCharts.length" name="turn_profile" title="Turn Profile">
                   <div class="charts-grid">
                     <chart-card
                       v-for="chart in runTurnProfileCharts"
-                      :key="`${selected}-${chart.id}`"
+                      :key="chart.id"
                       :title="chart.title"
                       :spec="chart.spec"
                       :uid="`${selected}-${chart.id}`"
@@ -530,7 +578,7 @@ onBeforeUnmount(() => {
                       :columns="requestColumns"
                       :rows="requestRows"
                       :help-markdown="TURN_PROFILE_GUIDE_MD"
-                      @retry="loadMetrics"
+                      @retry="loadMetrics(true)"
                     />
                   </div>
                 </n-collapse-item>
@@ -564,7 +612,7 @@ onBeforeUnmount(() => {
               :error="inlineAccuracyError"
               :traces="traces"
               :selected-trace-id="selectedTraceId"
-              @retry="loadInlineAccuracy"
+              @retry="loadInlineAccuracy(true)"
               @update:selected-trace-id="selectedTraceId = $event"
             />
             <n-card title="Requests" :bordered="false">
@@ -595,7 +643,7 @@ onBeforeUnmount(() => {
                     <div class="charts-grid"><chart-card v-for="chart in requestCharts" :key="`${selectedTraceId ?? 'all'}-${chart.id}`" :title="chart.title"
                         :class="{ 'wide-chart': chart.wide }" :spec="chart.spec" :note="chart.note" :uid="`${selectedTraceId ?? 'all'}-${chart.id}`"
                         :loading="loadingMetrics" :error="metricsError" :columns="requestColumns" :rows="requestRows"
-                        @retry="loadMetrics" /></div>
+                        @retry="loadMetrics(true)" /></div>
                   </n-collapse-item>
                   <n-collapse-item name="requests_table" title="Table">
                     <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="section"><n-select :value="status" @update:value="changeStatus" style="width:180px"
@@ -704,6 +752,12 @@ p {
 
 .loading-placeholder {
   min-height: 250px;
+}
+.table-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 4px;
 }
 
 @media (max-width: 1000px) {

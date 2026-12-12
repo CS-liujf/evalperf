@@ -16,7 +16,7 @@ import {
   NRadioButton,
   NRadioGroup,
   NSelect,
-  NSpin,
+  NSkeleton,
   NStatistic,
   NTag,
 } from 'naive-ui'
@@ -877,8 +877,11 @@ function exportCsv() {
       {{ error }}
       <n-button size="tiny" @click="emit('retry')">Retry</n-button>
     </n-alert>
-    <n-spin v-else :show="!!loading">
-      <template v-if="report">
+    <div v-else-if="loading" class="card-skeleton">
+      <n-skeleton text style="width: 55%" />
+      <n-skeleton text :repeat="4" />
+    </div>
+    <template v-else-if="report">
         <n-flex align="center" :size="32" :wrap="true" class="summary-bar">
           <n-statistic v-if="hasSemantic" label="Semantic Score" class="tabular">
             {{ formatPct(summaryStats.semanticScore) }}
@@ -1010,8 +1013,7 @@ function exportCsv() {
           </n-collapse-item>
         </n-collapse>
       </template>
-      <div v-else class="loading-placeholder" />
-    </n-spin>
+    <div v-else class="loading-placeholder" />
   </n-card>
 </template>
 
@@ -1033,6 +1035,12 @@ function exportCsv() {
 }
 .loading-placeholder {
   min-height: 120px;
+}
+.card-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 0;
 }
 .per-trace-hint {
   margin: 0 0 10px;
