@@ -275,6 +275,7 @@ const runTimelineSpec = computed(() => {
   return wallClockTimelineSpec(metrics.value.requests, {
     inputOnly: inputOnly.value,
     hasCachedTokens: metrics.value.has_cached_tokens ?? false,
+    parallel: effectiveParallel.value,
   })
 })
 const runTimelineTitle = computed(() =>

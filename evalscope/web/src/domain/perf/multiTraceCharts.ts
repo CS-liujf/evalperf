@@ -23,7 +23,7 @@ export const WALL_CLOCK_TIMELINE_GUIDE_MD = `
 
 | 子图 | 展示指标 | 用来诊断什么 |
 | --- | --- | --- |
-| **上层** | \`In-flight (peak)\`（左轴）+ \`Completion tok/s\`（右轴） | 看是否打满目标并发、何时进入尾部排空（Tail Drain），以及输出吞吐是否随并发同步变化 |
+| **上层** | \`In-flight (peak)\`（左轴，仅 \`Parallel > 1\`）+ \`Completion tok/s\` | 看是否打满目标并发、何时进入尾部排空（Tail Drain），以及输出吞吐随时间的变化（\`Parallel = 1\` 时省略恒 ≤ 1 的在途数，单轴展示 \`Completion tok/s\`） |
 | **中层** | \`TTFT P50 / P90\`（左轴）+ \`TPOT P50\`（右轴） | 看稳态期延迟是否平稳、某段时间是否因排队或上下文变长出现延迟毛刺（\`TTFT P90\` 默认在图例中隐藏，可点击开启） |
 | **下层** | \`Cache hit (%)\`（左轴面积）+ \`New Prompt tok/s\`（右轴柱子） | 给中层 \`TTFT\` 波动做归因：某时刻 \`Cache hit\` 下滑、紫色柱子冒尖时，说明出现新轨迹冷启动或 KV Cache 驱逐，大量未命中 token 涌入 Prefill 拉高了 \`TTFT\` |
 
@@ -127,10 +127,11 @@ function roundTime(seconds: number): number {
  */
 export function wallClockTimelineSpec(
   requests: PerfRequestMetrics[],
-  options: { inputOnly: boolean; hasCachedTokens: boolean },
+  options: { inputOnly: boolean; hasCachedTokens: boolean; parallel?: number | null },
 ): ChartSpec | undefined {
   const timed = requests.filter((r) => r.start_offset_s != null)
   if (timed.length < 2) return undefined
+  const showConcurrency = (options.parallel ?? 1) > 1
 
   let maxEnd = 0
   const intervals: Array<{ start: number; end: number; req: PerfRequestMetrics }> = []
@@ -208,8 +209,9 @@ export function wallClockTimelineSpec(
     pointDetailsByX[x] = [`Window: ${roundTime(t0)}s – ${roundTime(t1)}s (${completed.length} completed)`]
   }
 
-  const panels: ChartSpec['panels'] = [
-    {
+  const panels: ChartSpec['panels'] = []
+  if (showConcurrency) {
+    panels.push({
       left: 'In-flight Requests',
       ...(options.inputOnly ? {} : { right: 'Completion (tok/s)' }),
       fromZero: true,
@@ -238,8 +240,24 @@ export function wallClockTimelineSpec(
             ]
           : []),
       ],
-    },
-  ]
+    })
+  } else if (!options.inputOnly) {
+    panels.push({
+      left: 'Completion (tok/s)',
+      fromZero: true,
+      weight: 1.2,
+      series: [
+        {
+          name: 'Completion tok/s',
+          kind: 'line',
+          markers: false,
+          color: CHART_COLORS.green,
+          ...TOK_S,
+          points: compTpsPts,
+        },
+      ],
+    })
+  }
 
   if (!options.inputOnly) {
     panels.push({
