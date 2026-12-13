@@ -28,10 +28,12 @@ import { useRoute } from 'vue-router'
 import { api } from '../../api/client'
 import type {
   ActiveTaskInfo,
+  ListActiveTasksResponse,
   ListPerfDatasetsResponse,
   LogResponse,
   PerfDatasetEntry,
 } from '../../api/generated/contracts'
+import { buildQueryKey, useCachedQuery } from '../../api/useCachedQuery'
 // Imported for its warm-up: the markdown engine starts loading as soon as the Tasks page does,
 // so a payload preview opens already highlighted. It is the pipeline the benchmark pages use.
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
@@ -111,12 +113,37 @@ const storageError = ref('')
 const validationError = ref<Record<TaskKind, string>>({ eval: '', perf: '' })
 // Dataset choices for the performance form, read from the server's plugin registry.
 const perfDatasets = ref<PerfDatasetEntry[]>([])
-const active = ref<ActiveTaskInfo[]>([])
-const activeError = ref('')
 // Logs are shown inline in the Active tasks card: one expanded task at a time.
 const expandedTask = ref<string | null>(null)
-const taskLogs = ref<Record<string, string>>({})
-let logController: AbortController | undefined
+const activeQuery = useCachedQuery<ListActiveTasksResponse>(
+  () => '/api/v1/tasks/active',
+  (signal) => activeTasks(signal),
+  { cache: false, keepPreviousData: true, pollingInterval: 5000 },
+)
+const active = computed(() => activeQuery.data.value?.tasks ?? [])
+const activeError = activeQuery.error
+const expandedTaskInfo = computed(() => {
+  if (!expandedTask.value) return null
+  const found = active.value.find((t) => t.task_id === expandedTask.value)
+  return found && (found.kind === 'eval' || found.kind === 'perf') ? found : null
+})
+const taskLogQuery = useCachedQuery<string>(
+  () =>
+    expandedTaskInfo.value
+      ? buildQueryKey(`/api/v1/${expandedTaskInfo.value.kind}/log`, {
+          task_id: expandedTaskInfo.value.task_id,
+          page: 500,
+        })
+      : null,
+  async (signal) => {
+    const task = expandedTaskInfo.value!
+    const log = await api<LogResponse>(`/api/v1/${task.kind}/log`, { task_id: task.task_id, page: 500 }, signal)
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: the escape character is exactly what is matched here.
+    return log.text.replace(/\u001b\[[0-9;]*m/g, '')
+  },
+  { cache: false, keepPreviousData: true, pollingInterval: 5000 },
+)
+const { data: expandedLogText, error: expandedLogError } = taskLogQuery
 const submitting = ref<Record<TaskKind, boolean>>({ eval: false, perf: false })
 const fileInput = ref<HTMLInputElement>()
 const evalFileInput = ref<HTMLInputElement>()
@@ -132,8 +159,6 @@ const selectedConnection = ref<string | null>(null)
 const configs = ref<ConfigLibrary>({ version: 1, eval: [], perf: [] })
 const selectedConfig = ref<Record<TaskKind, string | null>>({ eval: null, perf: null })
 
-let timer: ReturnType<typeof setTimeout> | undefined
-let activeController: AbortController | undefined
 const submissions = new Set<AbortController>()
 let disposed = false
 let suppressCredentialClear = false
@@ -557,57 +582,19 @@ async function launchPerf(data: Record<string, unknown>) {
   }, 400)
   void refreshActive()
 }
-async function refreshActive() {
-  clearTimeout(timer)
-  activeController?.abort()
-  const current = new AbortController()
-  activeController = current
-  try {
-    const response = await activeTasks(current.signal)
-    if (!current.signal.aborted) {
-      active.value = response.tasks
-      activeError.value = ''
-      const open = response.tasks.find((t) => t.task_id === expandedTask.value)
-      if (open && (open.kind === 'eval' || open.kind === 'perf')) void fetchTaskLog(open.task_id, open.kind)
-    }
-  } catch (e) {
-    if (!current.signal.aborted) activeError.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    if (!disposed && !current.signal.aborted)
-      timer = setTimeout(() => {
-        void refreshActive()
-      }, 5000)
-  }
-}
-// Fetch the tail of a task's log (ANSI colour codes stripped). A log that does
-// not exist yet is reported in place rather than left blank.
-async function fetchTaskLog(taskId: string, kind: TaskKind) {
-  logController?.abort()
-  const current = new AbortController()
-  logController = current
-  try {
-    const log = await api<LogResponse>(`/api/v1/${kind}/log`, { task_id: taskId, page: 500 }, current.signal)
-    if (!current.signal.aborted)
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: the escape character is exactly what is matched here.
-      taskLogs.value = { ...taskLogs.value, [taskId]: log.text.replace(/\u001b\[[0-9;]*m/g, '') }
-  } catch (e) {
-    if (!current.signal.aborted)
-      taskLogs.value = {
-        ...taskLogs.value,
-        [taskId]: `Log is not available yet: ${e instanceof Error ? e.message : String(e)}`,
-      }
-  }
+function refreshActive() {
+  void activeQuery.refresh()
+  if (expandedTaskInfo.value) void taskLogQuery.refresh()
 }
 // "Show log" toggles the inline log panel for one task.
-async function inspect(task: ActiveTaskInfo) {
+function inspect(task: ActiveTaskInfo) {
   if (task.kind !== 'eval' && task.kind !== 'perf') return
   if (expandedTask.value === task.task_id) {
     expandedTask.value = null
-    logController?.abort()
     return
   }
+  taskLogQuery.reset()
   expandedTask.value = task.task_id
-  await fetchTaskLog(task.task_id, task.kind)
 }
 // Colour of a task's status tag: red when it failed, green when it is done, blue while work is
 // going on, grey before it starts or when its state is unknown, amber when it was stopped.
@@ -877,13 +864,9 @@ function resetConnection() {
 }
 onMounted(() => {
   void loadDatasets()
-  void refreshActive()
 })
 onBeforeUnmount(() => {
   disposed = true
-  clearTimeout(timer)
-  activeController?.abort()
-  logController?.abort()
   submissions.forEach((c) => {
     c.abort()
   })
@@ -917,7 +900,7 @@ onBeforeUnmount(() => {
           </n-flex>
           <!-- Inline log panel, one task expanded at a time. -->
           <pre v-if="expandedTask === task.task_id"
-            class="task-log">{{ taskLogs[task.task_id] || 'Loading log…' }}</pre>
+            class="task-log">{{ expandedLogError ? `Log is not available yet: ${expandedLogError}` : expandedLogText || 'Loading log…' }}</pre>
         </n-card>
       </n-flex>
     </n-card>

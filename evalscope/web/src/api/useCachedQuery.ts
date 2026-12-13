@@ -71,6 +71,10 @@ export interface UseCachedQueryOptions {
   loadingKeep?: number
   /** Automatically execute whenever ``key`` changes (default: true). */
   immediate?: boolean
+  /** Poll interval (ms) scheduled after each request settles; 0 or omitted disables polling. */
+  pollingInterval?: number | (() => number)
+  /** Continue polling while the browser tab is hidden (default: false). */
+  pollingWhenHidden?: boolean
 }
 
 export interface UseCachedQueryResult<T> {
@@ -84,8 +88,12 @@ export interface UseCachedQueryResult<T> {
   execute: (force?: boolean) => Promise<T | undefined>
   /** Bypass cache and re-fetch the current key. */
   refresh: () => Promise<T | undefined>
-  /** Cancel any in-flight request and reset local state. */
+  /** Cancel any in-flight request, stop pending poll timers, and reset local state. */
   reset: () => void
+  /** Temporarily pause scheduled polling until ``resumePolling()`` is called. */
+  pausePolling: () => void
+  /** Resume scheduled polling when ``pollingInterval`` is configured. */
+  resumePolling: () => void
 }
 
 /**
@@ -105,6 +113,7 @@ export function useCachedQuery<T>(
   const loadingDelay = options.loadingDelay ?? 120
   const loadingKeep = options.loadingKeep ?? 260
   const immediate = options.immediate ?? true
+  const pollingWhenHidden = options.pollingWhenHidden ?? false
 
   const data = ref<T | undefined>(undefined) as Ref<T | undefined>
   const error = ref('')
@@ -113,7 +122,16 @@ export function useCachedQuery<T>(
 
   let controller: AbortController | undefined
   let delayTimer: number | undefined
+  let pollTimer: number | undefined
   let loadingShownAt = 0
+  let unmounted = false
+  let pollingPaused = false
+
+  function resolvePollingInterval(): number {
+    const raw =
+      typeof options.pollingInterval === 'function' ? options.pollingInterval() : (options.pollingInterval ?? 0)
+    return Number.isFinite(raw) && raw > 0 ? raw : 0
+  }
 
   function clearDelayTimer(): void {
     if (delayTimer !== undefined) {
@@ -122,10 +140,42 @@ export function useCachedQuery<T>(
     }
   }
 
+  function clearPollTimer(): void {
+    if (pollTimer !== undefined) {
+      window.clearTimeout(pollTimer)
+      pollTimer = undefined
+    }
+  }
+
+  function scheduleNextPoll(): void {
+    clearPollTimer()
+    if (unmounted || pollingPaused || !key()) return
+    const interval = resolvePollingInterval()
+    if (interval <= 0) return
+    if (!pollingWhenHidden && typeof document !== 'undefined' && document.hidden) return
+    pollTimer = window.setTimeout(() => {
+      pollTimer = undefined
+      if (!unmounted && !pollingPaused && key()) {
+        void execute(true)
+      }
+    }, interval)
+  }
+
+  function pausePolling(): void {
+    pollingPaused = true
+    clearPollTimer()
+  }
+
+  function resumePolling(): void {
+    pollingPaused = false
+    scheduleNextPoll()
+  }
+
   function reset(): void {
     controller?.abort()
     controller = undefined
     clearDelayTimer()
+    clearPollTimer()
     loadingShownAt = 0
     data.value = undefined
     error.value = ''
@@ -136,6 +186,7 @@ export function useCachedQuery<T>(
   async function execute(force = false): Promise<T | undefined> {
     controller?.abort()
     clearDelayTimer()
+    clearPollTimer()
 
     const cacheKey = key()
     if (!cacheKey) {
@@ -155,6 +206,7 @@ export function useCachedQuery<T>(
         loading.value = false
         fetching.value = false
         loadingShownAt = 0
+        scheduleNextPoll()
         return hit.value
       }
     }
@@ -198,6 +250,7 @@ export function useCachedQuery<T>(
       loading.value = false
       fetching.value = false
       loadingShownAt = 0
+      scheduleNextPoll()
       return result
     } catch (e) {
       if (current.signal.aborted) return undefined
@@ -214,8 +267,22 @@ export function useCachedQuery<T>(
       loading.value = false
       fetching.value = false
       loadingShownAt = 0
+      scheduleNextPoll()
       return undefined
     }
+  }
+
+  const handleVisibilityChange = () => {
+    if (unmounted || pollingPaused) return
+    if (document.hidden) {
+      clearPollTimer()
+    } else if (key() && resolvePollingInterval() > 0 && !fetching.value) {
+      void execute(true)
+    }
+  }
+
+  if (options.pollingInterval !== undefined && !pollingWhenHidden && typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
   }
 
   if (immediate) {
@@ -229,8 +296,13 @@ export function useCachedQuery<T>(
   }
 
   onBeforeUnmount(() => {
+    unmounted = true
     controller?.abort()
     clearDelayTimer()
+    clearPollTimer()
+    if (options.pollingInterval !== undefined && !pollingWhenHidden && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
   })
 
   return {
@@ -241,5 +313,7 @@ export function useCachedQuery<T>(
     execute,
     refresh: () => execute(true),
     reset,
+    pausePolling,
+    resumePolling,
   }
 }
