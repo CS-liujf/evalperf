@@ -23,9 +23,9 @@ export const WALL_CLOCK_TIMELINE_GUIDE_MD = `
 
 | 子图 | 展示指标 | 用来诊断什么 |
 | --- | --- | --- |
-| **上层** | \`In-flight (peak)\`（左轴，仅 \`Parallel > 1\`）+ \`Completion tok/s\` | 看是否打满目标并发、何时进入尾部排空（Tail Drain），以及输出吞吐随时间的变化（\`Parallel = 1\` 时省略恒 ≤ 1 的在途数，单轴展示 \`Completion tok/s\`） |
-| **中层** | \`TTFT P50 / P90\`（左轴）+ \`TPOT P50\`（右轴） | 看稳态期延迟是否平稳、某段时间是否因排队或上下文变长出现延迟毛刺（\`TTFT P90\` 默认在图例中隐藏，可点击开启） |
-| **下层** | \`Cache hit (%)\`（左轴面积）+ \`New Prompt tok/s\`（右轴柱子） | 给中层 \`TTFT\` 波动做归因：某时刻 \`Cache hit\` 下滑、紫色柱子冒尖时，说明出现新轨迹冷启动或 KV Cache 驱逐，大量未命中 token 涌入 Prefill 拉高了 \`TTFT\` |
+| **上层** | \`In-flight (peak)\`（左轴，仅 \`Parallel > 1\`）+ \`Completion tok/s\` | 看是否打满目标并发、何时进入尾部排空（Tail Drain），以及输出吞吐随时间的变化（\`Completion tok/s\` 按解码区间 \`[start + TTFT, completed_time]\` 均摊到所覆盖的时间桶；\`Parallel = 1\` 时省略恒 ≤ 1 的在途数，单轴展示 \`Completion tok/s\`） |
+| **中层** | \`TTFT P50 / P90\`（左轴）+ \`TPOT P50\`（右轴） | 看稳态期延迟是否平稳、某段时间是否因排队或上下文变长出现延迟毛刺（\`TTFT\` 按首 token 时刻 \`start + TTFT\` 归桶，\`TPOT P50\` 汇总该窗口内正在解码的请求；\`TTFT P90\` 默认在图例中隐藏，可点击开启） |
+| **下层** | \`Cache hit (%)\`（左轴面积）+ \`New Prompt tok/s\`（右轴柱子） | 给中层 \`TTFT\` 波动做归因：按首 token 时刻 \`start + TTFT\` 归桶；某时刻 \`Cache hit\` 下滑、柱子冒尖时，说明出现新轨迹冷启动或 KV Cache 驱逐，大量未命中 token 涌入 Prefill 拉高了 \`TTFT\` |
 
 ---
 
@@ -51,8 +51,8 @@ dt = 总时长 / bucketCount
 \`\`\`
 
 - 例如 92 条请求、总时长 \`258.5s\` 时，会切分为 \`29\` 个时间桶（每桶宽约 \`8.9s\`）；
-- 最下层**每个时间桶对应 1 根紫色柱子**，高度为该窗口内所有**刚完成请求**的未命中 Prompt Token 总和除以窗口时长 \`dt\`（即 \`New Prompt tok/s\`）；
-- 若某个时间桶内恰好没有任何请求完成，该桶的柱子高度为 \`0\`，中层与下层折线在该位置也会自动留空断线。
+- 各指标按其真实发生的物理阶段归桶：**Prefill 阶段**（\`TTFT\`、\`Cache hit\`、\`New Prompt tok/s\`）按首 token 时刻 \`start + TTFT\` 归入对应时间桶；**Decode 阶段**（\`Completion tok/s\`、\`TPOT P50\`）按解码区间 \`[start + TTFT, completed_time]\` 覆盖到的时间桶统计（\`Completion tok/s\` 按重叠时长比例均摊）；
+- 若某个时间桶内全程都在解码、没有任何新请求完成 Prefill，下层 \`New Prompt tok/s\` 柱子为 \`0\`、\`TTFT / Cache hit\` 留空断线，而上层 \`Completion tok/s\` 与中层 \`TPOT P50\` 仍如实反映该窗口内的解码状态。
 `.trim()
 
 /** Markdown guide displayed in the help modal of Run-level Turn Profile charts. */
@@ -62,7 +62,7 @@ export const TURN_PROFILE_GUIDE_MD = `
 本图**不是针对某一条单独的 Trace**，而是将当前 Run 内**所有 Trace 各自的第 \`k\` 轮**按轮次编号（\`Turn 1, 2, 3, ...\`）横向对齐后做分位数聚合：
 
 - **\`Turn = 1\`**：汇总全部 Trace 的第 1 轮（冷启动 Prefill），计算该轮的 \`P50\`（中位数）与 \`P90\`；
-- **\`Turn = k\`**：汇总所有至少运行到第 \`k\` 轮的 Trace 在第 \`k\` 轮的指标（悬停 Tooltip 中的 \`Traces reaching turn k\` 显示参与统计的 Trace 数量；不足 2 条时 \`P90\` 自动留空）。
+- **\`Turn = k\`**：汇总所有至少运行到第 \`k\` 轮的 Trace 在第 \`k\` 轮的指标（悬停 Tooltip 中的 \`Traces reaching turn k\` 显示参与统计的 Trace 数量；仅 1 条 Trace 到达该轮时 \`P90\` 与 \`P50\` 重合）。
 
 **用途**：把多条长短不一的轨迹压成一条典型多轮对话随轮次演进的生命周期曲线，方便对比「首轮冷启动 vs 后续命中 KV Cache」的延迟变化，以及上下文变长时 \`TPOT\` 与缓存命中率的演变趋势。
 `.trim()
@@ -146,6 +146,49 @@ export function wallClockTimelineSpec(
   const bucketCount = Math.min(48, Math.max(10, Math.round(Math.sqrt(timed.length) * 3)))
   const dt = maxEnd / bucketCount
 
+  // Bucket metrics by the physical execution phase in which they occur:
+  // - Prefill metrics (TTFT, Cache hit, New Prompt tok/s): bucketed at first-token
+  //   time `start + TTFT` (or `start` when TTFT is absent / input-only).
+  // - Decode metrics (Completion tok/s, TPOT P50): attributed across every bucket
+  //   overlapped by the decode interval `[start + TTFT, completed_time]`, with
+  //   completion tokens split proportionally by overlap duration so total tokens
+  //   are conserved without zero dips or completion-bucket spikes.
+  const bucketCompTokens = new Array<number>(bucketCount).fill(0)
+  const bucketPrefills: PerfRequestMetrics[][] = Array.from({ length: bucketCount }, () => [])
+  const bucketTpots: number[][] = Array.from({ length: bucketCount }, () => [])
+
+  for (const iv of intervals) {
+    const r = iv.req
+    const ttftS = r.ttft_ms != null && r.ttft_ms > 0 ? r.ttft_ms / 1000 : 0
+    const decodeStart = Math.min(iv.start + ttftS, iv.end)
+    const decodeEnd = iv.end
+    const decodeDur = decodeEnd - decodeStart
+
+    const prefillIdx = Math.min(bucketCount - 1, Math.max(0, Math.floor(decodeStart / dt)))
+    bucketPrefills[prefillIdx].push(r)
+
+    const tokens = r.completion_tokens
+    const hasTpot = r.tpot_ms != null && r.tpot_ms > 0
+    if (decodeDur <= 1e-6) {
+      const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor(decodeEnd / dt)))
+      if (tokens && tokens > 0) bucketCompTokens[idx] += tokens
+      if (hasTpot) bucketTpots[idx].push(r.tpot_ms!)
+      continue
+    }
+
+    const firstB = Math.min(bucketCount - 1, Math.max(0, Math.floor(decodeStart / dt)))
+    const lastB = Math.min(bucketCount - 1, Math.max(0, Math.floor(decodeEnd / dt)))
+    for (let b = firstB; b <= lastB; b++) {
+      const b0 = b * dt
+      const b1 = b === bucketCount - 1 ? Math.max((b + 1) * dt, decodeEnd) : (b + 1) * dt
+      const overlap = Math.max(0, Math.min(decodeEnd, b1) - Math.max(decodeStart, b0))
+      if (overlap > 0) {
+        if (tokens && tokens > 0) bucketCompTokens[b] += tokens * (overlap / decodeDur)
+        if (hasTpot) bucketTpots[b].push(r.tpot_ms!)
+      }
+    }
+  }
+
   const inflightPts: Array<[number, number | null]> = []
   const compTpsPts: Array<[number, number | null]> = []
   const newPromptTpsPts: Array<[number, number | null]> = []
@@ -174,20 +217,18 @@ export function wallClockTimelineSpec(
       if (count > peakActive) peakActive = count
     }
 
-    const completed = intervals
-      .filter((iv) => (b === bucketCount - 1 ? iv.end >= t0 && iv.end <= t1 + 1e-6 : iv.end >= t0 && iv.end < t1))
-      .map((iv) => iv.req)
+    const prefills = bucketPrefills[b]
+    const completedCount = intervals.filter((iv) =>
+      b === bucketCount - 1 ? iv.end >= t0 && iv.end <= t1 + 1e-6 : iv.end >= t0 && iv.end < t1,
+    ).length
 
-    let compTokens = 0
     let newPromptTokens = 0
     let totalPrompt = 0
     let totalCached = 0
     let hasCachedInBucket = false
     const ttfts: number[] = []
-    const tpots: number[] = []
 
-    for (const r of completed) {
-      compTokens += r.completion_tokens
+    for (const r of prefills) {
       const uncached = r.cached_tokens != null ? Math.max(r.prompt_tokens - r.cached_tokens, 0) : r.prompt_tokens
       newPromptTokens += uncached
       totalPrompt += r.prompt_tokens
@@ -196,17 +237,22 @@ export function wallClockTimelineSpec(
         hasCachedInBucket = true
       }
       if (r.ttft_ms != null) ttfts.push(r.ttft_ms)
-      if (r.tpot_ms != null && r.tpot_ms > 0) tpots.push(r.tpot_ms)
     }
 
+    const tpots = bucketTpots[b]
+
     inflightPts.push([x, peakActive])
-    compTpsPts.push([x, dt > 0 ? compTokens / dt : 0])
+    compTpsPts.push([x, dt > 0 ? bucketCompTokens[b] / dt : 0])
     newPromptTpsPts.push([x, dt > 0 ? newPromptTokens / dt : 0])
     ttftP50Pts.push([x, percentile(ttfts, 50)])
-    ttftP90Pts.push([x, ttfts.length >= 2 ? percentile(ttfts, 90) : null])
+    ttftP90Pts.push([x, percentile(ttfts, 90)])
     tpotP50Pts.push([x, percentile(tpots, 50)])
     cacheHitPts.push([x, hasCachedInBucket && totalPrompt > 0 ? (totalCached / totalPrompt) * 100 : null])
-    pointDetailsByX[x] = [`Window: ${roundTime(t0)}s – ${roundTime(t1)}s (${completed.length} completed)`]
+    pointDetailsByX[x] = [
+      options.inputOnly
+        ? `Window: ${roundTime(t0)}s – ${roundTime(t1)}s (${completedCount} completed)`
+        : `Window: ${roundTime(t0)}s – ${roundTime(t1)}s (${prefills.length} prefills · ${completedCount} completed)`,
+    ]
   }
 
   const panels: ChartSpec['panels'] = []
@@ -360,9 +406,9 @@ export function turnProfileTimingSpec(requests: PerfRequestMetrics[]): ChartSpec
     const ttfts = list.map((r) => r.ttft_ms).filter((v): v is number => v != null)
     const tpots = list.map((r) => r.tpot_ms).filter((v): v is number => v != null && v > 0)
     ttftP50.push([turn, percentile(ttfts, 50)])
-    ttftP90.push([turn, ttfts.length >= 2 ? percentile(ttfts, 90) : null])
+    ttftP90.push([turn, percentile(ttfts, 90)])
     tpotP50.push([turn, percentile(tpots, 50)])
-    tpotP90.push([turn, tpots.length >= 2 ? percentile(tpots, 90) : null])
+    tpotP90.push([turn, percentile(tpots, 90)])
     pointDetailsByX[turn] = [`Traces reaching turn ${turn}: ${list.length}`]
   }
 
