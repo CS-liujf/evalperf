@@ -248,11 +248,19 @@ export function wallClockTimelineSpec(
     ttftP90Pts.push([x, percentile(ttfts, 90)])
     tpotP50Pts.push([x, percentile(tpots, 50)])
     cacheHitPts.push([x, hasCachedInBucket && totalPrompt > 0 ? (totalCached / totalPrompt) * 100 : null])
-    pointDetailsByX[x] = [
+    const details: TooltipDetail[] = [
       options.inputOnly
         ? `Window: ${roundTime(t0)}s – ${roundTime(t1)}s (${completedCount} completed)`
         : `Window: ${roundTime(t0)}s – ${roundTime(t1)}s (${prefills.length} prefills · ${completedCount} completed)`,
     ]
+    if (!options.inputOnly && prefills.length === 0) {
+      if (bucketCompTokens[b] > 0 || tpots.length > 0) {
+        details.push('Decode-only window (no new prefills; TTFT & Cache hit N/A)')
+      } else if (peakActive === 0) {
+        details.push('Idle window (no active requests)')
+      }
+    }
+    pointDetailsByX[x] = details
   }
 
   const panels: ChartSpec['panels'] = []
