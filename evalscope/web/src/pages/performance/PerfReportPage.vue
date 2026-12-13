@@ -545,6 +545,7 @@ onBeforeUnmount(() => {
                     <div class="charts-grid"><chart-card v-for="chart in requestCharts" :key="`${selectedTraceId ?? 'all'}-${chart.id}`" :title="chart.title"
                         :class="{ 'wide-chart': chart.wide }" :spec="chart.spec" :note="chart.note" :uid="`${selectedTraceId ?? 'all'}-${chart.id}`"
                         :loading="loadingMetrics" :error="metricsError" :columns="requestColumns" :rows="requestRows"
+                        :help-markdown="chart.helpMarkdown"
                         @retry="metricsQuery.refresh()" /></div>
                   </n-collapse-item>
                   <n-collapse-item name="requests_table" title="Table">

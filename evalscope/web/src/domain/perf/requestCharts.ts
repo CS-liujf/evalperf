@@ -19,6 +19,37 @@ type Pick = (request: PerfRequestMetrics) => number | null | undefined
 export const TTFT_AXIS = 'TTFT (ms)'
 export const TOKEN_TIME_AXIS = 'TPOT / ITL (ms)'
 
+/** Markdown guide displayed in the help modal of TPOT vs Context Length. */
+export const TPOT_SCALING_GUIDE_MD = `
+### 这张图是干什么用的？
+
+横轴为单次请求结束时的总上下文长度（\`Context Length = Prompt Tokens + Completion Tokens\`），纵轴为单 token 解码耗时（\`ms\`）。用于观察随着上下文变长（每步 Decode 读取的 KV Cache 增大），模型解码速度的退化斜率以及并发竞争带来的额外开销。
+
+---
+
+### \`TPOT\` 与 \`Median ITL\` 的区别
+
+| 系列 | 计算方式 | 反映什么 |
+| --- | --- | --- |
+| **\`TPOT\`**（默认展示） | \`(Latency - TTFT) / (Completion Tokens - 1)\` | 后端模型每生成一个输出 token 的**平均真实解码耗时** |
+| **\`Median ITL\`**（图例可开启） | 客户端相邻两个 SSE chunk 到达时间间隔的中位数 | 客户端实际感知到的**流式输出节奏** |
+
+- 含工具调用数据时，会按首输出类型拆分为 \`Text / Reasoning first\` 与 \`Tool-call first\` 两种颜色；
+- 并发压测（\`Parallel > 1\`）时，Tooltip 会额外显示 \`In-flight at start\`，便于判断高 TPOT 是否由当时并发请求数升高引起。
+
+---
+
+### 为什么 \`Median ITL\` 可能出现 \`2× / 3× TPOT\` 的离群点？
+
+当压测开启 \`ignore_eos: true\`（例如 \`trie_*\` 轨迹回放）且服务端默认开启 \`skip_special_tokens=True\` 时：
+
+1. 模型在自然想结束却被强制继续生成后，可能反复输出模板特殊 token（如 \`<|im_end|>\`、\`<|im_start|>\`）夹杂换行符；
+2. 特殊 token 同样消耗正常的 GPU 解码步，但会被服务端过滤、不推送 SSE chunk，客户端每 2~3 个 decode step 才收到 1 个 SSE chunk；
+3. 当这类循环占比超过一半时，按 SSE chunk 间隔统计的 \`Median ITL\` 会放大为 \`TPOT\` 的整数倍（\`2×\`、\`3×\`），而 \`TPOT\` 本身仍紧贴主曲线。
+
+**排查方法**：悬停离群点查看 Tooltip 中的 \`Completion: X tokens (Y SSE chunks)\`——若 \`Y\` 显著小于 \`X\` 且对应 \`TPOT\` 正常，即属于特殊 token 吞包现象，而非 GPU 推理变慢。
+`.trim()
+
 /** A missing timing is drawn as 0, so a failed request stays on the line. */
 const orZero = (value: number | null | undefined) => value ?? 0
 
@@ -590,7 +621,7 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
           id: 'ttft_scaling',
           title: options.hasCachedTokens ? 'TTFT vs Uncached Prompt Tokens' : 'TTFT vs Prompt Tokens',
         },
-        { id: 'tpot_scaling', title: 'TPOT vs Context Length' },
+        { id: 'tpot_scaling', title: 'TPOT vs Context Length', helpMarkdown: TPOT_SCALING_GUIDE_MD },
       )
     }
     return placeholders
@@ -642,6 +673,7 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
         title: 'TPOT vs Context Length',
         spec: tpotScaling,
         note: !tpotScaling ? 'No completed requests with TPOT measurements in this run.' : undefined,
+        helpMarkdown: TPOT_SCALING_GUIDE_MD,
       })
     }
     return charts
@@ -665,6 +697,7 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
       title: 'TPOT vs Context Length',
       spec: tpotScaling,
       note: !tpotScaling ? 'No completed requests with TPOT measurements in this run.' : undefined,
+      helpMarkdown: TPOT_SCALING_GUIDE_MD,
     })
   }
   return charts

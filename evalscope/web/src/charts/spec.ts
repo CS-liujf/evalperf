@@ -109,6 +109,8 @@ export interface ChartDef {
   note?: string
   /** The card takes the whole row instead of sharing it with another card. */
   wide?: boolean
+  /** Optional Markdown guide shown in a help modal on the chart card header. */
+  helpMarkdown?: string
 }
 
 /** Colors follow the metric they belong to, so a metric keeps its color in every chart. */
