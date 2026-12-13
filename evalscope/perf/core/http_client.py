@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Optional
 import aiohttp
 
 from evalscope.perf.arguments import Arguments
-from evalscope.perf.utils.benchmark_util import BenchmarkData, is_stream_body
+from evalscope.perf.utils.benchmark_util import BenchmarkData, Metrics, is_stream_body
 from evalscope.utils.argument_utils import SECRET_HEADER_KEYS, get_secret_value
 from evalscope.utils.logger import get_logger
 
@@ -22,6 +22,7 @@ logger = get_logger()
 _PREFLIGHT_DEADLINE = 60  # total wall-clock seconds for the whole probe
 _PREFLIGHT_MAX_ATTEMPTS = 3  # hard cap on attempts regardless of time left
 _PREFLIGHT_RETRY_INTERVAL = 2  # seconds between attempts (clamped to remaining time)
+_PREFLIGHT_MAX_TOKENS = 8  # tiny output cap so preflight finishes fast even with ignore_eos=True
 
 
 def _has_request_environment() -> bool:
@@ -213,6 +214,26 @@ async def probe_connection(args: Arguments, api_plugin: 'ApiPluginBase') -> Opti
         )
         logger.error(reason)
         return reason
+
+    # Cap probe output tokens for generation APIs so preflight finishes in seconds
+    # even when max_tokens is unset/large or extra_args sets ignore_eos=True.
+    if isinstance(request, dict) and not Metrics.is_input_only(args.api):
+        token_cap_keys = ('max_tokens', 'max_completion_tokens', 'max_output_tokens')
+        has_token_cap = False
+        for key in token_cap_keys:
+            if key in request:
+                has_token_cap = True
+                val = request[key]
+                if isinstance(val, int) and not isinstance(val, bool) and val > _PREFLIGHT_MAX_TOKENS:
+                    request[key] = _PREFLIGHT_MAX_TOKENS
+        if not has_token_cap and hasattr(api_plugin, 'set_request_max_tokens'):
+            try:
+                api_plugin.set_request_max_tokens(request, _PREFLIGHT_MAX_TOKENS)
+            except ValueError:
+                pass
+        min_tok = request.get('min_tokens')
+        if isinstance(min_tok, int) and not isinstance(min_tok, bool) and min_tok > _PREFLIGHT_MAX_TOKENS:
+            request['min_tokens'] = _PREFLIGHT_MAX_TOKENS
 
     async def attempt_connection():
         client = AioHttpClient(args, api_plugin)
