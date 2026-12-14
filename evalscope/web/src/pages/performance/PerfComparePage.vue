@@ -32,11 +32,7 @@ import { buildQueryKey, useCachedQuery } from '../../api/useCachedQuery'
 import ChartCard from '../../charts/ChartCard.vue'
 import type { ChartSpec } from '../../charts/spec'
 import FloatingToc, { type TocSection, type TocSubItem } from '../../components/FloatingToc.vue'
-import {
-  buildPercentileCompareCharts,
-  buildSummaryBarCompareCharts,
-  buildSweepCompareCharts,
-} from '../../domain/perf/compareCharts'
+import { buildPercentileCompareCharts, buildSweepCompareCharts } from '../../domain/perf/compareCharts'
 import {
   buildConfigDiff,
   buildInlineAccuracyDeltas,
@@ -81,12 +77,7 @@ const baselineRunIdx = ref(0)
 const candidateRunIdx = ref(0)
 const showDiffOnly = ref(true)
 const deltaExpanded = ref<string[]>(['delta_core', 'delta_workload', 'delta_inline'])
-const chartsExpanded = ref<string[]>([
-  'charts_sweep_latency',
-  'charts_sweep_throughput',
-  'charts_percentiles',
-  'charts_bars',
-])
+const chartsExpanded = ref<string[]>(['charts_sweep_latency', 'charts_sweep_throughput', 'charts_percentiles'])
 
 let loadController: AbortController | undefined
 
@@ -346,8 +337,6 @@ const sweepCharts = computed(() => {
   )
 })
 
-const isSweepCompare = computed(() => sweepCharts.value.latency.length > 0 || sweepCharts.value.throughput.length > 0)
-
 const percentileCharts = computed(() => {
   if (!baselineReport.value || !candidateReport.value || alerts.value?.modeConflict) return []
   const inputOnly = isInputOnlyDetail(baselineReport.value.detail)
@@ -360,24 +349,11 @@ const percentileCharts = computed(() => {
   )
 })
 
-const summaryBarCharts = computed(() => {
-  if (!baselineReport.value || !candidateReport.value || alerts.value?.modeConflict || isSweepCompare.value) return []
-  const inputOnly = isInputOnlyDetail(baselineReport.value.detail)
-  return buildSummaryBarCompareCharts(
-    baselineReport.value.detail.summary_rows[baselineRunIdx.value],
-    candidateReport.value.detail.summary_rows[candidateRunIdx.value],
-    inputOnly,
-    BASELINE_SERIES_NAME,
-    CANDIDATE_SERIES_NAME,
-  )
-})
-
 const hasAnyCharts = computed(
   () =>
     sweepCharts.value.latency.length > 0 ||
     sweepCharts.value.throughput.length > 0 ||
-    percentileCharts.value.length > 0 ||
-    summaryBarCharts.value.length > 0,
+    percentileCharts.value.length > 0,
 )
 
 function specToTable(spec?: ChartSpec): { columns: string[]; rows: Record<string, unknown>[] } {
@@ -576,13 +552,6 @@ const tocSections = computed<TocSection[]>(() => {
         id: 'toc-charts-percentiles',
         label: 'Percentile Distributions',
         ensureExpanded: () => ensureExpanded(chartsExpanded, 'charts_percentiles'),
-      })
-    }
-    if (summaryBarCharts.value.length) {
-      chartChildren.push({
-        id: 'toc-charts-bars',
-        label: 'Summary Comparison',
-        ensureExpanded: () => ensureExpanded(chartsExpanded, 'charts_bars'),
       })
     }
     sections.push({ id: 'toc-compare-charts', label: 'Comparison Charts', children: chartChildren })
@@ -864,26 +833,6 @@ onBeforeUnmount(() => {
             <div class="charts-grid">
               <chart-card
                 v-for="chart in percentileCharts"
-                :key="chart.id"
-                :title="chart.title"
-                :spec="chart.spec"
-                :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
-                :columns="specToTable(chart.spec).columns"
-                :rows="specToTable(chart.spec).rows"
-              />
-            </div>
-          </n-collapse-item>
-
-          <n-collapse-item
-            v-if="summaryBarCharts.length"
-            id="toc-charts-bars"
-            name="charts_bars"
-            title="Summary Comparison"
-            class="toc-anchor"
-          >
-            <div class="charts-grid">
-              <chart-card
-                v-for="chart in summaryBarCharts"
                 :key="chart.id"
                 :title="chart.title"
                 :spec="chart.spec"
