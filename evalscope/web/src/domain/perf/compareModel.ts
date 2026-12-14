@@ -1,0 +1,492 @@
+/**
+ * Pure comparison data model for 2-report performance comparison (Baseline vs Candidate).
+ *
+ * Computes direction-aware metric deltas, low-sample tiering, workload mismatch alerts,
+ * and symmetric configuration diffs without any UI or network dependencies.
+ */
+import type {
+  MetricSemantics,
+  PerfDetailResponse,
+  PerfInlineAccuracyResponse,
+  PerfRunItem,
+  PerfSummaryColumn,
+  PerfSummaryRow,
+  PerfWorkloadThroughputRow,
+} from '../../api/generated/contracts'
+import { formatScore, MISSING, roundHalfUp } from '../report/metricFormat'
+import { resolveProvider } from './providerResolution'
+
+export type DeltaDirection = 'higher_is_better' | 'lower_is_better' | 'none'
+export type DeltaVerdict = 'improvement' | 'regression' | 'neutral' | 'incomputable'
+export type SampleTier = 'critical' | 'warn' | 'ok'
+
+export interface MetricDeltaRow {
+  key: string
+  label: string
+  group: 'core' | 'workload' | 'inline_accuracy'
+  baselineValue: number | null
+  candidateValue: number | null
+  baselineText: string
+  candidateText: string
+  absDeltaText: string
+  pctDeltaText: string
+  direction: DeltaDirection
+  verdict: DeltaVerdict
+  sampleCounts: { baseline: number | null; candidate: number | null }
+  /** True when the metric is a tail percentile (P90/P95/P99) with insufficient samples. */
+  deEmphasized: boolean
+}
+
+export interface ConfigDiffRow {
+  key: string
+  baseline: string
+  candidate: string
+  differs: boolean
+}
+
+const CRITICAL_SAMPLE_THRESHOLD = 30
+const WARN_SAMPLE_THRESHOLD = 100
+const SKIP_SUMMARY_KEYS = new Set(['concurrency', 'request_rate'])
+
+const CONFIG_LABELS: Record<string, string> = {
+  parallel: 'Parallel',
+  number: 'Number',
+  rate: 'Request Rate',
+  max_tokens: 'Max Tokens',
+  min_tokens: 'Min Tokens',
+  max_prompt_length: 'Max Prompt Length',
+  min_prompt_length: 'Min Prompt Length',
+}
+
+/** Basic-info keys that are runtime measurements rather than experiment configuration. */
+const VOLATILE_BASIC_KEYS = new Set([
+  'Total Requests',
+  'Succeed Requests',
+  'Failed Requests',
+  'Success Rate',
+  'Test Duration',
+  'Time Taken',
+  'Time Taken (s)',
+])
+
+export function isInputOnlyDetail(detail: PerfDetailResponse): boolean {
+  return detail.is_embedding || ['systemone', 'autotrust'].includes(detail.api_type || '')
+}
+
+export function classifySampleSize(n: number): SampleTier {
+  if (!Number.isFinite(n) || n < CRITICAL_SAMPLE_THRESHOLD) return 'critical'
+  if (n < WARN_SAMPLE_THRESHOLD) return 'warn'
+  return 'ok'
+}
+
+function tierRank(tier: SampleTier): number {
+  return tier === 'critical' ? 2 : tier === 'warn' ? 1 : 0
+}
+
+export function worstSampleTier(counts: number[]): SampleTier {
+  if (!counts.length) return 'ok'
+  return counts
+    .map(classifySampleSize)
+    .reduce<SampleTier>((worst, tier) => (tierRank(tier) > tierRank(worst) ? tier : worst), 'ok')
+}
+
+function percentileLevel(keyOrLabel: string): 90 | 95 | 99 | null {
+  const match = keyOrLabel.match(/p\s*(90|95|99)/i)
+  return match ? (Number(match[1]) as 90 | 95 | 99) : null
+}
+
+function isPercentileDeEmphasized(tier: SampleTier, keyOrLabel: string): boolean {
+  const level = percentileLevel(keyOrLabel)
+  if (!level) return false
+  if (tier === 'critical') return true
+  if (tier === 'warn') return level >= 95
+  return false
+}
+
+export function reportDisplayName(detail: PerfDetailResponse): string {
+  return detail.alias?.trim() || detail.model || detail.path
+}
+
+export function reportSubtitle(detail: PerfDetailResponse): string {
+  const identity = resolveProvider(detail)
+  const endpoint = detail.basic_info?.Endpoint?.trim() || detail.basic_info?.['API Host']?.trim()
+  return [detail.model, detail.dataset, endpoint || identity.provider].filter(Boolean).join(' · ')
+}
+
+export function pickDefaultRunPair(bRuns: PerfRunItem[], cRuns: PerfRunItem[]): [number, number] {
+  if (!bRuns.length || !cRuns.length) return [0, 0]
+  for (let bi = 0; bi < bRuns.length; bi++) {
+    const ci = cRuns.findIndex((r) => r.parallel === bRuns[bi].parallel && r.rate === bRuns[bi].rate)
+    if (ci >= 0) return [bi, ci]
+  }
+  for (let bi = 0; bi < bRuns.length; bi++) {
+    const ci = cRuns.findIndex((r) => r.parallel === bRuns[bi].parallel)
+    if (ci >= 0) return [bi, ci]
+  }
+  return [0, 0]
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function normalizeDirection(semantics?: MetricSemantics | null): DeltaDirection {
+  if (semantics?.direction === 'higher_is_better') return 'higher_is_better'
+  if (semantics?.direction === 'lower_is_better') return 'lower_is_better'
+  return 'none'
+}
+
+export function computeVerdict(
+  baseline: number | null,
+  candidate: number | null,
+  direction: DeltaDirection,
+): DeltaVerdict {
+  if (baseline === null || candidate === null) return 'incomputable'
+  const diff = candidate - baseline
+  if (direction === 'none' || Math.abs(diff) < 1e-12) return 'neutral'
+  if (direction === 'higher_is_better') return diff > 0 ? 'improvement' : 'regression'
+  return diff < 0 ? 'improvement' : 'regression'
+}
+
+function formatSignedNumber(value: number, precision: number, unit?: string | null, compactUnit = false): string {
+  if (!Number.isFinite(value)) return MISSING
+  const rounded = roundHalfUp(value, precision)
+  const safe = Object.is(rounded, -0) ? 0 : rounded
+  const sign = safe > 0 ? '+' : safe < 0 ? '-' : ''
+  const absText = Math.abs(safe).toLocaleString('en-US', {
+    minimumFractionDigits: precision,
+    maximumFractionDigits: precision,
+  })
+  if (!unit) return `${sign}${absText}`
+  return compactUnit ? `${sign}${absText}${unit}` : `${sign}${absText} ${unit}`
+}
+
+function formatPlainNumber(value: number | null, precision: number, unit?: string | null, compactUnit = false): string {
+  if (value === null || !Number.isFinite(value)) return MISSING
+  const rounded = roundHalfUp(value, precision)
+  const safe = Object.is(rounded, -0) ? 0 : rounded
+  const text = safe.toLocaleString('en-US', {
+    minimumFractionDigits: precision,
+    maximumFractionDigits: precision,
+  })
+  if (!unit) return text
+  return compactUnit ? `${text}${unit}` : `${text} ${unit}`
+}
+
+function formatPercentChange(baseline: number | null, candidate: number | null): string {
+  if (baseline === null || candidate === null) return MISSING
+  if (Math.abs(baseline) < 1e-12) {
+    return Math.abs(candidate) < 1e-12 ? '0.00%' : MISSING
+  }
+  const pct = ((candidate - baseline) / Math.abs(baseline)) * 100
+  return formatSignedNumber(pct, 2, '%', true)
+}
+
+function formatAbsDeltaWithSemantics(
+  baseline: number | null,
+  candidate: number | null,
+  semantics?: MetricSemantics | null,
+): string {
+  if (baseline === null || candidate === null) return MISSING
+  const diff = (candidate - baseline) * (semantics?.display_multiplier ?? 1)
+  const precision = semantics?.display_precision ?? 2
+  const unit = semantics?.display_unit === '%' ? 'pp' : semantics?.display_unit
+  return formatSignedNumber(diff, precision, unit, false)
+}
+
+/**
+ * Build Core Performance delta rows across the union of `summary_columns` for the
+ * selected Baseline and Candidate run indices.
+ */
+export function buildSummaryDeltas(
+  baseline: PerfDetailResponse,
+  candidate: PerfDetailResponse,
+  baselineRowIdx = 0,
+  candidateRowIdx = 0,
+): MetricDeltaRow[] {
+  const bRow: PerfSummaryRow | undefined = baseline.summary_rows[baselineRowIdx] ?? baseline.summary_rows[0]
+  const cRow: PerfSummaryRow | undefined = candidate.summary_rows[candidateRowIdx] ?? candidate.summary_rows[0]
+
+  const orderedCols: PerfSummaryColumn[] = []
+  const seen = new Set<string>()
+  for (const col of [...baseline.summary_columns, ...candidate.summary_columns]) {
+    if (SKIP_SUMMARY_KEYS.has(col.key) || seen.has(col.key)) continue
+    seen.add(col.key)
+    orderedCols.push(col)
+  }
+
+  const rows: MetricDeltaRow[] = []
+  for (const col of orderedCols) {
+    const bVal = toFiniteNumber(bRow?.values[col.key])
+    const cVal = toFiniteNumber(cRow?.values[col.key])
+    if (bVal === null && cVal === null) continue
+
+    const bCount = toFiniteNumber(bRow?.sample_counts[col.key])
+    const cCount = toFiniteNumber(cRow?.sample_counts[col.key])
+    const countsForTier = [bCount, cCount].filter((n): n is number => n !== null)
+    const tier = countsForTier.length ? worstSampleTier(countsForTier) : 'ok'
+    const direction = normalizeDirection(col.semantics)
+
+    rows.push({
+      key: `core:${col.key}`,
+      label: col.label,
+      group: 'core',
+      baselineValue: bVal,
+      candidateValue: cVal,
+      baselineText: formatScore(bVal, col.semantics),
+      candidateText: formatScore(cVal, col.semantics),
+      absDeltaText: formatAbsDeltaWithSemantics(bVal, cVal, col.semantics),
+      pctDeltaText: formatPercentChange(bVal, cVal),
+      direction,
+      verdict: computeVerdict(bVal, cVal, direction),
+      sampleCounts: { baseline: bCount, candidate: cCount },
+      deEmphasized: isPercentileDeEmphasized(tier, `${col.key} ${col.label}`),
+    })
+  }
+  return rows
+}
+
+/**
+ * Build Workload Throughput delta rows (Overall & Steady State) when both runs supply
+ * `workload_throughput` from `/api/v1/perf/request-metrics`.
+ */
+export function buildWorkloadThroughputDeltas(
+  baselineRows?: PerfWorkloadThroughputRow[] | null,
+  candidateRows?: PerfWorkloadThroughputRow[] | null,
+): MetricDeltaRow[] {
+  if (!baselineRows?.length && !candidateRows?.length) return []
+  const bMap = new Map((baselineRows ?? []).map((r) => [r.metric, r]))
+  const cMap = new Map((candidateRows ?? []).map((r) => [r.metric, r]))
+  const metrics = [...new Set([...bMap.keys(), ...cMap.keys()])]
+  const out: MetricDeltaRow[] = []
+
+  for (const metric of metrics) {
+    const b = bMap.get(metric)
+    const c = cMap.get(metric)
+    for (const [field, suffix] of [
+      ['overall', 'Overall'],
+      ['steady_state', 'Steady State'],
+    ] as const) {
+      const bVal = toFiniteNumber(b?.[field])
+      const cVal = toFiniteNumber(c?.[field])
+      if (bVal === null && cVal === null) continue
+      const direction: DeltaDirection = 'higher_is_better'
+      out.push({
+        key: `workload:${metric}:${field}`,
+        label: `${metric} (${suffix})`,
+        group: 'workload',
+        baselineValue: bVal,
+        candidateValue: cVal,
+        baselineText: formatPlainNumber(bVal, 2),
+        candidateText: formatPlainNumber(cVal, 2),
+        absDeltaText: bVal !== null && cVal !== null ? formatSignedNumber(cVal - bVal, 2) : MISSING,
+        pctDeltaText: formatPercentChange(bVal, cVal),
+        direction,
+        verdict: computeVerdict(bVal, cVal, direction),
+        sampleCounts: { baseline: null, candidate: null },
+        deEmphasized: false,
+      })
+    }
+  }
+  return out
+}
+
+/**
+ * Build Inline Accuracy delta rows (Semantic Score, Raw IoU, Tool-Call Validity, Mean OSL, Output/GT Ratio)
+ * when at least one side has an inline accuracy report.
+ */
+export function buildInlineAccuracyDeltas(
+  baseline?: PerfInlineAccuracyResponse | null,
+  candidate?: PerfInlineAccuracyResponse | null,
+): MetricDeltaRow[] {
+  if (!baseline && !candidate) return []
+
+  const specs: Array<{
+    key: string
+    label: string
+    pick: (r?: PerfInlineAccuracyResponse | null) => number | null
+    scale: number
+    precision: number
+    unit: string
+    absUnit: string
+    compactUnit: boolean
+    direction: DeltaDirection
+  }> = [
+    {
+      key: 'semantic_score',
+      label: 'Semantic Score',
+      pick: (r) => toFiniteNumber(r?.semantic_score),
+      scale: 100,
+      precision: 2,
+      unit: '%',
+      absUnit: 'pp',
+      compactUnit: true,
+      direction: 'higher_is_better',
+    },
+    {
+      key: 'raw_iou',
+      label: 'Raw IoU',
+      pick: (r) => toFiniteNumber(r?.score),
+      scale: 100,
+      precision: 2,
+      unit: '%',
+      absUnit: 'pp',
+      compactUnit: true,
+      direction: 'higher_is_better',
+    },
+    {
+      key: 'tool_call_valid',
+      label: 'Tool-Call Valid',
+      pick: (r) => toFiniteNumber(r?.tool_call_validity_rate),
+      scale: 100,
+      precision: 1,
+      unit: '%',
+      absUnit: 'pp',
+      compactUnit: true,
+      direction: 'higher_is_better',
+    },
+    {
+      key: 'mean_osl',
+      label: 'Mean OSL',
+      pick: (r) => toFiniteNumber(r?.osl?.mean_completion_tokens),
+      scale: 1,
+      precision: 1,
+      unit: 'tok',
+      absUnit: 'tok',
+      compactUnit: false,
+      direction: 'none',
+    },
+    {
+      key: 'osl_ratio',
+      label: 'Output / GT Ratio',
+      pick: (r) => toFiniteNumber(r?.osl?.token_length_ratio ?? r?.osl?.char_length_ratio),
+      scale: 1,
+      precision: 2,
+      unit: '×',
+      absUnit: '×',
+      compactUnit: true,
+      direction: 'none',
+    },
+  ]
+
+  const out: MetricDeltaRow[] = []
+  const bScored = toFiniteNumber(baseline?.turns?.scored)
+  const cScored = toFiniteNumber(candidate?.turns?.scored)
+
+  for (const spec of specs) {
+    const bRaw = spec.pick(baseline)
+    const cRaw = spec.pick(candidate)
+    if (bRaw === null && cRaw === null) continue
+    const bVal = bRaw !== null ? bRaw * spec.scale : null
+    const cVal = cRaw !== null ? cRaw * spec.scale : null
+    out.push({
+      key: `inline:${spec.key}`,
+      label: spec.label,
+      group: 'inline_accuracy',
+      baselineValue: bVal,
+      candidateValue: cVal,
+      baselineText: formatPlainNumber(bVal, spec.precision, spec.unit, spec.compactUnit),
+      candidateText: formatPlainNumber(cVal, spec.precision, spec.unit, spec.compactUnit),
+      absDeltaText:
+        bVal !== null && cVal !== null
+          ? formatSignedNumber(cVal - bVal, spec.precision, spec.absUnit, spec.absUnit === '×')
+          : MISSING,
+      pctDeltaText: formatPercentChange(bVal, cVal),
+      direction: spec.direction,
+      verdict: computeVerdict(bVal, cVal, spec.direction),
+      sampleCounts: { baseline: bScored, candidate: cScored },
+      deEmphasized: false,
+    })
+  }
+  return out
+}
+
+function normalizeConfigMap(detail: PerfDetailResponse): Map<string, string> {
+  const map = new Map<string, string>()
+  const identity = resolveProvider(detail)
+  map.set('Model', detail.model || '—')
+  if (detail.alias) map.set('Alias', detail.alias)
+  map.set('Dataset', detail.dataset || '—')
+  map.set('API Type', detail.api_type || '—')
+  if (identity.provider && identity.provider !== '—') map.set('Provider', identity.provider)
+  if (identity.protocol && identity.protocol !== '—') map.set('Protocol', identity.protocol)
+  const endpoint = detail.basic_info?.Endpoint?.trim() || detail.basic_info?.['API Host']?.trim()
+  if (endpoint) map.set('Endpoint', endpoint)
+
+  for (const [key, value] of Object.entries(detail.basic_info ?? {})) {
+    if (VOLATILE_BASIC_KEYS.has(key) || map.has(key)) continue
+    if (key === 'Model Name' || key === 'API Host' || key === 'API URL') continue
+    if (value !== undefined && String(value).trim() !== '') {
+      map.set(key, String(value))
+    }
+  }
+
+  for (const [key, rawValue] of Object.entries(detail.configuration ?? {})) {
+    if (key === 'api' || key === 'dataset') continue
+    const label = CONFIG_LABELS[key] ?? key
+    let value = String(rawValue ?? '')
+    if (key === 'rate') {
+      const parts = value.split(',').map((s) => s.trim())
+      if (parts.length > 0 && parts.every((p) => Number(p) === -1)) value = 'Closed loop'
+    }
+    if (value.trim() !== '') {
+      map.set(label, value)
+    }
+  }
+  return map
+}
+
+export function buildConfigDiff(baseline: PerfDetailResponse, candidate: PerfDetailResponse): ConfigDiffRow[] {
+  const bMap = normalizeConfigMap(baseline)
+  const cMap = normalizeConfigMap(candidate)
+  const keys = [...new Set([...bMap.keys(), ...cMap.keys()])]
+  return keys.map((key) => {
+    const b = bMap.get(key) ?? ''
+    const c = cMap.get(key) ?? ''
+    return {
+      key,
+      baseline: b || MISSING,
+      candidate: c || MISSING,
+      differs: b !== c,
+    }
+  })
+}
+
+export interface CompareAlerts {
+  modeConflict: boolean
+  mismatchReasons: string[]
+  sampleTier: SampleTier
+  minSamples: number | null
+}
+
+export function evaluateCompareAlerts(
+  baseline: PerfDetailResponse,
+  candidate: PerfDetailResponse,
+  baselineRun?: PerfRunItem,
+  candidateRun?: PerfRunItem,
+): CompareAlerts {
+  const bInputOnly = isInputOnlyDetail(baseline)
+  const cInputOnly = isInputOnlyDetail(candidate)
+  const modeConflict = bInputOnly !== cInputOnly
+
+  const mismatchReasons: string[] = []
+  if (baseline.dataset !== candidate.dataset) {
+    mismatchReasons.push(`Dataset differs (${baseline.dataset} vs ${candidate.dataset})`)
+  }
+  if (baseline.api_type !== candidate.api_type) {
+    mismatchReasons.push(`API type differs (${baseline.api_type} vs ${candidate.api_type})`)
+  }
+  if (baselineRun && candidateRun && baselineRun.parallel !== candidateRun.parallel) {
+    const fmtP = (p: number) => (p === -1 ? 'INF' : String(p))
+    mismatchReasons.push(`Parallel differs (${fmtP(baselineRun.parallel)} vs ${fmtP(candidateRun.parallel)})`)
+  }
+
+  const sampleCandidates = [
+    baselineRun?.total_requests ?? baseline.total_requests,
+    candidateRun?.total_requests ?? candidate.total_requests,
+  ].filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+  const minSamples = sampleCandidates.length ? Math.min(...sampleCandidates) : null
+  const sampleTier = sampleCandidates.length ? worstSampleTier(sampleCandidates) : 'ok'
+
+  return { modeConflict, mismatchReasons, sampleTier, minSamples }
+}

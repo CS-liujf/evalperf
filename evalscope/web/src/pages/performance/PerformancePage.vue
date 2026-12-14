@@ -1,4 +1,5 @@
 <script lang="tsx" setup>
+import { GitCompareOutline } from '@vicons/ionicons-v5'
 import {
   type DataTableColumns,
   NAlert,
@@ -8,11 +9,13 @@ import {
   NDivider,
   NEmpty,
   NFlex,
+  NIcon,
   NInput,
   NNumberAnimation,
   NSpace,
   NStatistic,
   NTag,
+  NTooltip,
   useDialog,
   useMessage,
 } from 'naive-ui'
@@ -168,6 +171,23 @@ function scan() {
   if (rootPath.value === next) void load()
   else rootPath.value = next
 }
+function compareSelected() {
+  if (checked.value.length !== 2) return
+  const selectedRuns = checked.value
+    .map((key) => runs.value.find((r) => r.path === String(key)))
+    .filter((r): r is PerfRunSummary => Boolean(r))
+  if (selectedRuns.length !== 2) return
+  // Place the older run first so it defaults to Baseline.
+  const ordered = [...selectedRuns].sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''))
+  router.push({
+    path: '/perf-compare',
+    query: {
+      paths: ordered.map((r) => r.path).join(';'),
+      baseline: ordered[0].path,
+      root_path: rootPath.value,
+    },
+  })
+}
 function remove() {
   dialog.warning({
     title: 'Delete performance reports',
@@ -223,7 +243,7 @@ onBeforeUnmount(() => controller?.abort())
     </n-card>
     <n-alert v-if="error" type="error" title="Failed to load reports">{{ error }} <n-button size="small" @click="load">Retry</n-button></n-alert>
     <n-card title="Performance reports" :bordered="false">
-      <div class="toolbar section"><n-input v-model:value="search" clearable placeholder="Search model or dataset…" style="max-width: 420px" /><n-space class="toolbar-actions"><n-button type="error" secondary :disabled="!checked.length" @click="remove">Delete {{ checked.length || '' }}</n-button></n-space></div>
+      <div class="toolbar section"><n-input v-model:value="search" clearable placeholder="Search model or dataset…" style="max-width: 420px" /><n-space class="toolbar-actions"><n-tooltip :disabled="checked.length === 2" trigger="hover"><template #trigger><span style="display: inline-block"><n-button type="info" secondary :disabled="checked.length !== 2" @click="compareSelected"><template #icon><n-icon :component="GitCompareOutline" /></template>Compare {{ checked.length === 2 ? '(2)' : '' }}</n-button></span></template>Select exactly 2 reports to compare</n-tooltip><n-button type="error" secondary :disabled="!checked.length" @click="remove">Delete {{ checked.length || '' }}</n-button></n-space></div>
       <n-data-table v-model:checked-row-keys="checked" :row-key="(r: PerfRunSummary) => r.path" :columns="columns" :data="filtered" :loading="loading" :bordered="false" :pagination="{pageSize: 20}" :row-props="rowProps"><template #empty><n-empty description="No performance reports in this directory, or none match the search." /></template></n-data-table>
     </n-card>
   </n-flex>

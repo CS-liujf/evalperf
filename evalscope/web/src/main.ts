@@ -11,6 +11,7 @@ const router = createRouter({
     { path: '/', redirect: '/performance' },
     { path: '/performance', component: () => import('./pages/performance/PerformancePage.vue') },
     { path: '/perf-report', component: () => import('./pages/performance/PerfReportPage.vue') },
+    { path: '/perf-compare', component: () => import('./pages/performance/PerfComparePage.vue') },
     { path: '/reports', component: () => import('./pages/evaluations/EvaluationsPage.vue') },
     { path: '/reports/:runId/:modelId', component: () => import('./pages/evaluations/ReportDetailPage.vue') },
     { path: '/tasks', component: () => import('./pages/tasks/TasksPage.vue') },

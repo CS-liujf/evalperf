@@ -25,4 +25,7 @@ declare module '@vicons/ionicons-v5' {
   export const ArrowUpOutline: Component
   export const CloseOutline: Component
   export const ListOutline: Component
+  export const GitCompareOutline: Component
+  export const OpenOutline: Component
+  export const SwapHorizontalOutline: Component
 }
