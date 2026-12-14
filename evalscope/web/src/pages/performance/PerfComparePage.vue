@@ -40,10 +40,12 @@ import FloatingToc, { type TocSection, type TocSubItem } from '../../components/
 import { buildPercentileCompareCharts, buildSweepCompareCharts } from '../../domain/perf/compareCharts'
 import {
   buildConfigDiff,
+  buildCrossRunSummaryTable,
   buildInlineAccuracyDeltas,
   buildSummaryDeltas,
   buildWorkloadThroughputDeltas,
   type ConfigDiffRow,
+  type CrossRunSummaryRow,
   type DeltaVerdict,
   evaluateCompareAlerts,
   isInputOnlyDetail,
@@ -350,6 +352,56 @@ const visibleConfigRows = computed<ConfigDiffRow[]>(() =>
 
 const diffCount = computed(() => configDiffRows.value.filter((row) => row.differs).length)
 
+const crossRunSummary = computed(() => {
+  if (!baselineReport.value || !candidateReport.value || !isMultiRun.value) {
+    return { columns: [], rows: [] as CrossRunSummaryRow[] }
+  }
+  return buildCrossRunSummaryTable(
+    baselineReport.value.detail,
+    candidateReport.value.detail,
+    baselineReport.value.runs,
+    candidateReport.value.runs,
+    runPairing.value.pairs,
+  )
+})
+
+const crossRunColumns = computed<DataTableColumns<CrossRunSummaryRow>>(() => [
+  {
+    key: 'runBadge',
+    title: 'Run',
+    width: 128,
+    render: (row) =>
+      h('div', { class: 'cross-run-label' }, [
+        h('span', { class: 'metric-name' }, row.runBadge),
+        ...(row.requestsText ? [h('span', { class: 'muted cross-run-sub' }, row.requestsText)] : []),
+      ]),
+  },
+  ...crossRunSummary.value.columns.map((col) => ({
+    key: col.key,
+    title: col.label,
+    minWidth: 132,
+    align: 'right' as const,
+    render: (row: CrossRunSummaryRow) => {
+      const cell = row.cells[col.key]
+      if (!cell) return '—'
+      const deltaClass =
+        cell.verdict === 'improvement' ? 'delta-good' : cell.verdict === 'regression' ? 'delta-bad' : 'delta-neutral'
+      return h('div', { class: 'cross-run-cell tabular' }, [
+        h('span', { class: 'cross-run-vals' }, `${cell.baselineText} → ${cell.candidateText}`),
+        h('span', { class: ['cross-run-pct', deltaClass] }, cell.pctDeltaText),
+      ])
+    },
+  })),
+])
+
+const crossRunRowProps = (row: CrossRunSummaryRow) => ({
+  style: 'cursor: pointer;',
+  onClick: () => {
+    selectedPairKey.value = row.pairKey
+    compareTab.value = 'runs'
+  },
+})
+
 const sweepCharts = computed(() => {
   if (!baselineReport.value || !candidateReport.value) return { latency: [], throughput: [] }
   return buildSweepCompareCharts(
@@ -527,6 +579,14 @@ const tocSections = computed<TocSection[]>(() => {
 
   const showScaling = isMultiRun.value && compareTab.value === 'overview'
   const showRunDetails = !isMultiRun.value || compareTab.value === 'runs'
+
+  if (showScaling) {
+    sections.push({
+      id: 'toc-compare-cross-run',
+      label: 'Cross-Run Summary',
+      badge: runPairing.value.pairs.length ? `${runPairing.value.pairs.length} runs` : undefined,
+    })
+  }
 
   if (showScaling && hasSweepCharts.value) {
     const scalingChildren: TocSubItem[] = []
@@ -726,6 +786,39 @@ onBeforeUnmount(() => {
       <!-- Multi-run reports: Overview | Runs tabs matching PerfReportPage -->
       <n-tabs v-if="isMultiRun" v-model:value="compareTab" type="line" animated>
         <n-tab-pane name="overview" tab="Overview" display-directive="if">
+          <n-card
+            id="toc-compare-cross-run"
+            title="Cross-Run Summary"
+            :bordered="false"
+            class="section toc-anchor"
+          >
+            <template v-if="crossRunSummary.rows.length" #header-extra>
+              <n-tag size="small" :bordered="false">
+                {{ crossRunSummary.rows.length }} matched run{{ crossRunSummary.rows.length > 1 ? 's' : '' }}
+              </n-tag>
+            </template>
+
+            <template v-if="crossRunSummary.rows.length">
+              <p class="muted cross-run-hint">
+                Baseline → Candidate across all matched concurrency points. Click any row to inspect full deltas and percentiles in Runs.
+              </p>
+              <n-data-table
+                size="small"
+                :columns="crossRunColumns"
+                :data="crossRunSummary.rows"
+                :row-key="(r: CrossRunSummaryRow) => r.pairKey"
+                :row-props="crossRunRowProps"
+                :bordered="false"
+                :scroll-x="Math.max(760, 128 + crossRunSummary.columns.length * 136)"
+              />
+            </template>
+            <n-empty
+              v-else
+              description="No matching (Parallel, Request Rate) runs found between Baseline and Candidate."
+              class="config-empty"
+            />
+          </n-card>
+
           <n-card
             v-if="hasSweepCharts"
             id="toc-compare-scaling"
@@ -1104,6 +1197,40 @@ onBeforeUnmount(() => {
   margin-bottom: 14px;
 }
 
+.cross-run-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+}
+
+:deep(.cross-run-label) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+:deep(.cross-run-sub) {
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+:deep(.cross-run-cell) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+:deep(.cross-run-vals) {
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+:deep(.cross-run-pct) {
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+
 .swap-col {
   display: flex;
   align-items: center;
@@ -1122,34 +1249,42 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-.tabular {
+:deep(.tabular) {
   font-variant-numeric: tabular-nums;
 }
 
-.metric-name {
+:deep(.metric-name) {
   font-weight: 500;
 }
 
-.metric-muted {
+:deep(.metric-muted) {
   opacity: 0.58;
 }
 
-.tag-muted {
+:deep(.tag-muted) {
   opacity: 0.6;
 }
 
-.delta-good {
+:deep(.delta-good) {
   color: #16a34a;
   font-weight: 600;
 }
 
-.delta-bad {
+:deep(.delta-bad) {
   color: #dc2626;
   font-weight: 600;
 }
 
-.delta-neutral {
+:deep(.delta-neutral) {
   color: var(--muted);
+}
+
+:global(.dark) :deep(.delta-good) {
+  color: #4ade80;
+}
+
+:global(.dark) :deep(.delta-bad) {
+  color: #f87171;
 }
 
 .delta-footnote {

@@ -225,6 +225,109 @@ export function matchRunPairs(bRuns: PerfRunItem[], cRuns: PerfRunItem[]): RunPa
   }
 }
 
+export interface CrossRunMetricCell {
+  baselineText: string
+  candidateText: string
+  pctDeltaText: string
+  verdict: DeltaVerdict
+}
+
+export interface CrossRunSummaryRow {
+  pairKey: string
+  runBadge: string
+  requestsText: string
+  cells: Record<string, CrossRunMetricCell>
+}
+
+export interface CrossRunSummaryTable {
+  columns: Array<{ key: string; label: string }>
+  rows: CrossRunSummaryRow[]
+}
+
+const CROSS_RUN_PRIORITY_KEYS = [
+  'request_throughput',
+  'avg_latency',
+  'p99_latency',
+  'avg_ttft',
+  'avg_tpot',
+  'output_token_throughput',
+  'input_token_throughput',
+  'inline_accuracy',
+  'success_rate',
+]
+
+/**
+ * Build an overview matrix across all matched `(parallel, rate)` run pairs so users
+ * can scan Baseline -> Candidate changes across every concurrency level at a glance.
+ */
+export function buildCrossRunSummaryTable(
+  baseline: PerfDetailResponse,
+  candidate: PerfDetailResponse,
+  bRuns: PerfRunItem[],
+  cRuns: PerfRunItem[],
+  pairs: MatchedRunPair[],
+): CrossRunSummaryTable {
+  if (!pairs.length) return { columns: [], rows: [] }
+
+  const colMap = new Map<string, PerfSummaryColumn>()
+  for (const col of [...baseline.summary_columns, ...candidate.summary_columns]) {
+    if (!colMap.has(col.key)) colMap.set(col.key, col)
+  }
+
+  const candidateCols = CROSS_RUN_PRIORITY_KEYS.map((key) => colMap.get(key)).filter(
+    (c): c is PerfSummaryColumn => c !== undefined,
+  )
+
+  const activeCols = candidateCols.filter((col) =>
+    pairs.some((pair) => {
+      const bVal = toFiniteNumber(baseline.summary_rows[pair.baselineIdx]?.values[col.key])
+      const cVal = toFiniteNumber(candidate.summary_rows[pair.candidateIdx]?.values[col.key])
+      return bVal !== null || cVal !== null
+    }),
+  )
+
+  const rows: CrossRunSummaryRow[] = pairs.map((pair) => {
+    const bRow = baseline.summary_rows[pair.baselineIdx]
+    const cRow = candidate.summary_rows[pair.candidateIdx]
+    const bRun = bRuns[pair.baselineIdx]
+    const cRun = cRuns[pair.candidateIdx]
+    const requestsText =
+      bRun && cRun
+        ? bRun.total_requests === cRun.total_requests
+          ? `${bRun.total_requests} reqs`
+          : `B: ${bRun.total_requests} / C: ${cRun.total_requests} reqs`
+        : ''
+
+    const cells: Record<string, CrossRunMetricCell> = {}
+    for (const col of activeCols) {
+      const bVal = toFiniteNumber(bRow?.values[col.key])
+      const cVal = toFiniteNumber(cRow?.values[col.key])
+      const direction = normalizeDirection(col.semantics)
+      const mult = col.semantics?.display_multiplier ?? 1
+      const prec = col.semantics?.display_precision ?? 2
+      const fmtUnitless = (val: number | null) =>
+        val === null ? MISSING : formatPlainNumber(val * mult, prec, col.key === 'success_rate' ? '%' : undefined, true)
+      cells[col.key] = {
+        baselineText: fmtUnitless(bVal),
+        candidateText: fmtUnitless(cVal),
+        pctDeltaText: formatPercentChange(bVal, cVal),
+        verdict: computeVerdict(bVal, cVal, direction),
+      }
+    }
+    return {
+      pairKey: pair.key,
+      runBadge: pair.badge,
+      requestsText,
+      cells,
+    }
+  })
+
+  return {
+    columns: activeCols.map((c) => ({ key: c.key, label: c.label })),
+    rows,
+  }
+}
+
 function toFiniteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
