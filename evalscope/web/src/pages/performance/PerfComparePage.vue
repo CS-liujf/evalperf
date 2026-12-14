@@ -291,12 +291,8 @@ const candidateRunOptions = computed(() =>
   })),
 )
 
-const baselineLabel = computed(() =>
-  baselineReport.value ? `Baseline · ${reportDisplayName(baselineReport.value.detail)}` : 'Baseline',
-)
-const candidateLabel = computed(() =>
-  candidateReport.value ? `Candidate · ${reportDisplayName(candidateReport.value.detail)}` : 'Candidate',
-)
+const BASELINE_SERIES_NAME = 'Baseline'
+const CANDIDATE_SERIES_NAME = 'Candidate'
 
 const alerts = computed(() => {
   if (!baselineReport.value || !candidateReport.value) return null
@@ -345,8 +341,8 @@ const sweepCharts = computed(() => {
   return buildSweepCompareCharts(
     baselineReport.value.detail,
     candidateReport.value.detail,
-    baselineLabel.value,
-    candidateLabel.value,
+    BASELINE_SERIES_NAME,
+    CANDIDATE_SERIES_NAME,
   )
 })
 
@@ -359,8 +355,8 @@ const percentileCharts = computed(() => {
     baselineRun.value,
     candidateRun.value,
     inputOnly,
-    baselineLabel.value,
-    candidateLabel.value,
+    BASELINE_SERIES_NAME,
+    CANDIDATE_SERIES_NAME,
   )
 })
 
@@ -371,8 +367,8 @@ const summaryBarCharts = computed(() => {
     baselineReport.value.detail.summary_rows[baselineRunIdx.value],
     candidateReport.value.detail.summary_rows[candidateRunIdx.value],
     inputOnly,
-    baselineLabel.value,
-    candidateLabel.value,
+    BASELINE_SERIES_NAME,
+    CANDIDATE_SERIES_NAME,
   )
 })
 
