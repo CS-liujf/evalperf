@@ -42,8 +42,9 @@ import {
   type DeltaVerdict,
   evaluateCompareAlerts,
   isInputOnlyDetail,
+  type MatchedRunPair,
   type MetricDeltaRow,
-  pickDefaultRunPair,
+  matchRunPairs,
   reportDisplayName,
   reportSubtitle,
 } from '../../domain/perf/compareModel'
@@ -73,11 +74,10 @@ const loading = ref(false)
 const loadError = ref('')
 const loadedReports = ref<LoadedReport[]>([])
 const baselinePath = ref('')
-const baselineRunIdx = ref(0)
-const candidateRunIdx = ref(0)
+const selectedPairKey = ref('')
 const showDiffOnly = ref(true)
 const deltaExpanded = ref<string[]>(['delta_core', 'delta_workload', 'delta_inline'])
-const chartsExpanded = ref<string[]>(['charts_sweep_latency', 'charts_sweep_throughput', 'charts_percentiles'])
+const sweepExpanded = ref<string[]>(['charts_sweep_latency', 'charts_sweep_throughput'])
 
 let loadController: AbortController | undefined
 
@@ -134,11 +134,7 @@ async function loadReports(): Promise<void> {
         const firstOlder = (first.detail.generated_at || '').localeCompare(second.detail.generated_at || '') <= 0
         baselinePath.value = firstOlder ? first.path : second.path
       }
-      const b = ok.find((r) => r.path === baselinePath.value) ?? ok[0]
-      const c = ok.find((r) => r.path !== b.path) ?? ok[1]
-      const [bi, ci] = pickDefaultRunPair(b.runs, c.runs)
-      baselineRunIdx.value = bi
-      candidateRunIdx.value = ci
+      selectedPairKey.value = ''
     }
   } finally {
     if (!controller.signal.aborted) loading.value = false
@@ -165,21 +161,51 @@ const candidateReport = computed<LoadedReport | undefined>(() => {
   return loadedReports.value.find((r) => r.path !== baselineReport.value!.path) ?? loadedReports.value[1]
 })
 
-const baselineRun = computed<PerfRunItem | undefined>(
-  () => baselineReport.value?.runs[baselineRunIdx.value] ?? baselineReport.value?.runs[0],
+const isMultiRun = computed(
+  () => (baselineReport.value?.runs.length ?? 0) > 1 || (candidateReport.value?.runs.length ?? 0) > 1,
 )
-const candidateRun = computed<PerfRunItem | undefined>(
-  () => candidateReport.value?.runs[candidateRunIdx.value] ?? candidateReport.value?.runs[0],
+
+const runPairing = computed(() => matchRunPairs(baselineReport.value?.runs ?? [], candidateReport.value?.runs ?? []))
+
+const activePair = computed<MatchedRunPair | undefined>(() => {
+  const pairs = runPairing.value.pairs
+  if (!pairs.length) return undefined
+  return pairs.find((p) => p.key === selectedPairKey.value) ?? pairs[0]
+})
+
+watch(
+  () => runPairing.value.pairs,
+  (pairs) => {
+    if (!pairs.length) {
+      selectedPairKey.value = ''
+    } else if (!pairs.some((p) => p.key === selectedPairKey.value)) {
+      selectedPairKey.value = pairs[0].key
+    }
+  },
+  { immediate: true },
+)
+
+const baselineRunIdx = computed(() => activePair.value?.baselineIdx ?? 0)
+const candidateRunIdx = computed(() => activePair.value?.candidateIdx ?? 0)
+
+const baselineRun = computed<PerfRunItem | undefined>(() =>
+  activePair.value ? baselineReport.value?.runs[activePair.value.baselineIdx] : undefined,
+)
+const candidateRun = computed<PerfRunItem | undefined>(() =>
+  activePair.value ? candidateReport.value?.runs[activePair.value.candidateIdx] : undefined,
+)
+
+const matchedRunOptions = computed(() =>
+  runPairing.value.pairs.map((pair) => ({
+    label: pair.label,
+    value: pair.key,
+  })),
 )
 
 function swapSides(): void {
   if (!baselineReport.value || !candidateReport.value) return
   const nextBaseline = candidateReport.value.path
-  const prevBIdx = baselineRunIdx.value
-  const prevCIdx = candidateRunIdx.value
   baselinePath.value = nextBaseline
-  baselineRunIdx.value = prevCIdx
-  candidateRunIdx.value = prevBIdx
   void router.replace({
     path: '/perf-compare',
     query: { ...route.query, baseline: nextBaseline },
@@ -267,23 +293,6 @@ const loadingEnrichment = computed(
     candidateInlineQuery.loading.value,
 )
 
-const hasRunSelectors = computed(
-  () => (baselineReport.value?.runs.length ?? 0) > 1 || (candidateReport.value?.runs.length ?? 0) > 1,
-)
-
-const baselineRunOptions = computed(() =>
-  (baselineReport.value?.runs ?? []).map((r, idx) => ({
-    label: `${r.name} (${r.total_requests} reqs)`,
-    value: idx,
-  })),
-)
-const candidateRunOptions = computed(() =>
-  (candidateReport.value?.runs ?? []).map((r, idx) => ({
-    label: `${r.name} (${r.total_requests} reqs)`,
-    value: idx,
-  })),
-)
-
 const BASELINE_SERIES_NAME = 'Baseline'
 const CANDIDATE_SERIES_NAME = 'Candidate'
 
@@ -298,12 +307,12 @@ const alerts = computed(() => {
 })
 
 const coreDeltas = computed<MetricDeltaRow[]>(() => {
-  if (!baselineReport.value || !candidateReport.value) return []
+  if (!baselineReport.value || !candidateReport.value || !activePair.value) return []
   return buildSummaryDeltas(
     baselineReport.value.detail,
     candidateReport.value.detail,
-    baselineRunIdx.value,
-    candidateRunIdx.value,
+    activePair.value.baselineIdx,
+    activePair.value.candidateIdx,
   )
 })
 
@@ -339,8 +348,10 @@ const sweepCharts = computed(() => {
   )
 })
 
+const hasSweepCharts = computed(() => sweepCharts.value.latency.length > 0 || sweepCharts.value.throughput.length > 0)
+
 const percentileCharts = computed(() => {
-  if (!baselineReport.value || !candidateReport.value || alerts.value?.modeConflict) return []
+  if (!baselineReport.value || !candidateReport.value || !activePair.value || alerts.value?.modeConflict) return []
   const inputOnly = isInputOnlyDetail(baselineReport.value.detail)
   return buildPercentileCompareCharts(
     baselineRun.value,
@@ -350,13 +361,6 @@ const percentileCharts = computed(() => {
     CANDIDATE_SERIES_NAME,
   )
 })
-
-const hasAnyCharts = computed(
-  () =>
-    sweepCharts.value.latency.length > 0 ||
-    sweepCharts.value.throughput.length > 0 ||
-    percentileCharts.value.length > 0,
-)
 
 function specToTable(spec?: ChartSpec): { columns: string[]; rows: Record<string, unknown>[] } {
   if (!spec?.panels.length) return { columns: [], rows: [] }
@@ -510,53 +514,68 @@ const tocSections = computed<TocSection[]>(() => {
     },
   ]
 
-  const deltaChildren: TocSubItem[] = [
-    {
-      id: 'toc-delta-core',
-      label: 'Core Performance',
-      ensureExpanded: () => ensureExpanded(deltaExpanded, 'delta_core'),
-    },
-  ]
-  if (workloadDeltas.value.length) {
-    deltaChildren.push({
-      id: 'toc-delta-workload',
-      label: 'Workload Throughput',
-      ensureExpanded: () => ensureExpanded(deltaExpanded, 'delta_workload'),
-    })
-  }
-  if (inlineDeltas.value.length) {
-    deltaChildren.push({
-      id: 'toc-delta-inline',
-      label: 'Inline Accuracy',
-      ensureExpanded: () => ensureExpanded(deltaExpanded, 'delta_inline'),
-    })
-  }
-  sections.push({ id: 'toc-compare-deltas', label: 'Key Metrics Delta', children: deltaChildren })
-
-  if (hasAnyCharts.value) {
-    const chartChildren: TocSubItem[] = []
+  if (hasSweepCharts.value) {
+    const sweepChildren: TocSubItem[] = []
     if (sweepCharts.value.latency.length) {
-      chartChildren.push({
+      sweepChildren.push({
         id: 'toc-charts-sweep-lat',
-        label: 'Sweep · Latency',
-        ensureExpanded: () => ensureExpanded(chartsExpanded, 'charts_sweep_latency'),
+        label: 'Latency',
+        ensureExpanded: () => ensureExpanded(sweepExpanded, 'charts_sweep_latency'),
       })
     }
     if (sweepCharts.value.throughput.length) {
-      chartChildren.push({
+      sweepChildren.push({
         id: 'toc-charts-sweep-tps',
-        label: 'Sweep · Throughput',
-        ensureExpanded: () => ensureExpanded(chartsExpanded, 'charts_sweep_throughput'),
+        label: 'Throughput',
+        ensureExpanded: () => ensureExpanded(sweepExpanded, 'charts_sweep_throughput'),
       })
     }
+    sections.push({
+      id: 'toc-compare-sweep',
+      label: 'Sweep Comparison',
+      badge: 'All runs',
+      children: sweepChildren,
+    })
+  }
+
+  if (isMultiRun.value) {
+    sections.push({
+      id: 'toc-run-selector',
+      label: 'Run-Level Comparison',
+      badge: activePair.value?.badge,
+    })
+  }
+
+  if (activePair.value) {
+    const deltaChildren: TocSubItem[] = [
+      {
+        id: 'toc-delta-core',
+        label: 'Core Performance',
+        ensureExpanded: () => ensureExpanded(deltaExpanded, 'delta_core'),
+      },
+    ]
+    if (workloadDeltas.value.length) {
+      deltaChildren.push({
+        id: 'toc-delta-workload',
+        label: 'Workload Throughput',
+        ensureExpanded: () => ensureExpanded(deltaExpanded, 'delta_workload'),
+      })
+    }
+    if (inlineDeltas.value.length) {
+      deltaChildren.push({
+        id: 'toc-delta-inline',
+        label: 'Inline Accuracy',
+        ensureExpanded: () => ensureExpanded(deltaExpanded, 'delta_inline'),
+      })
+    }
+    sections.push({ id: 'toc-compare-deltas', label: 'Key Metrics Delta', children: deltaChildren })
+
     if (percentileCharts.value.length) {
-      chartChildren.push({
-        id: 'toc-charts-percentiles',
+      sections.push({
+        id: 'toc-compare-percentiles',
         label: 'Percentile Distributions',
-        ensureExpanded: () => ensureExpanded(chartsExpanded, 'charts_percentiles'),
       })
     }
-    sections.push({ id: 'toc-compare-charts', label: 'Comparison Charts', children: chartChildren })
   }
   return sections
 })
@@ -616,10 +635,6 @@ onBeforeUnmount(() => {
             </template>
             <div class="muted side-sub">{{ reportSubtitle(baselineReport.detail) }}</div>
             <div class="muted side-path">{{ baselineReport.path }}</div>
-            <div v-if="hasRunSelectors" class="side-run-select">
-              <span class="muted run-select-label">Run</span>
-              <n-select v-model:value="baselineRunIdx" size="small" :options="baselineRunOptions" />
-            </div>
           </n-card>
 
           <div class="swap-col">
@@ -660,30 +675,20 @@ onBeforeUnmount(() => {
             </template>
             <div class="muted side-sub">{{ reportSubtitle(candidateReport.detail) }}</div>
             <div class="muted side-path">{{ candidateReport.path }}</div>
-            <div v-if="hasRunSelectors" class="side-run-select">
-              <span class="muted run-select-label">Run</span>
-              <n-select v-model:value="candidateRunIdx" size="small" :options="candidateRunOptions" />
-            </div>
           </n-card>
         </div>
 
-        <div v-if="alerts && (alerts.modeConflict || alerts.mismatchReasons.length || alerts.sampleTier !== 'ok')" class="alerts-stack">
+        <div v-if="alerts && (alerts.modeConflict || alerts.mismatchReasons.length)" class="alerts-stack">
           <n-alert v-if="alerts.modeConflict" type="error" :bordered="false">
             Cannot overlay charts between an input-only (embedding/rerank) report and a token-generation report.
           </n-alert>
           <n-alert v-if="alerts.mismatchReasons.length" type="warning" :bordered="false">
             Workload / configuration mismatch: {{ alerts.mismatchReasons.join(' · ') }}. Interpret metric deltas with care.
           </n-alert>
-          <n-alert v-if="alerts.sampleTier === 'critical'" type="warning" :bordered="false">
-            Low sample count (min N = {{ alerts.minSamples }} &lt; 30). P90 / P95 / P99 tail percentiles are de-emphasized.
-          </n-alert>
-          <n-alert v-else-if="alerts.sampleTier === 'warn'" type="info" :bordered="false">
-            Moderate sample count (min N = {{ alerts.minSamples }} &lt; 100). P95 / P99 tail percentiles are de-emphasized.
-          </n-alert>
         </div>
       </div>
 
-      <!-- Block 2: Configuration Diff -->
+      <!-- Report-Level: Configuration Diff -->
       <n-card id="toc-compare-config" title="Configuration Diff" :bordered="false" class="section toc-anchor">
         <template #header-extra>
           <n-flex align="center" :size="10">
@@ -712,11 +717,123 @@ onBeforeUnmount(() => {
         />
       </n-card>
 
-      <!-- Block 3: Key Metrics Delta -->
-      <n-card id="toc-compare-deltas" title="Key Metrics Delta" :bordered="false" class="section toc-anchor">
+      <!-- Report-Level: Sweep Comparison (All Runs) -->
+      <n-card
+        v-if="hasSweepCharts"
+        id="toc-compare-sweep"
+        title="Sweep Comparison"
+        :bordered="false"
+        class="section toc-anchor"
+      >
         <template #header-extra>
-          <n-button size="small" quaternary type="info" @click="exportDeltasCsv">Download CSV</n-button>
+          <n-tag size="small" :bordered="false">All runs</n-tag>
         </template>
+
+        <n-collapse v-model:expanded-names="sweepExpanded">
+          <n-collapse-item
+            v-if="sweepCharts.latency.length"
+            id="toc-charts-sweep-lat"
+            name="charts_sweep_latency"
+            title="Latency"
+            class="toc-anchor"
+          >
+            <div class="charts-grid">
+              <chart-card
+                v-for="chart in sweepCharts.latency"
+                :key="chart.id"
+                :title="chart.title"
+                :spec="chart.spec"
+                :uid="`${baselineReport.path}-${candidateReport.path}-${chart.id}`"
+                :columns="specToTable(chart.spec).columns"
+                :rows="specToTable(chart.spec).rows"
+              />
+            </div>
+          </n-collapse-item>
+
+          <n-collapse-item
+            v-if="sweepCharts.throughput.length"
+            id="toc-charts-sweep-tps"
+            name="charts_sweep_throughput"
+            title="Throughput"
+            class="toc-anchor"
+          >
+            <div class="charts-grid">
+              <chart-card
+                v-for="chart in sweepCharts.throughput"
+                :key="chart.id"
+                :title="chart.title"
+                :spec="chart.spec"
+                :uid="`${baselineReport.path}-${candidateReport.path}-${chart.id}`"
+                :columns="specToTable(chart.spec).columns"
+                :rows="specToTable(chart.spec).rows"
+              />
+            </div>
+          </n-collapse-item>
+        </n-collapse>
+      </n-card>
+
+      <!-- Run-Level: Unified Matched Run Selector (only when multi-run) -->
+      <n-card
+        v-if="isMultiRun"
+        id="toc-run-selector"
+        title="Run-Level Comparison"
+        :bordered="false"
+        class="section toc-anchor"
+      >
+        <template v-if="activePair" #header-extra>
+          <n-tag size="small" type="info" :bordered="false">
+            {{ runPairing.pairs.length }} matched run{{ runPairing.pairs.length > 1 ? 's' : '' }}
+          </n-tag>
+        </template>
+
+        <n-empty
+          v-if="runPairing.noSharedMultiRuns"
+          description="No matching (Parallel, Request Rate) runs found between Baseline and Candidate. Compare their concurrency curves in Sweep Comparison above."
+          class="config-empty"
+        />
+        <n-flex v-else align="center" justify="space-between" :size="16" :wrap="true">
+          <n-flex align="center" :size="12" :wrap="true">
+            <span class="muted run-select-label">Matched Run</span>
+            <n-select
+              v-if="matchedRunOptions.length > 1"
+              v-model:value="selectedPairKey"
+              size="small"
+              :options="matchedRunOptions"
+              style="min-width: 240px; max-width: 360px"
+            />
+            <n-tag v-else-if="activePair" size="small" type="info" :bordered="false">
+              {{ activePair.label }}
+            </n-tag>
+          </n-flex>
+          <span v-if="runPairing.unmatchedCount > 0" class="muted run-unmatched-note">
+            {{ runPairing.unmatchedCount }} unmatched run{{ runPairing.unmatchedCount > 1 ? 's' : '' }} omitted here (still shown in Sweep Comparison above).
+          </span>
+        </n-flex>
+      </n-card>
+
+      <!-- Run-Level: Key Metrics Delta -->
+      <n-card
+        v-if="activePair"
+        id="toc-compare-deltas"
+        title="Key Metrics Delta"
+        :bordered="false"
+        class="section toc-anchor"
+      >
+        <template #header-extra>
+          <n-flex align="center" :size="10">
+            <n-tag v-if="isMultiRun" size="small" :bordered="false">{{ activePair.badge }}</n-tag>
+            <n-button size="small" quaternary type="info" @click="exportDeltasCsv">Download CSV</n-button>
+          </n-flex>
+        </template>
+
+        <div v-if="alerts && alerts.sampleTier !== 'ok'" class="run-sample-alert">
+          <n-alert v-if="alerts.sampleTier === 'critical'" type="warning" :bordered="false">
+            Low sample count (min N = {{ alerts.minSamples }} &lt; 30). P90 / P95 / P99 tail percentiles are de-emphasized.
+          </n-alert>
+          <n-alert v-else-if="alerts.sampleTier === 'warn'" type="info" :bordered="false">
+            Moderate sample count (min N = {{ alerts.minSamples }} &lt; 100). P95 / P99 tail percentiles are de-emphasized.
+          </n-alert>
+        </div>
 
         <n-collapse v-model:expanded-names="deltaExpanded">
           <n-collapse-item id="toc-delta-core" name="delta_core" title="Core Performance" class="toc-anchor">
@@ -776,75 +893,29 @@ onBeforeUnmount(() => {
         </p>
       </n-card>
 
-      <!-- Block 4: Comparison Charts -->
+      <!-- Run-Level: Percentile Distributions -->
       <n-card
-        v-if="hasAnyCharts"
-        id="toc-compare-charts"
-        title="Comparison Charts"
+        v-if="activePair && percentileCharts.length"
+        id="toc-compare-percentiles"
+        title="Percentile Distributions"
         :bordered="false"
         class="section toc-anchor"
       >
-        <n-collapse v-model:expanded-names="chartsExpanded">
-          <n-collapse-item
-            v-if="sweepCharts.latency.length"
-            id="toc-charts-sweep-lat"
-            name="charts_sweep_latency"
-            title="Sweep · Latency"
-            class="toc-anchor"
-          >
-            <div class="charts-grid">
-              <chart-card
-                v-for="chart in sweepCharts.latency"
-                :key="chart.id"
-                :title="chart.title"
-                :spec="chart.spec"
-                :uid="`${baselineReport.path}-${candidateReport.path}-${chart.id}`"
-                :columns="specToTable(chart.spec).columns"
-                :rows="specToTable(chart.spec).rows"
-              />
-            </div>
-          </n-collapse-item>
+        <template v-if="isMultiRun" #header-extra>
+          <n-tag size="small" :bordered="false">{{ activePair.badge }}</n-tag>
+        </template>
 
-          <n-collapse-item
-            v-if="sweepCharts.throughput.length"
-            id="toc-charts-sweep-tps"
-            name="charts_sweep_throughput"
-            title="Sweep · Throughput"
-            class="toc-anchor"
-          >
-            <div class="charts-grid">
-              <chart-card
-                v-for="chart in sweepCharts.throughput"
-                :key="chart.id"
-                :title="chart.title"
-                :spec="chart.spec"
-                :uid="`${baselineReport.path}-${candidateReport.path}-${chart.id}`"
-                :columns="specToTable(chart.spec).columns"
-                :rows="specToTable(chart.spec).rows"
-              />
-            </div>
-          </n-collapse-item>
-
-          <n-collapse-item
-            v-if="percentileCharts.length"
-            id="toc-charts-percentiles"
-            name="charts_percentiles"
-            title="Percentile Distributions"
-            class="toc-anchor"
-          >
-            <div class="charts-grid">
-              <chart-card
-                v-for="chart in percentileCharts"
-                :key="chart.id"
-                :title="chart.title"
-                :spec="chart.spec"
-                :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
-                :columns="specToTable(chart.spec).columns"
-                :rows="specToTable(chart.spec).rows"
-              />
-            </div>
-          </n-collapse-item>
-        </n-collapse>
+        <div class="charts-grid">
+          <chart-card
+            v-for="chart in percentileCharts"
+            :key="chart.id"
+            :title="chart.title"
+            :spec="chart.spec"
+            :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
+            :columns="specToTable(chart.spec).columns"
+            :rows="specToTable(chart.spec).rows"
+          />
+        </div>
       </n-card>
 
       <floating-toc :sections="tocSections" />
@@ -911,13 +982,12 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 
-.side-run-select {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid rgba(128, 128, 128, 0.14);
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.run-unmatched-note {
+  font-size: 12px;
+}
+
+.run-sample-alert {
+  margin-bottom: 14px;
 }
 
 .swap-col {

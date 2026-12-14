@@ -117,17 +117,112 @@ export function reportSubtitle(detail: PerfDetailResponse): string {
   return [detail.model, detail.dataset, endpoint || identity.provider].filter(Boolean).join(' · ')
 }
 
-export function pickDefaultRunPair(bRuns: PerfRunItem[], cRuns: PerfRunItem[]): [number, number] {
-  if (!bRuns.length || !cRuns.length) return [0, 0]
-  for (let bi = 0; bi < bRuns.length; bi++) {
-    const ci = cRuns.findIndex((r) => r.parallel === bRuns[bi].parallel && r.rate === bRuns[bi].rate)
-    if (ci >= 0) return [bi, ci]
+export interface MatchedRunPair {
+  /** Stable key based on (parallel, normalized rate) so Swap keeps the same alignment. */
+  key: string
+  /** Concise label shown in the unified Run selector. */
+  label: string
+  /** Short badge text for card headers (e.g. 'Parallel 4'). */
+  badge: string
+  baselineIdx: number
+  candidateIdx: number
+  exactMatch: boolean
+}
+
+export interface RunPairingResult {
+  pairs: MatchedRunPair[]
+  /** True when at least one report has multiple runs and no (parallel, rate) matches exist. */
+  noSharedMultiRuns: boolean
+  /** Number of runs across both reports that do not have a matching counterpart. */
+  unmatchedCount: number
+}
+
+function normalizeRate(rate: number | null | undefined): number {
+  return rate == null || rate <= 0 ? -1 : rate
+}
+
+function formatRunCondition(parallel: number, rate: number | null | undefined): string {
+  const pText = parallel === -1 ? 'Parallel INF' : `Parallel ${parallel}`
+  const r = normalizeRate(rate)
+  return r > 0 ? `${pText} · ${r} req/s` : pText
+}
+
+/**
+ * Align runs between Baseline and Candidate by `(parallel, rate)`.
+ *
+ * - Single-run vs single-run: always yields 1 pair (allowing cross-parallel single-run
+ *   comparisons with a mismatch warning).
+ * - Multi-run: pairs only runs sharing the exact `(parallel, rate)` so Run-level metrics
+ *   always compare equal concurrency points.
+ */
+export function matchRunPairs(bRuns: PerfRunItem[], cRuns: PerfRunItem[]): RunPairingResult {
+  if (!bRuns.length || !cRuns.length) {
+    return { pairs: [], noSharedMultiRuns: false, unmatchedCount: 0 }
   }
-  for (let bi = 0; bi < bRuns.length; bi++) {
-    const ci = cRuns.findIndex((r) => r.parallel === bRuns[bi].parallel)
-    if (ci >= 0) return [bi, ci]
+  if (bRuns.length === 1 && cRuns.length === 1) {
+    const b = bRuns[0]
+    const c = cRuns[0]
+    const same = b.parallel === c.parallel && normalizeRate(b.rate) === normalizeRate(c.rate)
+    const badge = same
+      ? formatRunCondition(b.parallel, b.rate)
+      : `${formatRunCondition(b.parallel, b.rate)} vs ${formatRunCondition(c.parallel, c.rate)}`
+    return {
+      pairs: [
+        {
+          key: 'single',
+          label: badge,
+          badge,
+          baselineIdx: 0,
+          candidateIdx: 0,
+          exactMatch: same,
+        },
+      ],
+      noSharedMultiRuns: false,
+      unmatchedCount: 0,
+    }
   }
-  return [0, 0]
+
+  const usedC = new Set<number>()
+  const pairs: MatchedRunPair[] = []
+  for (let bi = 0; bi < bRuns.length; bi++) {
+    const b = bRuns[bi]
+    const bRate = normalizeRate(b.rate)
+    const ci = cRuns.findIndex(
+      (c, idx) => !usedC.has(idx) && c.parallel === b.parallel && normalizeRate(c.rate) === bRate,
+    )
+    if (ci < 0) continue
+    usedC.add(ci)
+    const c = cRuns[ci]
+    const badge = formatRunCondition(b.parallel, b.rate)
+    const reqInfo =
+      b.total_requests === c.total_requests
+        ? `${b.total_requests} reqs`
+        : `B: ${b.total_requests} / C: ${c.total_requests} reqs`
+    pairs.push({
+      key: `p${b.parallel}_r${bRate}`,
+      label: `${badge} (${reqInfo})`,
+      badge,
+      baselineIdx: bi,
+      candidateIdx: ci,
+      exactMatch: true,
+    })
+  }
+
+  pairs.sort((a, b) => {
+    const ba = bRuns[a.baselineIdx]
+    const bb = bRuns[b.baselineIdx]
+    const pa = ba.parallel === -1 ? Infinity : ba.parallel
+    const pb = bb.parallel === -1 ? Infinity : bb.parallel
+    if (pa !== pb) return pa - pb
+    return normalizeRate(ba.rate) - normalizeRate(bb.rate)
+  })
+
+  const unmatchedCount = bRuns.length - pairs.length + (cRuns.length - pairs.length)
+  return {
+    pairs,
+    noSharedMultiRuns: pairs.length === 0,
+    unmatchedCount,
+  }
 }
 
 function toFiniteNumber(value: unknown): number | null {
