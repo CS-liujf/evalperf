@@ -20,7 +20,7 @@ import {
   NTabs,
 } from 'naive-ui'
 import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { api, format } from '../../api/client'
 import type {
   PerfDetailResponse,
@@ -53,7 +53,6 @@ import InlineAccuracyCard from './InlineAccuracyCard.vue'
 import TracesOverviewCard from './TracesOverviewCard.vue'
 
 const route = useRoute()
-const router = useRouter()
 const root = computed(() => (typeof route.query.root_path === 'string' ? route.query.root_path : rootPath.value))
 const path = computed(() => (typeof route.query.path === 'string' ? route.query.path : ''))
 const detail = ref<PerfDetailResponse>()
@@ -563,15 +562,11 @@ function changeSize(value: number) {
 function readEndpoint(info?: Record<string, string> | null): string {
   return info?.Endpoint?.trim() || info?.['API Host']?.trim() || '—'
 }
-function back() {
-  router.push({ path: '/performance', query: { root_path: root.value } })
-}
 onBeforeUnmount(() => {
   detailController?.abort()
 })
 </script>
 <template>
-  <n-button text class="back-link" @click="back">← Performance reports</n-button>
   <n-alert v-if="error" type="error" title="Failed to load report">{{ error }} <n-button @click="load">Retry</n-button></n-alert>
   <n-spin :show="loading">
     <div v-if="detail">
@@ -856,11 +851,6 @@ p {
 .pagination {
   margin-top: 18px;
   justify-content: flex-end;
-}
-
-.back-link {
-  margin-bottom: 20px;
-  font-size: 16px;
 }
 
 .loading-placeholder {

@@ -694,8 +694,6 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <n-button text class="back-link" @click="back">← Performance reports</n-button>
-
   <n-empty
     v-if="reportPaths.length < 2"
     description="Select 2 performance reports on the Performance page to compare them."
@@ -1198,11 +1196,6 @@ onBeforeUnmount(() => {
 <style scoped>
 .toc-anchor {
   scroll-margin-top: 16px;
-}
-
-.back-link {
-  margin-bottom: 20px;
-  font-size: 16px;
 }
 
 .section {

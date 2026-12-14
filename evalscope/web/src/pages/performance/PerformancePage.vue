@@ -166,7 +166,7 @@ function compareSelected() {
   if (selectedRuns.length !== 2) return
   // Place the older run first so it defaults to Baseline.
   const ordered = [...selectedRuns].sort((a, b) => (a.timestamp || '').localeCompare(b.timestamp || ''))
-  router.push({
+  const resolved = router.resolve({
     path: '/perf-compare',
     query: {
       paths: ordered.map((r) => r.path).join(';'),
@@ -174,6 +174,7 @@ function compareSelected() {
       root_path: rootPath.value,
     },
   })
+  window.open(resolved.href, '_blank', 'noopener')
 }
 function remove() {
   dialog.warning({
