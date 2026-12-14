@@ -58,9 +58,6 @@ export function inlineAccuracyChartSpec(
       `Expected: ${expected}`,
       `Model: ${actual}`,
     ]
-    if (mode === 'semantic' && (turn.gt_targets?.length || turn.model_targets?.length)) {
-      details.push(`Targets: ${formatList(turn.gt_targets ?? [], '—')} → ${formatList(turn.model_targets ?? [], '—')}`)
-    }
     if (turn.semantic_score != null) {
       if (mode === 'semantic') {
         details.push(`Raw IoU: ${(turn.score * 100).toFixed(1)}%`)

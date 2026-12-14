@@ -23,10 +23,12 @@ const props = withDefaults(
     rows?: Record<string, unknown>[]
     helpMarkdown?: string
     helpTitle?: string
+    /** Optional selected data index; dims unselected bars in the chart while preserving zoom. */
+    selectedIndex?: number | null
   }>(),
   { columns: () => [], rows: () => [] },
 )
-const emit = defineEmits<{ retry: [] }>()
+const emit = defineEmits<{ retry: []; pointClick: [payload: { dataIndex: number; xValue: number | string }] }>()
 const table = ref(false)
 const helpOpen = ref(false)
 const helpEl = ref<HTMLElement>()
@@ -85,7 +87,14 @@ watch(dark, () => {
         <n-skeleton :sharp="false" style="flex: 1; width: 100%" />
       </div>
       <div v-show="!table && !loading" class="chart-host">
-        <chart-view v-if="spec" :spec="spec" :uid="uid" :height="height" />
+        <chart-view
+          v-if="spec"
+          :spec="spec"
+          :uid="uid"
+          :height="height"
+          :selected-index="selectedIndex"
+          @point-click="emit('pointClick', $event)"
+        />
         <div v-else class="chart-placeholder" :style="{ height: height + 'px' }" />
       </div>
     </template>

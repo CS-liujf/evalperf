@@ -72,6 +72,14 @@ const scoreMode = ref<InlineScoreMode>('semantic')
 const outcomeFilter = ref<OutcomeFilter>('all')
 const domainFilter = ref<string>('all')
 const searchQuery = ref('')
+const inlineExpanded = ref<string[]>(['inline_chart', 'inline_turns'])
+const selectedTurnKey = ref<string | null>(null)
+const TURN_PAGE_SIZE = 20
+const turnsTableEl = ref<HTMLElement>()
+
+function turnRowKey(row: TurnRow): string {
+  return `${row.index}-${row.conversation_id}-${row.turn}`
+}
 
 const semanticGuideOpen = ref(false)
 const semanticGuideEl = ref<HTMLElement | null>(null)
@@ -105,9 +113,17 @@ watch(
     outcomeFilter.value = 'all'
     domainFilter.value = 'all'
     searchQuery.value = ''
+    selectedTurnKey.value = null
     semanticGuideOpen.value = false
   },
   { immediate: true },
+)
+
+watch(
+  () => props.selectedTraceId,
+  () => {
+    selectedTurnKey.value = null
+  },
 )
 
 const activeMode = computed<InlineScoreMode>(() => (hasSemantic.value ? scoreMode.value : 'iou'))
@@ -773,6 +789,46 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
   return cols
 })
 
+const selectedTurnIndex = computed<number | null>(() => {
+  if (!selectedTurnKey.value) return null
+  const idx = allRows.value.findIndex((r) => turnRowKey(r) === selectedTurnKey.value)
+  return idx >= 0 ? idx : null
+})
+
+const selectedTurnRow = computed<TurnRow | null>(() =>
+  selectedTurnIndex.value != null ? (allRows.value[selectedTurnIndex.value] ?? null) : null,
+)
+
+const displayedRows = computed<TurnRow[]>(() => (selectedTurnRow.value ? [selectedTurnRow.value] : filteredRows.value))
+
+watch([outcomeFilter, domainFilter, searchQuery], () => {
+  selectedTurnKey.value = null
+})
+
+const turnRowProps = (row: TurnRow) => ({
+  class: turnRowKey(row) === selectedTurnKey.value ? 'selected-turn-row' : undefined,
+})
+
+function handleTurnBarClick({ dataIndex }: { dataIndex: number }): void {
+  const target = allRows.value[dataIndex]
+  if (!target) return
+  const key = turnRowKey(target)
+  if (selectedTurnKey.value === key) {
+    selectedTurnKey.value = null
+    return
+  }
+  selectedTurnKey.value = key
+  if (!inlineExpanded.value.includes('inline_turns')) {
+    inlineExpanded.value = [...inlineExpanded.value, 'inline_turns']
+  }
+  void nextTick().then(() => {
+    turnsTableEl.value?.querySelector('.selected-turn-row')?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'nearest',
+    })
+  })
+}
+
 function formatPct(value: number | null | undefined, digits = 2): string {
   return value == null ? '—' : `${(value * 100).toFixed(digits)}%`
 }
@@ -945,8 +1001,11 @@ function exportCsv() {
           />
         </template>
 
-        <n-collapse v-else :default-expanded-names="['inline_chart', 'inline_turns']">
+        <n-collapse v-else v-model:expanded-names="inlineExpanded">
           <n-collapse-item v-if="chartSpec" name="inline_chart" title="Per-turn Score">
+            <p class="muted chart-click-hint">
+              Click any bar to filter Turn Verification Details to that turn; click again to show all.
+            </p>
             <chart-card
               :title="activeMode === 'semantic' ? 'Per-turn Semantic + Path Score' : 'Per-turn Raw IoU Score'"
               :spec="chartSpec"
@@ -954,6 +1013,8 @@ function exportCsv() {
               :height="280"
               :columns="chartTableColumns"
               :rows="chartTableRows"
+              :selected-index="selectedTurnIndex"
+              @point-click="handleTurnBarClick"
             />
           </n-collapse-item>
 
@@ -982,26 +1043,38 @@ function exportCsv() {
                 />
               </n-flex>
               <n-flex align="center" :size="12">
+                <n-tag
+                  v-if="selectedTurnRow"
+                  size="small"
+                  type="info"
+                  closable
+                  @close="selectedTurnKey = null"
+                >
+                  Turn #{{ selectedTurnRow.turn }} (row #{{ selectedTurnRow.index }})
+                </n-tag>
                 <span class="muted">
-                  {{ filteredRows.length }} of {{ allRows.length }} scored turns
+                  {{ displayedRows.length }} of {{ allRows.length }} scored turns
                 </span>
                 <n-button size="small" quaternary type="info" @click="exportCsv">Download CSV</n-button>
               </n-flex>
             </n-flex>
 
-            <n-data-table
-              v-if="filteredRows.length"
-              :key="activeMode"
-              :columns="tableColumns"
-              :data="filteredRows"
-              :row-key="(row: TurnRow) => `${row.index}-${row.conversation_id}-${row.turn}`"
-              :bordered="false"
-              :single-line="false"
-              :scroll-x="960"
-              size="small"
-              :pagination="filteredRows.length > 20 ? { pageSize: 20 } : false"
-            />
-            <n-empty v-else description="No turns match the current filter" />
+            <div ref="turnsTableEl">
+              <n-data-table
+                v-if="displayedRows.length"
+                :key="activeMode"
+                :columns="tableColumns"
+                :data="displayedRows"
+                :row-key="turnRowKey"
+                :row-props="turnRowProps"
+                :bordered="false"
+                :single-line="false"
+                :scroll-x="960"
+                size="small"
+                :pagination="displayedRows.length > TURN_PAGE_SIZE ? { pageSize: TURN_PAGE_SIZE } : false"
+              />
+              <n-empty v-else description="No turns match the current filter" />
+            </div>
           </n-collapse-item>
 
           <n-collapse-item
@@ -1042,8 +1115,10 @@ function exportCsv() {
   gap: 10px;
   padding: 6px 0;
 }
-.per-trace-hint {
+.per-trace-hint,
+.chart-click-hint {
   margin: 0 0 10px;
+  font-size: 12px;
 }
 .header-controls {
   display: flex;
@@ -1066,6 +1141,9 @@ function exportCsv() {
   .trace-select {
     width: 240px;
   }
+}
+.inline-accuracy-card :deep(.selected-turn-row td) {
+  background: rgba(14, 165, 233, 0.1) !important;
 }
 .inline-accuracy-card :deep(.trace-link) {
   font-weight: 500;

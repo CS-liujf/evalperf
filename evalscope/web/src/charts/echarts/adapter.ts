@@ -426,8 +426,20 @@ export function toECharts(spec: ChartSpec, height: number, theme: ChartTheme): E
       },
     },
     tooltip: scatterOnly
-      ? { trigger: 'item', formatter: scatterTooltipOf(spec, numbered), ...TOOLTIP[theme] }
-      : { trigger: 'axis', formatter: tooltipOf(spec, numbered), ...TOOLTIP[theme] },
+      ? {
+          trigger: 'item',
+          confine: true,
+          extraCssText: 'max-width: 440px; white-space: normal; word-break: break-word;',
+          formatter: scatterTooltipOf(spec, numbered),
+          ...TOOLTIP[theme],
+        }
+      : {
+          trigger: 'axis',
+          confine: true,
+          extraCssText: 'max-width: 440px; white-space: normal; word-break: break-word;',
+          formatter: tooltipOf(spec, numbered),
+          ...TOOLTIP[theme],
+        },
     // One guide line and one tooltip over all the stacked panels.
     ...(panels.length > 1 ? { axisPointer: { link: [{ xAxisIndex: 'all' }] } } : {}),
     grid,
