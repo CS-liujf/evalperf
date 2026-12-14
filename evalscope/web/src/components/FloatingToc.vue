@@ -519,6 +519,37 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  scrollbar-width: var(--n-scrollbar-size);
+  scrollbar-color: var(--n-scrollbar-color) transparent;
+}
+
+.toc-body::-webkit-scrollbar {
+  width: var(--n-scrollbar-size);
+  height: var(--n-scrollbar-size-y);
+}
+
+.toc-body::-webkit-scrollbar-track,
+.toc-body::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.toc-body::-webkit-scrollbar-thumb {
+  background-color: var(--n-scrollbar-color);
+  border-radius: var(--n-scrollbar-radius);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.toc-body::-webkit-scrollbar-thumb:hover {
+  background-color: var(--n-scrollbar-color-hover);
+}
+
+.toc-body::-webkit-scrollbar-button,
+.toc-body::-webkit-scrollbar-button:single-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .toc-group {
