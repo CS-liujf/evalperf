@@ -145,8 +145,10 @@ async function loadReports(): Promise<void> {
   }
 }
 
+const loadKey = computed(() => `${root.value}\0${reportPaths.value.join(';')}`)
+
 watch(
-  () => [root.value, reportPaths.value.join(';')],
+  loadKey,
   () => {
     void loadReports()
   },
