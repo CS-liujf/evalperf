@@ -392,8 +392,7 @@ const deltaColumns = computed<DataTableColumns<MetricDeltaRow>>(() => [
     title: 'Metric',
     minWidth: 195,
     render: (row) => {
-      const arrow = row.direction === 'higher_is_better' ? ' ↑' : row.direction === 'lower_is_better' ? ' ↓' : ''
-      const content = h('span', { class: row.deEmphasized ? 'metric-muted' : 'metric-name' }, `${row.label}${arrow}`)
+      const content = h('span', { class: row.deEmphasized ? 'metric-muted' : 'metric-name' }, row.label)
       if (!row.deEmphasized) return content
       return h(
         NTooltip,
@@ -889,7 +888,7 @@ onBeforeUnmount(() => {
         </n-collapse>
 
         <p class="muted delta-footnote">
-          Verdict is an informational directional indicator (↑ higher is better, ↓ lower is better) comparing Candidate against Baseline.
+          Verdict is an informational directional indicator comparing Candidate against Baseline.
         </p>
       </n-card>
 
