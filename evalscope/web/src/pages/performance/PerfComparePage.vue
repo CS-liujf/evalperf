@@ -11,10 +11,15 @@ import {
   NEmpty,
   NFlex,
   NIcon,
+  NRadioButton,
+  NRadioGroup,
   NSelect,
   NSkeleton,
   NSpin,
+  NStatistic,
   NSwitch,
+  NTabPane,
+  NTabs,
   NTag,
   NTooltip,
 } from 'naive-ui'
@@ -74,10 +79,11 @@ const loading = ref(false)
 const loadError = ref('')
 const loadedReports = ref<LoadedReport[]>([])
 const baselinePath = ref('')
+const compareTab = ref<'overview' | 'runs'>('overview')
 const selectedPairKey = ref('')
 const showDiffOnly = ref(true)
 const deltaExpanded = ref<string[]>(['delta_core', 'delta_workload', 'delta_inline'])
-const sweepExpanded = ref<string[]>(['charts_sweep_latency', 'charts_sweep_throughput'])
+const scalingExpanded = ref<string[]>(['charts_sweep_latency', 'charts_sweep_throughput'])
 
 let loadController: AbortController | undefined
 
@@ -134,6 +140,7 @@ async function loadReports(): Promise<void> {
         const firstOlder = (first.detail.generated_at || '').localeCompare(second.detail.generated_at || '') <= 0
         baselinePath.value = firstOlder ? first.path : second.path
       }
+      compareTab.value = 'overview'
       selectedPairKey.value = ''
     }
   } finally {
@@ -198,9 +205,14 @@ const candidateRun = computed<PerfRunItem | undefined>(() =>
 const matchedRunOptions = computed(() =>
   runPairing.value.pairs.map((pair) => ({
     label: pair.label,
+    badge: pair.badge,
     value: pair.key,
   })),
 )
+
+function formatRateStat(rate: number | null | undefined): string {
+  return rate == null || rate === -1 ? 'Closed loop' : `${rate} req/s`
+}
 
 function swapSides(): void {
   if (!baselineReport.value || !candidateReport.value) return
@@ -513,39 +525,34 @@ const tocSections = computed<TocSection[]>(() => {
     },
   ]
 
-  if (hasSweepCharts.value) {
-    const sweepChildren: TocSubItem[] = []
+  const showScaling = isMultiRun.value && compareTab.value === 'overview'
+  const showRunDetails = !isMultiRun.value || compareTab.value === 'runs'
+
+  if (showScaling && hasSweepCharts.value) {
+    const scalingChildren: TocSubItem[] = []
     if (sweepCharts.value.latency.length) {
-      sweepChildren.push({
+      scalingChildren.push({
         id: 'toc-charts-sweep-lat',
         label: 'Latency',
-        ensureExpanded: () => ensureExpanded(sweepExpanded, 'charts_sweep_latency'),
+        ensureExpanded: () => ensureExpanded(scalingExpanded, 'charts_sweep_latency'),
       })
     }
     if (sweepCharts.value.throughput.length) {
-      sweepChildren.push({
+      scalingChildren.push({
         id: 'toc-charts-sweep-tps',
         label: 'Throughput',
-        ensureExpanded: () => ensureExpanded(sweepExpanded, 'charts_sweep_throughput'),
+        ensureExpanded: () => ensureExpanded(scalingExpanded, 'charts_sweep_throughput'),
       })
     }
     sections.push({
-      id: 'toc-compare-sweep',
-      label: 'Sweep Comparison',
+      id: 'toc-compare-scaling',
+      label: 'Concurrency Scaling',
       badge: 'All runs',
-      children: sweepChildren,
+      children: scalingChildren,
     })
   }
 
-  if (isMultiRun.value) {
-    sections.push({
-      id: 'toc-run-selector',
-      label: 'Run-Level Comparison',
-      badge: activePair.value?.badge,
-    })
-  }
-
-  if (activePair.value) {
+  if (showRunDetails && activePair.value) {
     const deltaChildren: TocSubItem[] = [
       {
         id: 'toc-delta-core',
@@ -687,7 +694,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- Report-Level: Configuration Diff -->
+      <!-- Always visible: Configuration Diff -->
       <n-card id="toc-compare-config" title="Configuration Diff" :bordered="false" class="section toc-anchor">
         <template #header-extra>
           <n-flex align="center" :size="10">
@@ -716,206 +723,310 @@ onBeforeUnmount(() => {
         />
       </n-card>
 
-      <!-- Report-Level: Sweep Comparison (All Runs) -->
-      <n-card
-        v-if="hasSweepCharts"
-        id="toc-compare-sweep"
-        title="Sweep Comparison"
-        :bordered="false"
-        class="section toc-anchor"
-      >
-        <template #header-extra>
-          <n-tag size="small" :bordered="false">All runs</n-tag>
-        </template>
-
-        <n-collapse v-model:expanded-names="sweepExpanded">
-          <n-collapse-item
-            v-if="sweepCharts.latency.length"
-            id="toc-charts-sweep-lat"
-            name="charts_sweep_latency"
-            title="Latency"
-            class="toc-anchor"
+      <!-- Multi-run reports: Overview | Runs tabs matching PerfReportPage -->
+      <n-tabs v-if="isMultiRun" v-model:value="compareTab" type="line" animated>
+        <n-tab-pane name="overview" tab="Overview" display-directive="if">
+          <n-card
+            v-if="hasSweepCharts"
+            id="toc-compare-scaling"
+            title="Concurrency Scaling"
+            :bordered="false"
+            class="section toc-anchor"
           >
-            <div class="charts-grid">
-              <chart-card
-                v-for="chart in sweepCharts.latency"
-                :key="chart.id"
-                :title="chart.title"
-                :spec="chart.spec"
-                :uid="`${baselineReport.path}-${candidateReport.path}-${chart.id}`"
-                :columns="specToTable(chart.spec).columns"
-                :rows="specToTable(chart.spec).rows"
-              />
-            </div>
-          </n-collapse-item>
+            <template #header-extra>
+              <n-tag size="small" :bordered="false">All runs</n-tag>
+            </template>
 
-          <n-collapse-item
-            v-if="sweepCharts.throughput.length"
-            id="toc-charts-sweep-tps"
-            name="charts_sweep_throughput"
-            title="Throughput"
-            class="toc-anchor"
-          >
-            <div class="charts-grid">
-              <chart-card
-                v-for="chart in sweepCharts.throughput"
-                :key="chart.id"
-                :title="chart.title"
-                :spec="chart.spec"
-                :uid="`${baselineReport.path}-${candidateReport.path}-${chart.id}`"
-                :columns="specToTable(chart.spec).columns"
-                :rows="specToTable(chart.spec).rows"
-              />
-            </div>
-          </n-collapse-item>
-        </n-collapse>
-      </n-card>
+            <n-collapse v-model:expanded-names="scalingExpanded">
+              <n-collapse-item
+                v-if="sweepCharts.latency.length"
+                id="toc-charts-sweep-lat"
+                name="charts_sweep_latency"
+                title="Latency"
+                class="toc-anchor"
+              >
+                <div class="charts-grid">
+                  <chart-card
+                    v-for="chart in sweepCharts.latency"
+                    :key="chart.id"
+                    :title="chart.title"
+                    :spec="chart.spec"
+                    :uid="`${baselineReport.path}-${candidateReport.path}-${chart.id}`"
+                    :columns="specToTable(chart.spec).columns"
+                    :rows="specToTable(chart.spec).rows"
+                  />
+                </div>
+              </n-collapse-item>
 
-      <!-- Run-Level: Unified Matched Run Selector (only when multi-run) -->
-      <n-card
-        v-if="isMultiRun"
-        id="toc-run-selector"
-        title="Run-Level Comparison"
-        :bordered="false"
-        class="section toc-anchor"
-      >
-        <template v-if="activePair" #header-extra>
-          <n-tag size="small" type="info" :bordered="false">
-            {{ runPairing.pairs.length }} matched run{{ runPairing.pairs.length > 1 ? 's' : '' }}
-          </n-tag>
-        </template>
+              <n-collapse-item
+                v-if="sweepCharts.throughput.length"
+                id="toc-charts-sweep-tps"
+                name="charts_sweep_throughput"
+                title="Throughput"
+                class="toc-anchor"
+              >
+                <div class="charts-grid">
+                  <chart-card
+                    v-for="chart in sweepCharts.throughput"
+                    :key="chart.id"
+                    :title="chart.title"
+                    :spec="chart.spec"
+                    :uid="`${baselineReport.path}-${candidateReport.path}-${chart.id}`"
+                    :columns="specToTable(chart.spec).columns"
+                    :rows="specToTable(chart.spec).rows"
+                  />
+                </div>
+              </n-collapse-item>
+            </n-collapse>
+          </n-card>
+        </n-tab-pane>
 
-        <n-empty
-          v-if="runPairing.noSharedMultiRuns"
-          description="No matching (Parallel, Request Rate) runs found between Baseline and Candidate. Compare their concurrency curves in Sweep Comparison above."
-          class="config-empty"
-        />
-        <n-flex v-else align="center" justify="space-between" :size="16" :wrap="true">
-          <n-flex align="center" :size="12" :wrap="true">
-            <span class="muted run-select-label">Matched Run</span>
-            <n-select
-              v-if="matchedRunOptions.length > 1"
-              v-model:value="selectedPairKey"
-              size="small"
-              :options="matchedRunOptions"
-              style="min-width: 240px; max-width: 360px"
+        <n-tab-pane name="runs" tab="Runs" display-directive="if">
+          <n-card :bordered="false" class="section">
+            <n-empty
+              v-if="runPairing.noSharedMultiRuns"
+              description="No matching (Parallel, Request Rate) runs found between Baseline and Candidate. Compare their scaling curves in the Overview tab."
+              class="config-empty"
             />
-            <n-tag v-else-if="activePair" size="small" type="info" :bordered="false">
-              {{ activePair.label }}
-            </n-tag>
-          </n-flex>
-          <span v-if="runPairing.unmatchedCount > 0" class="muted run-unmatched-note">
-            {{ runPairing.unmatchedCount }} unmatched run{{ runPairing.unmatchedCount > 1 ? 's' : '' }} omitted here (still shown in Sweep Comparison above).
-          </span>
-        </n-flex>
-      </n-card>
+            <n-flex v-else justify="space-between" align="center" :size="24" :wrap="true">
+              <n-flex align="center" :size="12" :wrap="true">
+                <n-radio-group
+                  v-if="matchedRunOptions.length > 1 && matchedRunOptions.length <= 4"
+                  v-model:value="selectedPairKey"
+                  size="small"
+                >
+                  <n-radio-button v-for="opt in matchedRunOptions" :key="opt.value" :value="opt.value">
+                    {{ opt.badge }}
+                  </n-radio-button>
+                </n-radio-group>
+                <n-select
+                  v-else-if="matchedRunOptions.length > 4"
+                  v-model:value="selectedPairKey"
+                  size="small"
+                  :options="matchedRunOptions"
+                  style="min-width: 240px; max-width: 360px"
+                />
+                <n-tag v-else-if="activePair" size="small" type="info" :bordered="false">
+                  {{ activePair.badge }}
+                </n-tag>
+                <span v-if="runPairing.unmatchedCount > 0" class="muted run-unmatched-note">
+                  {{ runPairing.unmatchedCount }} unmatched run{{ runPairing.unmatchedCount > 1 ? 's' : '' }} in Overview
+                </span>
+              </n-flex>
 
-      <!-- Run-Level: Key Metrics Delta -->
-      <n-card
-        v-if="activePair"
-        id="toc-compare-deltas"
-        title="Key Metrics Delta"
-        :bordered="false"
-        class="section toc-anchor"
-      >
-        <template #header-extra>
-          <n-flex align="center" :size="10">
-            <n-tag v-if="isMultiRun" size="small" :bordered="false">{{ activePair.badge }}</n-tag>
+              <n-flex v-if="baselineRun && candidateRun" align="center" :size="48" :wrap="true" class="run-stats">
+                <n-statistic label="Parallel">
+                  {{ baselineRun.parallel === -1 ? 'INF' : baselineRun.parallel }}
+                </n-statistic>
+                <n-statistic label="Baseline requests" :value="baselineRun.total_requests" />
+                <n-statistic label="Candidate requests" :value="candidateRun.total_requests" />
+                <n-statistic label="Request rate">
+                  {{ formatRateStat(baselineRun.rate) }}
+                </n-statistic>
+              </n-flex>
+            </n-flex>
+          </n-card>
+
+          <n-card
+            v-if="activePair"
+            id="toc-compare-deltas"
+            title="Key Metrics Delta"
+            :bordered="false"
+            class="section toc-anchor"
+          >
+            <template #header-extra>
+              <n-button size="small" quaternary type="info" @click="exportDeltasCsv">Download CSV</n-button>
+            </template>
+
+            <div v-if="alerts && alerts.sampleTier !== 'ok'" class="run-sample-alert">
+              <n-alert v-if="alerts.sampleTier === 'critical'" type="warning" :bordered="false">
+                Low sample count (min N = {{ alerts.minSamples }} &lt; 30). P90 / P95 / P99 tail percentiles are de-emphasized.
+              </n-alert>
+              <n-alert v-else-if="alerts.sampleTier === 'warn'" type="info" :bordered="false">
+                Moderate sample count (min N = {{ alerts.minSamples }} &lt; 100). P95 / P99 tail percentiles are de-emphasized.
+              </n-alert>
+            </div>
+
+            <n-collapse v-model:expanded-names="deltaExpanded">
+              <n-collapse-item id="toc-delta-core" name="delta_core" title="Core Performance" class="toc-anchor">
+                <n-data-table
+                  v-if="coreDeltas.length"
+                  size="small"
+                  :columns="deltaColumns"
+                  :data="coreDeltas"
+                  :row-key="(r: MetricDeltaRow) => r.key"
+                  :bordered="false"
+                  :scroll-x="780"
+                />
+                <n-empty v-else description="No comparable summary metrics found" />
+              </n-collapse-item>
+
+              <n-collapse-item
+                v-if="workloadDeltas.length || loadingEnrichment"
+                id="toc-delta-workload"
+                name="delta_workload"
+                title="Workload Throughput"
+                class="toc-anchor"
+              >
+                <div v-if="loadingEnrichment && !workloadDeltas.length" class="table-skeleton">
+                  <n-skeleton text :repeat="3" />
+                </div>
+                <n-data-table
+                  v-else-if="workloadDeltas.length"
+                  size="small"
+                  :columns="deltaColumns"
+                  :data="workloadDeltas"
+                  :row-key="(r: MetricDeltaRow) => r.key"
+                  :bordered="false"
+                  :scroll-x="780"
+                />
+              </n-collapse-item>
+
+              <n-collapse-item
+                v-if="inlineDeltas.length"
+                id="toc-delta-inline"
+                name="delta_inline"
+                title="Inline Accuracy"
+                class="toc-anchor"
+              >
+                <n-data-table
+                  size="small"
+                  :columns="deltaColumns"
+                  :data="inlineDeltas"
+                  :row-key="(r: MetricDeltaRow) => r.key"
+                  :bordered="false"
+                  :scroll-x="780"
+                />
+              </n-collapse-item>
+            </n-collapse>
+
+            <p class="muted delta-footnote">
+              Verdict is an informational directional indicator comparing Candidate against Baseline.
+            </p>
+          </n-card>
+
+          <n-card
+            v-if="activePair && percentileCharts.length"
+            id="toc-compare-percentiles"
+            title="Percentile Distributions"
+            :bordered="false"
+            class="section toc-anchor"
+          >
+            <div class="charts-grid">
+              <chart-card
+                v-for="chart in percentileCharts"
+                :key="chart.id"
+                :title="chart.title"
+                :spec="chart.spec"
+                :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
+                :columns="specToTable(chart.spec).columns"
+                :rows="specToTable(chart.spec).rows"
+              />
+            </div>
+          </n-card>
+        </n-tab-pane>
+      </n-tabs>
+
+      <!-- Single-run reports: direct vertical flow without extra tab chrome -->
+      <template v-else>
+        <n-card
+          v-if="activePair"
+          id="toc-compare-deltas"
+          title="Key Metrics Delta"
+          :bordered="false"
+          class="section toc-anchor"
+        >
+          <template #header-extra>
             <n-button size="small" quaternary type="info" @click="exportDeltasCsv">Download CSV</n-button>
-          </n-flex>
-        </template>
+          </template>
 
-        <div v-if="alerts && alerts.sampleTier !== 'ok'" class="run-sample-alert">
-          <n-alert v-if="alerts.sampleTier === 'critical'" type="warning" :bordered="false">
-            Low sample count (min N = {{ alerts.minSamples }} &lt; 30). P90 / P95 / P99 tail percentiles are de-emphasized.
-          </n-alert>
-          <n-alert v-else-if="alerts.sampleTier === 'warn'" type="info" :bordered="false">
-            Moderate sample count (min N = {{ alerts.minSamples }} &lt; 100). P95 / P99 tail percentiles are de-emphasized.
-          </n-alert>
-        </div>
+          <div v-if="alerts && alerts.sampleTier !== 'ok'" class="run-sample-alert">
+            <n-alert v-if="alerts.sampleTier === 'critical'" type="warning" :bordered="false">
+              Low sample count (min N = {{ alerts.minSamples }} &lt; 30). P90 / P95 / P99 tail percentiles are de-emphasized.
+            </n-alert>
+            <n-alert v-else-if="alerts.sampleTier === 'warn'" type="info" :bordered="false">
+              Moderate sample count (min N = {{ alerts.minSamples }} &lt; 100). P95 / P99 tail percentiles are de-emphasized.
+            </n-alert>
+          </div>
 
-        <n-collapse v-model:expanded-names="deltaExpanded">
-          <n-collapse-item id="toc-delta-core" name="delta_core" title="Core Performance" class="toc-anchor">
-            <n-data-table
-              v-if="coreDeltas.length"
-              size="small"
-              :columns="deltaColumns"
-              :data="coreDeltas"
-              :row-key="(r: MetricDeltaRow) => r.key"
-              :bordered="false"
-              :scroll-x="780"
+          <n-collapse v-model:expanded-names="deltaExpanded">
+            <n-collapse-item id="toc-delta-core" name="delta_core" title="Core Performance" class="toc-anchor">
+              <n-data-table
+                v-if="coreDeltas.length"
+                size="small"
+                :columns="deltaColumns"
+                :data="coreDeltas"
+                :row-key="(r: MetricDeltaRow) => r.key"
+                :bordered="false"
+                :scroll-x="780"
+              />
+              <n-empty v-else description="No comparable summary metrics found" />
+            </n-collapse-item>
+
+            <n-collapse-item
+              v-if="workloadDeltas.length || loadingEnrichment"
+              id="toc-delta-workload"
+              name="delta_workload"
+              title="Workload Throughput"
+              class="toc-anchor"
+            >
+              <div v-if="loadingEnrichment && !workloadDeltas.length" class="table-skeleton">
+                <n-skeleton text :repeat="3" />
+              </div>
+              <n-data-table
+                v-else-if="workloadDeltas.length"
+                size="small"
+                :columns="deltaColumns"
+                :data="workloadDeltas"
+                :row-key="(r: MetricDeltaRow) => r.key"
+                :bordered="false"
+                :scroll-x="780"
+              />
+            </n-collapse-item>
+
+            <n-collapse-item
+              v-if="inlineDeltas.length"
+              id="toc-delta-inline"
+              name="delta_inline"
+              title="Inline Accuracy"
+              class="toc-anchor"
+            >
+              <n-data-table
+                size="small"
+                :columns="deltaColumns"
+                :data="inlineDeltas"
+                :row-key="(r: MetricDeltaRow) => r.key"
+                :bordered="false"
+                :scroll-x="780"
+              />
+            </n-collapse-item>
+          </n-collapse>
+
+          <p class="muted delta-footnote">
+            Verdict is an informational directional indicator comparing Candidate against Baseline.
+          </p>
+        </n-card>
+
+        <n-card
+          v-if="activePair && percentileCharts.length"
+          id="toc-compare-percentiles"
+          title="Percentile Distributions"
+          :bordered="false"
+          class="section toc-anchor"
+        >
+          <div class="charts-grid">
+            <chart-card
+              v-for="chart in percentileCharts"
+              :key="chart.id"
+              :title="chart.title"
+              :spec="chart.spec"
+              :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
+              :columns="specToTable(chart.spec).columns"
+              :rows="specToTable(chart.spec).rows"
             />
-            <n-empty v-else description="No comparable summary metrics found" />
-          </n-collapse-item>
-
-          <n-collapse-item
-            v-if="workloadDeltas.length || loadingEnrichment"
-            id="toc-delta-workload"
-            name="delta_workload"
-            title="Workload Throughput"
-            class="toc-anchor"
-          >
-            <div v-if="loadingEnrichment && !workloadDeltas.length" class="table-skeleton">
-              <n-skeleton text :repeat="3" />
-            </div>
-            <n-data-table
-              v-else-if="workloadDeltas.length"
-              size="small"
-              :columns="deltaColumns"
-              :data="workloadDeltas"
-              :row-key="(r: MetricDeltaRow) => r.key"
-              :bordered="false"
-              :scroll-x="780"
-            />
-          </n-collapse-item>
-
-          <n-collapse-item
-            v-if="inlineDeltas.length"
-            id="toc-delta-inline"
-            name="delta_inline"
-            title="Inline Accuracy"
-            class="toc-anchor"
-          >
-            <n-data-table
-              size="small"
-              :columns="deltaColumns"
-              :data="inlineDeltas"
-              :row-key="(r: MetricDeltaRow) => r.key"
-              :bordered="false"
-              :scroll-x="780"
-            />
-          </n-collapse-item>
-        </n-collapse>
-
-        <p class="muted delta-footnote">
-          Verdict is an informational directional indicator comparing Candidate against Baseline.
-        </p>
-      </n-card>
-
-      <!-- Run-Level: Percentile Distributions -->
-      <n-card
-        v-if="activePair && percentileCharts.length"
-        id="toc-compare-percentiles"
-        title="Percentile Distributions"
-        :bordered="false"
-        class="section toc-anchor"
-      >
-        <template v-if="isMultiRun" #header-extra>
-          <n-tag size="small" :bordered="false">{{ activePair.badge }}</n-tag>
-        </template>
-
-        <div class="charts-grid">
-          <chart-card
-            v-for="chart in percentileCharts"
-            :key="chart.id"
-            :title="chart.title"
-            :spec="chart.spec"
-            :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
-            :columns="specToTable(chart.spec).columns"
-            :rows="specToTable(chart.spec).rows"
-          />
-        </div>
-      </n-card>
+          </div>
+        </n-card>
+      </template>
 
       <floating-toc :sections="tocSections" />
     </div>
@@ -979,6 +1090,10 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-family: v-mono, ui-monospace, Consolas, monospace;
   overflow-wrap: anywhere;
+}
+
+.run-stats :deep(.n-statistic__value) {
+  font-variant-numeric: tabular-nums;
 }
 
 .run-unmatched-note {
