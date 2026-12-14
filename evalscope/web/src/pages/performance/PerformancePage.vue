@@ -48,8 +48,8 @@ const filtered = computed(() => {
   )
 })
 const totalRequests = computed(() => runs.value.reduce((n, r) => n + r.total_requests, 0))
-function open(run: PerfRunSummary) {
-  router.push({ path: '/perf-report', query: { path: run.path, root_path: rootPath.value } })
+function reportHref(run: PerfRunSummary): string {
+  return router.resolve({ path: '/perf-report', query: { path: run.path, root_path: rootPath.value } }).href
 }
 const columns: DataTableColumns<PerfRunSummary> = [
   { type: 'selection' },
@@ -58,11 +58,12 @@ const columns: DataTableColumns<PerfRunSummary> = [
     key: 'model',
     minWidth: 270,
     align: 'center',
+    cellProps: () => ({ class: 'report-link-cell' }),
     render: (row) => (
-      <NFlex vertical align="center" size={4}>
-        <span class="model-name">{row.alias || row.model || row.dataset}</span>
+      <a href={reportHref(row)} target="_blank" rel="noopener" class="report-cell-link">
+        <span class="model-name report-link-title">{row.alias || row.model || row.dataset}</span>
         <span class="table-caption">{row.path}</span>
-      </NFlex>
+      </a>
     ),
   },
   { title: 'Dataset', key: 'dataset', minWidth: 160, align: 'center', ellipsis: { tooltip: true } },
@@ -134,20 +135,6 @@ const columns: DataTableColumns<PerfRunSummary> = [
     },
   },
 ]
-// Whole-row click opens the report; clicks on the selection checkbox (and on
-// interactive children like buttons/links) must not trigger navigation.
-const rowProps = (row: PerfRunSummary) => ({
-  style: 'cursor: pointer;',
-  onClick: (event: MouseEvent) => {
-    const target = event.target as HTMLElement
-    if (target.closest('.n-checkbox, button, a')) return
-    // A click that ends a drag-selection must not navigate: the user is
-    // copying cell text, not opening the report.
-    const selection = window.getSelection()
-    if (selection && !selection.isCollapsed) return
-    open(row)
-  },
-})
 async function load() {
   controller?.abort()
   const current = new AbortController()
@@ -244,7 +231,7 @@ onBeforeUnmount(() => controller?.abort())
     <n-alert v-if="error" type="error" title="Failed to load reports">{{ error }} <n-button size="small" @click="load">Retry</n-button></n-alert>
     <n-card title="Performance reports" :bordered="false">
       <div class="toolbar section"><n-input v-model:value="search" clearable placeholder="Search model or dataset…" style="max-width: 420px" /><n-space class="toolbar-actions"><n-tooltip :disabled="checked.length === 2" trigger="hover"><template #trigger><span style="display: inline-block"><n-button type="info" secondary :disabled="checked.length !== 2" @click="compareSelected"><template #icon><n-icon :component="GitCompareOutline" /></template>Compare {{ checked.length === 2 ? '(2)' : '' }}</n-button></span></template>Select exactly 2 reports to compare</n-tooltip><n-button type="error" secondary :disabled="!checked.length" @click="remove">Delete {{ checked.length || '' }}</n-button></n-space></div>
-      <n-data-table v-model:checked-row-keys="checked" :row-key="(r: PerfRunSummary) => r.path" :columns="columns" :data="filtered" :loading="loading" :bordered="false" :pagination="{pageSize: 20}" :row-props="rowProps"><template #empty><n-empty description="No performance reports in this directory, or none match the search." /></template></n-data-table>
+      <n-data-table v-model:checked-row-keys="checked" :row-key="(r: PerfRunSummary) => r.path" :columns="columns" :data="filtered" :loading="loading" :bordered="false" :pagination="{pageSize: 20}"><template #empty><n-empty description="No performance reports in this directory, or none match the search." /></template></n-data-table>
     </n-card>
   </n-flex>
 </template>
@@ -261,4 +248,29 @@ p { margin: 6px 0; }
 
 .scan-group { flex: 1; min-width: 280px; }
 .stats-row :deep(.n-statistic__value) { font-variant-numeric: tabular-nums; }
+:deep(.report-link-cell) {
+  padding: 0 !important;
+}
+:deep(.report-cell-link) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  color: inherit;
+  cursor: pointer;
+}
+:deep(.report-link-title) {
+  transition: color 0.15s ease;
+}
+:deep(.report-cell-link:hover .report-link-title) {
+  color: #2080f0;
+  text-decoration: underline;
+}
+:global(.dark) :deep(.report-cell-link:hover .report-link-title) {
+  color: #70c0e8;
+}
 </style>
