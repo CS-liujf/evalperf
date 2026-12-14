@@ -34,7 +34,7 @@ export const TPOT_SCALING_GUIDE_MD = `
 | **\`TPOT\`**（默认展示） | \`(Latency - TTFT) / (Completion Tokens - 1)\` | 后端模型每生成一个输出 token 的**平均真实解码耗时** |
 | **\`Median ITL\`**（图例可开启） | 客户端相邻两个 SSE chunk 到达时间间隔的中位数 | 客户端实际感知到的**流式输出节奏** |
 
-- 含工具调用数据时，会按首输出类型拆分为 \`Text / Reasoning first\` 与 \`Tool-call first\` 两种颜色；
+- 当存在以 \`tool_call\` 作为首个输出 chunk 的请求（即 \`first_output_type = tool_call\`）时，才会按首输出类型拆分为 \`Text / Reasoning first\` 与 \`Tool-call first\` 两种颜色；若每轮都先输出思考或文本（如开启 thinking 时顺序为 \`reasoning → tool_calls\`），则所有点均属于 \`Text / Reasoning first\`，合并显示为单一的 \`TPOT\`；
 - 并发压测（\`Parallel > 1\`）时，Tooltip 会额外显示 \`In-flight at start\`，便于判断高 TPOT 是否由当时并发请求数升高引起。
 
 ---
