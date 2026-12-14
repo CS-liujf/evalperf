@@ -34,6 +34,7 @@ import type {
 import { buildQueryKey, useCachedQuery } from '../../api/useCachedQuery'
 import ChartCard from '../../charts/ChartCard.vue'
 import DataGrid from '../../components/DataGrid.vue'
+import FloatingToc, { type TocSection, type TocSubItem } from '../../components/FloatingToc.vue'
 import RequestConversation from '../../components/RequestConversation.vue'
 import {
   TURN_PROFILE_GUIDE_MD,
@@ -65,6 +66,7 @@ const status = ref('all')
 const page = ref(1)
 const pageSize = ref(50)
 const selectedTraceId = ref<string | null>(null)
+const summaryExpanded = ref<string[]>(['summary_table'])
 const runMetricsExpanded = ref<string[]>([
   'workload_throughput',
   'run_timeline',
@@ -72,6 +74,15 @@ const runMetricsExpanded = ref<string[]>([
   'percentile_charts',
   'percentile_table',
 ])
+const requestsExpanded = ref<string[]>(['request_charts', 'requests_table'])
+const tracesCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
+const inlineAccuracyCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
+
+function ensureExpanded(list: typeof runMetricsExpanded, name: string): void {
+  if (!list.value.includes(name)) {
+    list.value = [...list.value, name]
+  }
+}
 let detailController: AbortController | undefined
 const run = computed(() => runs.value.find((r) => r.dir_name === selected.value))
 
@@ -87,6 +98,7 @@ watch(selected, () => {
     'percentile_charts',
     'percentile_table',
   ]
+  requestsExpanded.value = ['request_charts', 'requests_table']
 })
 watch(selectedTraceId, () => {
   page.value = 1
@@ -324,6 +336,178 @@ const requestCharts = computed(() =>
 )
 const percentileCharts = computed(() => describePercentileCharts(percentileRows.value, inputOnly.value))
 const sweepCharts = computed(() => describeSweepCharts(detail.value?.summary_rows ?? [], inputOnly.value))
+
+const activeTraceIdentity = computed(() =>
+  selectedTraceId.value ? (traceIdentityMap.value.get(selectedTraceId.value) ?? null) : null,
+)
+const inlineScopedCounts = computed(() => {
+  const report = inlineAccuracy.value
+  if (!report) return { turns: 0, excluded: 0 }
+  const target = activeTraceIdentity.value
+  const allTurns = report.per_turn ?? []
+  const allExcluded = report.excluded_turns ?? []
+  if (!target) return { turns: allTurns.length, excluded: allExcluded.length }
+  const exactTurns = allTurns.filter(
+    (row) => row.conversation_id === target.conversationId && (row.repeat ?? 1) === target.repeat,
+  )
+  const turns = exactTurns.length
+    ? exactTurns.length
+    : allTurns.filter((row) => row.conversation_id === target.conversationId).length
+  const exactExcluded = allExcluded.filter(
+    (item) => item.conversation_id === target.conversationId && (item.repeat ?? 1) === target.repeat,
+  )
+  const excluded = exactExcluded.length
+    ? exactExcluded.length
+    : allExcluded.filter((item) => item.conversation_id === target.conversationId).length
+  return { turns, excluded }
+})
+
+const tocSections = computed<TocSection[]>(() => {
+  if (!detail.value) return []
+  const sections: TocSection[] = [{ id: 'toc-report-header', label: 'Report Overview' }]
+
+  if (tab.value === 'overview') {
+    const summaryChildren: TocSubItem[] = [
+      {
+        id: 'toc-summary-table',
+        label: 'Table',
+        ensureExpanded: () => ensureExpanded(summaryExpanded, 'summary_table'),
+      },
+    ]
+    if (detail.value.num_runs > 1) {
+      summaryChildren.push({
+        id: 'toc-summary-charts',
+        label: 'Charts',
+        ensureExpanded: () => ensureExpanded(summaryExpanded, 'summary_charts'),
+      })
+    }
+    sections.push({ id: 'toc-summary', label: 'Summary', children: summaryChildren })
+    return sections
+  }
+
+  sections.push({ id: 'toc-run-selector', label: 'Run Selector' })
+  if (!run.value) return sections
+
+  const runMetricChildren: TocSubItem[] = []
+  if (workloadThroughput.value.length) {
+    runMetricChildren.push({
+      id: 'toc-rm-workload',
+      label: 'Workload Throughput',
+      ensureExpanded: () => ensureExpanded(runMetricsExpanded, 'workload_throughput'),
+    })
+  }
+  if (runTimelineSpec.value) {
+    runMetricChildren.push({
+      id: 'toc-rm-timeline',
+      label: 'Timeline',
+      ensureExpanded: () => ensureExpanded(runMetricsExpanded, 'run_timeline'),
+    })
+  }
+  if (runTurnProfileCharts.value.length) {
+    runMetricChildren.push({
+      id: 'toc-rm-turn-profile',
+      label: 'Turn Profile',
+      ensureExpanded: () => ensureExpanded(runMetricsExpanded, 'turn_profile'),
+    })
+  }
+  if (percentileRows.value.length) {
+    runMetricChildren.push({
+      id: 'toc-rm-pct-charts',
+      label: 'Percentiles · Charts',
+      ensureExpanded: () => ensureExpanded(runMetricsExpanded, 'percentile_charts'),
+    })
+    runMetricChildren.push({
+      id: 'toc-rm-pct-table',
+      label: 'Percentiles · Table',
+      ensureExpanded: () => ensureExpanded(runMetricsExpanded, 'percentile_table'),
+    })
+  }
+  if (runMetricChildren.length) {
+    sections.push({ id: 'toc-run-metrics', label: 'Run Metrics', children: runMetricChildren })
+  }
+
+  if (hasMultipleTraces.value) {
+    const traceChildren: TocSubItem[] = []
+    if (metrics.value?.trace_summary?.length) {
+      traceChildren.push({
+        id: 'toc-tr-summary',
+        label: 'Trace-Level Distribution',
+        ensureExpanded: () => tracesCardRef.value?.expandSection('trace_summary'),
+      })
+    }
+    traceChildren.push({
+      id: 'toc-tr-timeline',
+      label: effectiveParallel.value > 1 ? 'Worker Execution Timeline' : 'Trace Timeline',
+      ensureExpanded: () => tracesCardRef.value?.expandSection('trace_timeline'),
+    })
+    traceChildren.push({
+      id: 'toc-tr-table',
+      label: 'Per-Trace Summary',
+      ensureExpanded: () => tracesCardRef.value?.expandSection('trace_table'),
+    })
+    sections.push({
+      id: 'toc-traces',
+      label: 'Traces',
+      badge: `${traces.value.length}`,
+      children: traceChildren,
+    })
+  }
+
+  if (run.value.has_inline_accuracy) {
+    const showPerTrace = hasMultipleTraces.value && !selectedTraceId.value
+    const iaChildren: TocSubItem[] = []
+    if (inlineAccuracy.value && !showPerTrace) {
+      if (inlineScopedCounts.value.turns > 0) {
+        iaChildren.push({
+          id: 'toc-ia-chart',
+          label: 'Per-turn Score',
+          ensureExpanded: () => inlineAccuracyCardRef.value?.expandSection('inline_chart'),
+        })
+      }
+      iaChildren.push({
+        id: 'toc-ia-turns',
+        label: 'Turn Verification Details',
+        ensureExpanded: () => inlineAccuracyCardRef.value?.expandSection('inline_turns'),
+      })
+      if (inlineScopedCounts.value.excluded > 0) {
+        iaChildren.push({
+          id: 'toc-ia-excluded',
+          label: `Excluded Turns (${inlineScopedCounts.value.excluded})`,
+          ensureExpanded: () => inlineAccuracyCardRef.value?.expandSection('inline_excluded'),
+        })
+      }
+    }
+    sections.push({
+      id: 'toc-inline-accuracy',
+      label: 'Inline Accuracy',
+      children: iaChildren.length ? iaChildren : undefined,
+    })
+  }
+
+  const reqChildren: TocSubItem[] = []
+  if (run.value.has_requests) {
+    if (requestCharts.value.length) {
+      reqChildren.push({
+        id: 'toc-req-charts',
+        label: 'Charts',
+        ensureExpanded: () => ensureExpanded(requestsExpanded, 'request_charts'),
+      })
+    }
+    reqChildren.push({
+      id: 'toc-req-table',
+      label: 'Table',
+      ensureExpanded: () => ensureExpanded(requestsExpanded, 'requests_table'),
+    })
+  }
+  sections.push({
+    id: 'toc-requests',
+    label: 'Requests',
+    badge: selectedTraceId.value ? 'Filtered' : undefined,
+    children: reqChildren.length ? reqChildren : undefined,
+  })
+
+  return sections
+})
 async function load() {
   detailController?.abort()
   requestsQuery.reset()
@@ -350,6 +534,7 @@ async function load() {
     detail.value = d
     runs.value = r.runs
     tab.value = d.num_runs > 1 ? 'overview' : 'runs'
+    summaryExpanded.value = d.num_runs > 1 ? ['summary_table', 'summary_charts'] : ['summary_table']
     selected.value = r.runs[0]?.dir_name || ''
   } catch (e) {
     if (!current.signal.aborted) error.value = e instanceof Error ? e.message : String(e)
@@ -387,7 +572,7 @@ onBeforeUnmount(() => {
   <n-alert v-if="error" type="error" title="Failed to load report">{{ error }} <n-button @click="load">Retry</n-button></n-alert>
   <n-spin :show="loading">
     <div v-if="detail">
-      <n-card :bordered="false" class="section report-header-card">
+      <n-card id="toc-report-header" :bordered="false" class="section report-header-card toc-anchor">
         <div class="page-heading">
           <div>
             <h1>{{ detail?.alias || detail?.model || 'Performance report' }}</h1>
@@ -410,15 +595,15 @@ onBeforeUnmount(() => {
       </n-card>
       <n-tabs v-model:value="tab" type="line" animated>
         <n-tab-pane name="overview" tab="Overview" display-directive="if">
-          <n-card title="Summary" :bordered="false" class="section">
+          <n-card id="toc-summary" title="Summary" :bordered="false" class="section toc-anchor">
             <template #header-extra>
               <n-button size="small" quaternary type="info" @click="exportSummary">Download CSV</n-button>
             </template>
-            <n-collapse :default-expanded-names="detail.num_runs > 1 ? ['summary_table', 'summary_charts'] : ['summary_table']">
-              <n-collapse-item name="summary_table" title="Table">
+            <n-collapse v-model:expanded-names="summaryExpanded">
+              <n-collapse-item id="toc-summary-table" name="summary_table" title="Table" class="toc-anchor">
                 <data-grid :exportable="false" ref="summaryTable" name="summary" :columns="summaryColumns" :rows="summaryRows" />
               </n-collapse-item>
-              <n-collapse-item v-if="detail.num_runs > 1" name="summary_charts" title="Charts">
+              <n-collapse-item v-if="detail.num_runs > 1" id="toc-summary-charts" name="summary_charts" title="Charts" class="toc-anchor">
                 <div class="charts-grid">
                   <chart-card
                     v-for="chart in sweepCharts"
@@ -435,7 +620,7 @@ onBeforeUnmount(() => {
           </n-card>
         </n-tab-pane>
         <n-tab-pane name="runs" tab="Runs" display-directive="if">
-          <n-card :bordered="false" class="section">
+          <n-card id="toc-run-selector" :bordered="false" class="section toc-anchor">
             <n-flex justify="space-between" align="center" :size="32" :wrap="true"><n-select v-model:value="selected"
                 :options="runs.map(r => ({ label: r.name, value: r.dir_name }))"
                 style="min-width: 220px; max-width: 440px" /><n-flex v-if="run" align="center" :size="100" :wrap="true"
@@ -447,12 +632,19 @@ onBeforeUnmount(() => {
           <template v-if="run">
             <n-card
               v-if="workloadThroughput.length || runTimelineSpec || runTurnProfileCharts.length || percentileRows.length"
+              id="toc-run-metrics"
               title="Run Metrics"
               :bordered="false"
-              class="section"
+              class="section toc-anchor"
             >
               <n-collapse v-model:expanded-names="runMetricsExpanded">
-                <n-collapse-item v-if="workloadThroughput.length" name="workload_throughput" title="Workload Throughput">
+                <n-collapse-item
+                  v-if="workloadThroughput.length"
+                  id="toc-rm-workload"
+                  name="workload_throughput"
+                  title="Workload Throughput"
+                  class="toc-anchor"
+                >
                   <div v-if="loadingMetrics" class="table-skeleton">
                     <n-skeleton text :repeat="4" />
                   </div>
@@ -465,7 +657,7 @@ onBeforeUnmount(() => {
                     :bordered="false"
                   />
                 </n-collapse-item>
-                <n-collapse-item v-if="runTimelineSpec" name="run_timeline" title="Timeline">
+                <n-collapse-item v-if="runTimelineSpec" id="toc-rm-timeline" name="run_timeline" title="Timeline" class="toc-anchor">
                   <chart-card
                     :title="runTimelineTitle"
                     :spec="runTimelineSpec"
@@ -478,7 +670,7 @@ onBeforeUnmount(() => {
                     @retry="metricsQuery.refresh()"
                   />
                 </n-collapse-item>
-                <n-collapse-item v-if="runTurnProfileCharts.length" name="turn_profile" title="Turn Profile">
+                <n-collapse-item v-if="runTurnProfileCharts.length" id="toc-rm-turn-profile" name="turn_profile" title="Turn Profile" class="toc-anchor">
                   <div class="charts-grid">
                     <chart-card
                       v-for="chart in runTurnProfileCharts"
@@ -495,17 +687,18 @@ onBeforeUnmount(() => {
                     />
                   </div>
                 </n-collapse-item>
-                <n-collapse-item v-if="percentileRows.length" name="percentile_charts" title="Percentiles · Charts">
+                <n-collapse-item v-if="percentileRows.length" id="toc-rm-pct-charts" name="percentile_charts" title="Percentiles · Charts" class="toc-anchor">
                   <div class="charts-grid"><chart-card v-for="chart in percentileCharts" :key="chart.id" :title="chart.title"
                       :spec="chart.spec" :columns="percentileColumns" :rows="percentileRows" /></div>
                 </n-collapse-item>
-                <n-collapse-item v-if="percentileRows.length" name="percentile_table" title="Percentiles · Table">
+                <n-collapse-item v-if="percentileRows.length" id="toc-rm-pct-table" name="percentile_table" title="Percentiles · Table" class="toc-anchor">
                   <data-grid name="percentiles" :columns="percentileColumns" :rows="percentileRows" />
                 </n-collapse-item>
               </n-collapse>
             </n-card>
             <traces-overview-card
               v-if="hasMultipleTraces"
+              ref="tracesCardRef"
               class="section"
               :traces="traces"
               :parallel="effectiveParallel"
@@ -516,6 +709,7 @@ onBeforeUnmount(() => {
             />
             <inline-accuracy-card
               v-if="run.has_inline_accuracy"
+              ref="inlineAccuracyCardRef"
               class="section"
               :root="root"
               :path="path"
@@ -528,7 +722,7 @@ onBeforeUnmount(() => {
               @retry="inlineAccuracyQuery.refresh()"
               @update:selected-trace-id="selectedTraceId = $event"
             />
-            <n-card title="Requests" :bordered="false">
+            <n-card id="toc-requests" title="Requests" :bordered="false" class="toc-anchor">
               <template v-if="hasMultipleTraces" #header-extra>
                 <n-select
                   :value="traceSelectValue"
@@ -540,15 +734,15 @@ onBeforeUnmount(() => {
                 />
               </template>
               <template v-if="run.has_requests">
-                <n-collapse :default-expanded-names="['request_charts', 'requests_table']">
-                  <n-collapse-item v-if="requestCharts.length" name="request_charts" title="Charts">
+                <n-collapse v-model:expanded-names="requestsExpanded">
+                  <n-collapse-item v-if="requestCharts.length" id="toc-req-charts" name="request_charts" title="Charts" class="toc-anchor">
                     <div class="charts-grid"><chart-card v-for="chart in requestCharts" :key="`${selectedTraceId ?? 'all'}-${chart.id}`" :title="chart.title"
                         :class="{ 'wide-chart': chart.wide }" :spec="chart.spec" :note="chart.note" :uid="`${selectedTraceId ?? 'all'}-${chart.id}`"
                         :loading="loadingMetrics" :error="metricsError" :columns="requestColumns" :rows="requestRows"
                         :help-markdown="chart.helpMarkdown"
                         @retry="metricsQuery.refresh()" /></div>
                   </n-collapse-item>
-                  <n-collapse-item name="requests_table" title="Table">
+                  <n-collapse-item id="toc-req-table" name="requests_table" title="Table" class="toc-anchor">
                     <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="section"><n-select :value="status" @update:value="changeStatus" style="width:180px"
                         :options="[{ label: 'All requests', value: 'all' }, { label: 'Success', value: 'success' }, { label: 'Failed', value: 'failed' }]" /><span
                         class="muted">{{ requests?.total || 0 }} matching requests · {{ selectedTraceId ? 'Filtered to selected trace' : 'Charts show the complete run' }}</span><n-button size="small"
@@ -568,11 +762,16 @@ onBeforeUnmount(() => {
           </template><n-empty v-else description="No run is available" />
         </n-tab-pane>
       </n-tabs>
+      <floating-toc :sections="tocSections" />
     </div>
     <div v-else class="loading-placeholder" />
   </n-spin>
 </template>
 <style scoped>
+.toc-anchor {
+  scroll-margin-top: 16px;
+}
+
 .page-heading {
   display: flex;
   align-items: center;

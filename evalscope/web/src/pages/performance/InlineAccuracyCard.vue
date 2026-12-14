@@ -829,6 +829,14 @@ function handleTurnBarClick({ dataIndex }: { dataIndex: number }): void {
   })
 }
 
+function expandSection(name: string): void {
+  if (!inlineExpanded.value.includes(name)) {
+    inlineExpanded.value = [...inlineExpanded.value, name]
+  }
+}
+
+defineExpose({ expandSection })
+
 function formatPct(value: number | null | undefined, digits = 2): string {
   return value == null ? '—' : `${(value * 100).toFixed(digits)}%`
 }
@@ -905,7 +913,7 @@ function exportCsv() {
 </script>
 
 <template>
-  <n-card title="Inline Accuracy" :bordered="false" class="inline-accuracy-card">
+  <n-card id="toc-inline-accuracy" title="Inline Accuracy" :bordered="false" class="inline-accuracy-card toc-anchor">
     <template v-if="(hasSemantic && !showPerTraceView) || hasMultipleTraces" #header-extra>
       <div class="header-controls">
         <n-select
@@ -1002,7 +1010,7 @@ function exportCsv() {
         </template>
 
         <n-collapse v-else v-model:expanded-names="inlineExpanded">
-          <n-collapse-item v-if="chartSpec" name="inline_chart" title="Per-turn Score">
+          <n-collapse-item v-if="chartSpec" id="toc-ia-chart" name="inline_chart" title="Per-turn Score" class="toc-anchor">
             <p class="muted chart-click-hint">
               Click any bar to filter Turn Verification Details to that turn; click again to show all.
             </p>
@@ -1018,7 +1026,7 @@ function exportCsv() {
             />
           </n-collapse-item>
 
-          <n-collapse-item name="inline_turns" title="Turn Verification Details">
+          <n-collapse-item id="toc-ia-turns" name="inline_turns" title="Turn Verification Details" class="toc-anchor">
             <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="toolbar">
               <n-flex align="center" :size="10" :wrap="true">
                 <n-select
@@ -1079,8 +1087,10 @@ function exportCsv() {
 
           <n-collapse-item
             v-if="excludedRows.length"
+            id="toc-ia-excluded"
             name="inline_excluded"
             :title="`Excluded Turns (${excludedRows.length})`"
+            class="toc-anchor"
           >
             <data-grid name="inline_accuracy_excluded" :columns="excludedColumns" :rows="excludedRows" />
           </n-collapse-item>
@@ -1091,6 +1101,9 @@ function exportCsv() {
 </template>
 
 <style scoped>
+.toc-anchor {
+  scroll-margin-top: 16px;
+}
 .block {
   margin-bottom: 12px;
 }

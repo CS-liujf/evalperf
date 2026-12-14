@@ -337,15 +337,32 @@ const traceRowProps = (row: PerfTraceItem) => ({
   onClick: () => toggleTrace(row.trace_id),
 })
 
-const defaultExpanded = computed(() => [
+const tracesExpanded = ref<string[]>([
   ...(props.traceSummary?.length ? ['trace_summary'] : []),
   'trace_timeline',
   'trace_table',
 ])
+
+watch(
+  () => Boolean(props.traceSummary?.length),
+  (hasSummary) => {
+    if (hasSummary && !tracesExpanded.value.includes('trace_summary')) {
+      tracesExpanded.value = ['trace_summary', ...tracesExpanded.value]
+    }
+  },
+)
+
+function expandSection(name: string): void {
+  if (!tracesExpanded.value.includes(name)) {
+    tracesExpanded.value = [...tracesExpanded.value, name]
+  }
+}
+
+defineExpose({ expandSection })
 </script>
 
 <template>
-  <n-card title="Traces" :bordered="false">
+  <n-card id="toc-traces" title="Traces" :bordered="false" class="toc-anchor">
     <template #header-extra>
       <n-flex align="center" :size="8" :wrap="true">
         <n-tag size="small" :bordered="false">{{ traces.length }} traces</n-tag>
@@ -362,8 +379,14 @@ const defaultExpanded = computed(() => [
       </n-flex>
     </template>
 
-    <n-collapse :default-expanded-names="defaultExpanded">
-      <n-collapse-item v-if="traceSummary?.length" name="trace_summary" title="Trace-Level Distribution">
+    <n-collapse v-model:expanded-names="tracesExpanded">
+      <n-collapse-item
+        v-if="traceSummary?.length"
+        id="toc-tr-summary"
+        name="trace_summary"
+        title="Trace-Level Distribution"
+        class="toc-anchor"
+      >
         <n-data-table
           size="small"
           :columns="traceSummaryColumns"
@@ -373,7 +396,12 @@ const defaultExpanded = computed(() => [
         />
       </n-collapse-item>
 
-      <n-collapse-item name="trace_timeline" :title="isConcurrent ? 'Worker Execution Timeline' : 'Trace Timeline'">
+      <n-collapse-item
+        id="toc-tr-timeline"
+        name="trace_timeline"
+        :title="isConcurrent ? 'Worker Execution Timeline' : 'Trace Timeline'"
+        class="toc-anchor"
+      >
         <p class="muted timeline-hint">
           Click any trace bar to drill down into Inline Accuracy and Requests below.
         </p>
@@ -434,7 +462,7 @@ const defaultExpanded = computed(() => [
         </div>
       </n-collapse-item>
 
-      <n-collapse-item name="trace_table" title="Per-Trace Summary">
+      <n-collapse-item id="toc-tr-table" name="trace_table" title="Per-Trace Summary" class="toc-anchor">
         <n-data-table
           size="small"
           :columns="traceTableColumns"
@@ -452,6 +480,9 @@ const defaultExpanded = computed(() => [
 </template>
 
 <style scoped>
+.toc-anchor {
+  scroll-margin-top: 16px;
+}
 .timeline-hint {
   margin: 0 0 10px;
 }
