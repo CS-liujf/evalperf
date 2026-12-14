@@ -51,6 +51,7 @@ const WARN_SAMPLE_THRESHOLD = 100
 const SKIP_SUMMARY_KEYS = new Set(['concurrency', 'request_rate'])
 
 const CONFIG_LABELS: Record<string, string> = {
+  dataset_path: 'Dataset Path',
   parallel: 'Parallel',
   number: 'Number',
   rate: 'Request Rate',

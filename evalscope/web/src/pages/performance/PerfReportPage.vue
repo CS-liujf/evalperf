@@ -189,6 +189,7 @@ const HEADER_BASIC_KEYS = new Set([
 ])
 const HEADER_CONFIG_KEYS = new Set(['api', 'dataset'])
 const CONFIG_LABELS: Record<string, string> = {
+  dataset_path: 'Dataset Path',
   parallel: 'Parallel',
   number: 'Number',
   rate: 'Request Rate',
@@ -200,13 +201,15 @@ const CONFIG_LABELS: Record<string, string> = {
 const identity = computed(() => resolveProvider(detail.value ?? {}))
 const endpoint = computed(() => readEndpoint(detail.value?.basic_info))
 // Merge basic_info and configuration into one deduplicated Overview card.
+// Keep Dataset Path separate so it renders on its own full-width bottom row without distorting column widths.
+const overviewDatasetPath = computed(() => detail.value?.configuration?.dataset_path?.trim() || '')
 const overviewBasicInfo = computed<Array<[string, string]>>(() => {
   const entries: Array<[string, string]> = []
   for (const [key, value] of Object.entries(detail.value?.basic_info || {})) {
     if (!HEADER_BASIC_KEYS.has(key)) entries.push([key, value])
   }
   for (const [key, rawValue] of Object.entries(detail.value?.configuration || {})) {
-    if (HEADER_CONFIG_KEYS.has(key)) continue
+    if (HEADER_CONFIG_KEYS.has(key) || key === 'dataset_path') continue
     const label = CONFIG_LABELS[key] ?? key
     let value = String(rawValue)
     if (key === 'rate') {
@@ -585,6 +588,9 @@ onBeforeUnmount(() => {
           <n-descriptions-item label="Protocol">{{ identity.protocol }}</n-descriptions-item>
           <n-descriptions-item label="Endpoint">{{ endpoint }}</n-descriptions-item>
           <n-descriptions-item label="Dataset">{{ detail.dataset }}</n-descriptions-item>
+          <n-descriptions-item v-if="overviewDatasetPath" label="Dataset Path" :span="3">
+            <span class="mono-path">{{ overviewDatasetPath }}</span>
+          </n-descriptions-item>
           <n-descriptions-item label="API">{{ detail.api_type }}</n-descriptions-item>
           <n-descriptions-item label="Runs">{{ detail.num_runs }}</n-descriptions-item>
           <n-descriptions-item label="Requests">{{ format(detail.total_requests, 0) }}</n-descriptions-item>
@@ -802,6 +808,11 @@ p {
 .report-path {
   overflow-wrap: anywhere;
   font-size: 14px;
+  font-family: v-mono, ui-monospace, Consolas, monospace;
+}
+
+.mono-path {
+  overflow-wrap: anywhere;
   font-family: v-mono, ui-monospace, Consolas, monospace;
 }
 

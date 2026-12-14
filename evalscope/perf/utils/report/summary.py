@@ -107,6 +107,7 @@ def build_run_config(args_dict: dict, runs: list | None = None) -> dict[str, str
     fields = (
         'api',
         'dataset',
+        'dataset_path',
         'parallel',
         'number',
         'rate',
@@ -115,7 +116,7 @@ def build_run_config(args_dict: dict, runs: list | None = None) -> dict[str, str
         'max_prompt_length',
         'min_prompt_length',
     )
-    configuration = {key: str(args_dict[key]) for key in fields if args_dict.get(key) is not None}
+    configuration = {key: str(args_dict[key]) for key in fields if args_dict.get(key) not in (None, '')}
     if runs and len(runs) > 1:
         configuration['parallel'] = ', '.join(str(run.parallel) for run in runs)
         configuration['number'] = ', '.join(str(run.number) for run in runs)
