@@ -58,12 +58,16 @@ const CONFIG_LABELS: Record<string, string> = {
   min_prompt_length: 'Min Prompt Length',
 }
 
-/** Basic-info keys that are runtime measurements rather than experiment configuration. */
+/** Basic-info keys that are report labels or runtime measurements rather than experiment configuration. */
 const VOLATILE_BASIC_KEYS = new Set([
+  'Alias',
   'Total Requests',
   'Succeed Requests',
   'Failed Requests',
   'Success Rate',
+  'Total Test Time',
+  'Total Input Tokens',
+  'Total Output Tokens',
   'Test Duration',
   'Time Taken',
   'Time Taken (s)',
@@ -405,7 +409,6 @@ function normalizeConfigMap(detail: PerfDetailResponse): Map<string, string> {
   const map = new Map<string, string>()
   const identity = resolveProvider(detail)
   map.set('Model', detail.model || '—')
-  if (detail.alias) map.set('Alias', detail.alias)
   map.set('Dataset', detail.dataset || '—')
   map.set('API Type', detail.api_type || '—')
   if (identity.provider && identity.provider !== '—') map.set('Provider', identity.provider)

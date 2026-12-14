@@ -523,7 +523,14 @@ function back(): void {
 
 const tocSections = computed<TocSection[]>(() => {
   if (!baselineReport.value || !candidateReport.value) return []
-  const sections: TocSection[] = [{ id: 'toc-compare-header', label: 'Comparison Overview' }]
+  const sections: TocSection[] = [
+    { id: 'toc-compare-header', label: 'Comparison Overview' },
+    {
+      id: 'toc-compare-config',
+      label: 'Configuration Diff',
+      badge: diffCount.value ? `${diffCount.value} diff` : 'Same',
+    },
+  ]
 
   const deltaChildren: TocSubItem[] = [
     {
@@ -547,12 +554,6 @@ const tocSections = computed<TocSection[]>(() => {
     })
   }
   sections.push({ id: 'toc-compare-deltas', label: 'Key Metrics Delta', children: deltaChildren })
-
-  sections.push({
-    id: 'toc-compare-config',
-    label: 'Configuration Diff',
-    badge: diffCount.value ? `${diffCount.value} diff` : 'Same',
-  })
 
   if (hasAnyCharts.value) {
     const chartChildren: TocSubItem[] = []
@@ -711,7 +712,36 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- Block 2: Key Metrics Delta -->
+      <!-- Block 2: Configuration Diff -->
+      <n-card id="toc-compare-config" title="Configuration Diff" :bordered="false" class="section toc-anchor">
+        <template #header-extra>
+          <n-flex align="center" :size="10">
+            <n-tag size="small" :type="diffCount ? 'warning' : 'success'" :bordered="false">
+              {{ diffCount ? `${diffCount} difference${diffCount > 1 ? 's' : ''}` : 'Identical' }}
+            </n-tag>
+            <span class="muted switch-label">Differences only</span>
+            <n-switch v-model:value="showDiffOnly" size="small" />
+          </n-flex>
+        </template>
+
+        <n-data-table
+          v-if="visibleConfigRows.length"
+          size="small"
+          :columns="configColumns"
+          :data="visibleConfigRows"
+          :row-key="(r: ConfigDiffRow) => r.key"
+          :row-props="configRowProps"
+          :bordered="false"
+          :scroll-x="680"
+        />
+        <n-empty
+          v-else
+          description="No configuration differences detected between Baseline and Candidate."
+          class="config-empty"
+        />
+      </n-card>
+
+      <!-- Block 3: Key Metrics Delta -->
       <n-card id="toc-compare-deltas" title="Key Metrics Delta" :bordered="false" class="section toc-anchor">
         <template #header-extra>
           <n-button size="small" quaternary type="info" @click="exportDeltasCsv">Download CSV</n-button>
@@ -773,31 +803,6 @@ onBeforeUnmount(() => {
         <p class="muted delta-footnote">
           Verdict is an informational directional indicator (↑ higher is better, ↓ lower is better) comparing Candidate against Baseline.
         </p>
-      </n-card>
-
-      <!-- Block 3: Configuration Diff -->
-      <n-card id="toc-compare-config" title="Configuration Diff" :bordered="false" class="section toc-anchor">
-        <template #header-extra>
-          <n-flex align="center" :size="10">
-            <n-tag size="small" :type="diffCount ? 'warning' : 'success'" :bordered="false">
-              {{ diffCount ? `${diffCount} difference${diffCount > 1 ? 's' : ''}` : 'Identical' }}
-            </n-tag>
-            <span class="muted switch-label">Differences only</span>
-            <n-switch v-model:value="showDiffOnly" size="small" />
-          </n-flex>
-        </template>
-
-        <n-data-table
-          v-if="visibleConfigRows.length"
-          size="small"
-          :columns="configColumns"
-          :data="visibleConfigRows"
-          :row-key="(r: ConfigDiffRow) => r.key"
-          :row-props="configRowProps"
-          :bordered="false"
-          :scroll-x="680"
-        />
-        <div v-else class="muted">No configuration differences detected between Baseline and Candidate.</div>
       </n-card>
 
       <!-- Block 4: Comparison Charts -->
@@ -1019,6 +1024,10 @@ onBeforeUnmount(() => {
 
 .switch-label {
   font-size: 12px;
+}
+
+.config-empty {
+  padding: 20px 0;
 }
 
 .table-skeleton {
