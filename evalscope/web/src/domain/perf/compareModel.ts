@@ -11,10 +11,12 @@ import type {
   PerfRunItem,
   PerfSummaryColumn,
   PerfSummaryRow,
+  PerfTraceItem,
   PerfWorkloadThroughputRow,
 } from '../../api/generated/contracts'
 import { formatScore, MISSING, roundHalfUp } from '../report/metricFormat'
 import { resolveProvider } from './providerResolution'
+import { buildTraceIdentityMap, traceIdentityKey } from './traceMatch'
 
 export type DeltaDirection = 'higher_is_better' | 'lower_is_better' | 'none'
 export type DeltaVerdict = 'improvement' | 'regression' | 'neutral' | 'incomputable'
@@ -325,6 +327,199 @@ export function buildCrossRunSummaryTable(
   return {
     columns: activeCols.map((c) => ({ key: c.key, label: c.label })),
     rows,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Matched Traces Comparison (Block 5)
+// ---------------------------------------------------------------------------
+
+export interface TraceMetricDelta {
+  baselineValue: number | null
+  candidateValue: number | null
+  /** Numeric percent change for sorting; null when incomputable. */
+  pctDelta: number | null
+  baselineText: string
+  candidateText: string
+  pctDeltaText: string
+  verdict: DeltaVerdict
+}
+
+export interface MatchedTraceRow {
+  key: string
+  displayName: string
+  conversationId: string
+  repeat: number
+  baselineTraceId: string
+  candidateTraceId: string
+  baselineTurns: number
+  candidateTurns: number
+  turnsText: string
+  latency: TraceMetricDelta
+  firstTtft: TraceMetricDelta
+  avgTtft: TraceMetricDelta
+  avgTpot: TraceMetricDelta
+  cacheHit: TraceMetricDelta
+  inlineScore: TraceMetricDelta
+}
+
+export interface MatchedTracesResult {
+  rows: MatchedTraceRow[]
+  unmatchedBaseline: number
+  unmatchedCandidate: number
+  hasCacheHit: boolean
+  hasInlineScore: boolean
+  inlineScoreLabel: string
+}
+
+function buildTraceInlineScoreMap(report?: PerfInlineAccuracyResponse | null): {
+  exact: Map<string, number>
+  fallback: Map<string, number>
+  usesSemantic: boolean
+} {
+  const perTurn = report?.per_turn ?? []
+  const usesSemantic = report?.semantic_score != null
+  if (!perTurn.length) return { exact: new Map(), fallback: new Map(), usesSemantic }
+
+  const exactAcc = new Map<string, { sum: number; count: number }>()
+  const convAcc = new Map<string, { sum: number; count: number }>()
+  for (const turn of perTurn) {
+    const val = usesSemantic && turn.semantic_score != null ? turn.semantic_score : turn.score
+    const key = traceIdentityKey(turn.conversation_id, turn.repeat)
+    const prevE = exactAcc.get(key)
+    if (prevE) {
+      prevE.sum += val
+      prevE.count += 1
+    } else {
+      exactAcc.set(key, { sum: val, count: 1 })
+    }
+    const prevC = convAcc.get(turn.conversation_id)
+    if (prevC) {
+      prevC.sum += val
+      prevC.count += 1
+    } else {
+      convAcc.set(turn.conversation_id, { sum: val, count: 1 })
+    }
+  }
+
+  const exact = new Map<string, number>()
+  for (const [k, v] of exactAcc) exact.set(k, (v.sum / v.count) * 100)
+  const fallback = new Map<string, number>()
+  for (const [k, v] of convAcc) fallback.set(k, (v.sum / v.count) * 100)
+  return { exact, fallback, usesSemantic }
+}
+
+function makeTraceMetricDelta(
+  bRaw: number | null | undefined,
+  cRaw: number | null | undefined,
+  precision: number,
+  direction: DeltaDirection,
+  suffix?: string,
+): TraceMetricDelta {
+  const bVal = toFiniteNumber(bRaw)
+  const cVal = toFiniteNumber(cRaw)
+  const pctDelta =
+    bVal !== null && cVal !== null && Math.abs(bVal) >= 1e-12 ? ((cVal - bVal) / Math.abs(bVal)) * 100 : null
+  return {
+    baselineValue: bVal,
+    candidateValue: cVal,
+    pctDelta,
+    baselineText: formatPlainNumber(bVal, precision, suffix, true),
+    candidateText: formatPlainNumber(cVal, precision, suffix, true),
+    pctDeltaText: formatPercentChange(bVal, cVal),
+    verdict: computeVerdict(bVal, cVal, direction),
+  }
+}
+
+/**
+ * Intersect traces between Baseline and Candidate runs by `(conversation_id, repeat)`
+ * and compute per-trace metric deltas (latency, TTFT, TPOT, cache hit, inline score).
+ */
+export function matchTraces(
+  baselineTraces?: PerfTraceItem[] | null,
+  candidateTraces?: PerfTraceItem[] | null,
+  baselineInline?: PerfInlineAccuracyResponse | null,
+  candidateInline?: PerfInlineAccuracyResponse | null,
+): MatchedTracesResult {
+  const bList = baselineTraces ?? []
+  const cList = candidateTraces ?? []
+  if (!bList.length || !cList.length) {
+    return {
+      rows: [],
+      unmatchedBaseline: bList.length,
+      unmatchedCandidate: cList.length,
+      hasCacheHit: false,
+      hasInlineScore: false,
+      inlineScoreLabel: 'Inline Score (%)',
+    }
+  }
+
+  const bIdMap = buildTraceIdentityMap(bList)
+  const cIdMap = buildTraceIdentityMap(cList)
+  const cByKey = new Map<string, PerfTraceItem>()
+  for (const trace of cList) {
+    const id = cIdMap.get(trace.trace_id)
+    if (!id) continue
+    const key = traceIdentityKey(id.conversationId, id.repeat)
+    if (!cByKey.has(key)) cByKey.set(key, trace)
+  }
+
+  const bInlineMap = buildTraceInlineScoreMap(baselineInline)
+  const cInlineMap = buildTraceInlineScoreMap(candidateInline)
+  const inlineScoreLabel =
+    bInlineMap.usesSemantic || cInlineMap.usesSemantic ? 'Semantic Score (%)' : 'Inline Score (%)'
+
+  const rows: MatchedTraceRow[] = []
+  let hasCacheHit = false
+  let hasInlineScore = false
+
+  for (const bTrace of bList) {
+    const id = bIdMap.get(bTrace.trace_id)
+    if (!id) continue
+    const key = traceIdentityKey(id.conversationId, id.repeat)
+    const cTrace = cByKey.get(key)
+    if (!cTrace) continue
+
+    const bInlineVal = bInlineMap.exact.get(key) ?? bInlineMap.fallback.get(id.conversationId) ?? null
+    const cInlineVal = cInlineMap.exact.get(key) ?? cInlineMap.fallback.get(id.conversationId) ?? null
+
+    const cacheHit = makeTraceMetricDelta(bTrace.cache_hit_rate, cTrace.cache_hit_rate, 1, 'higher_is_better', '%')
+    const inlineScore = makeTraceMetricDelta(bInlineVal, cInlineVal, 1, 'higher_is_better', '%')
+    if (cacheHit.baselineValue !== null || cacheHit.candidateValue !== null) hasCacheHit = true
+    if (inlineScore.baselineValue !== null || inlineScore.candidateValue !== null) hasInlineScore = true
+
+    const displayName = id.repeat > 1 ? `${id.conversationId} #${id.repeat}` : id.conversationId
+    const turnsText =
+      bTrace.turn_count === cTrace.turn_count
+        ? `${bTrace.turn_count} turns`
+        : `B: ${bTrace.turn_count} / C: ${cTrace.turn_count} turns`
+
+    rows.push({
+      key,
+      displayName,
+      conversationId: id.conversationId,
+      repeat: id.repeat,
+      baselineTraceId: bTrace.trace_id,
+      candidateTraceId: cTrace.trace_id,
+      baselineTurns: bTrace.turn_count,
+      candidateTurns: cTrace.turn_count,
+      turnsText,
+      latency: makeTraceMetricDelta(bTrace.trace_latency_s, cTrace.trace_latency_s, 1, 'lower_is_better'),
+      firstTtft: makeTraceMetricDelta(bTrace.first_turn_ttft_ms, cTrace.first_turn_ttft_ms, 0, 'lower_is_better'),
+      avgTtft: makeTraceMetricDelta(bTrace.avg_ttft_ms, cTrace.avg_ttft_ms, 0, 'lower_is_better'),
+      avgTpot: makeTraceMetricDelta(bTrace.avg_tpot_ms, cTrace.avg_tpot_ms, 1, 'lower_is_better'),
+      cacheHit,
+      inlineScore,
+    })
+  }
+
+  return {
+    rows,
+    unmatchedBaseline: Math.max(0, bList.length - rows.length),
+    unmatchedCandidate: Math.max(0, cList.length - rows.length),
+    hasCacheHit,
+    hasInlineScore,
+    inlineScoreLabel,
   }
 }
 

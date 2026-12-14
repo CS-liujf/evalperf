@@ -52,10 +52,12 @@ import {
   type MatchedRunPair,
   type MetricDeltaRow,
   matchRunPairs,
+  matchTraces,
   reportDisplayName,
   reportSubtitle,
 } from '../../domain/perf/compareModel'
 import { dark, rootPath } from '../../state'
+import MatchedTracesCompareCard from './MatchedTracesCompareCard.vue'
 
 interface LoadedReport {
   path: string
@@ -86,6 +88,7 @@ const selectedPairKey = ref('')
 const showDiffOnly = ref(true)
 const deltaExpanded = ref<string[]>(['delta_core', 'delta_workload', 'delta_inline'])
 const scalingExpanded = ref<string[]>(['charts_sweep_latency', 'charts_sweep_throughput'])
+const matchedTracesCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
 
 let loadController: AbortController | undefined
 
@@ -340,6 +343,25 @@ const workloadDeltas = computed<MetricDeltaRow[]>(() =>
 const inlineDeltas = computed<MetricDeltaRow[]>(() =>
   buildInlineAccuracyDeltas(baselineInlineQuery.data.value, candidateInlineQuery.data.value),
 )
+
+const matchedTraces = computed(() =>
+  matchTraces(
+    baselineMetricsQuery.data.value?.traces,
+    candidateMetricsQuery.data.value?.traces,
+    baselineInlineQuery.data.value,
+    candidateInlineQuery.data.value,
+  ),
+)
+
+const hasMatchedTraces = computed(() => matchedTraces.value.rows.length > 0 && !alerts.value?.modeConflict)
+
+const compareHasCachedTokens = computed(
+  () =>
+    Boolean(baselineMetricsQuery.data.value?.has_cached_tokens) ||
+    Boolean(candidateMetricsQuery.data.value?.has_cached_tokens),
+)
+
+const compareInputOnly = computed(() => (baselineReport.value ? isInputOnlyDetail(baselineReport.value.detail) : false))
 
 const configDiffRows = computed<ConfigDiffRow[]>(() => {
   if (!baselineReport.value || !candidateReport.value) return []
@@ -640,6 +662,26 @@ const tocSections = computed<TocSection[]>(() => {
       sections.push({
         id: 'toc-compare-percentiles',
         label: 'Percentile Distributions',
+      })
+    }
+
+    if (hasMatchedTraces.value) {
+      sections.push({
+        id: 'toc-compare-traces',
+        label: 'Matched Traces',
+        badge: `${matchedTraces.value.rows.length}`,
+        children: [
+          {
+            id: 'toc-mt-table',
+            label: 'Per-Trace Delta',
+            ensureExpanded: () => matchedTracesCardRef.value?.expandSection('per_trace_delta'),
+          },
+          {
+            id: 'toc-mt-turns',
+            label: 'Turn Profile',
+            ensureExpanded: () => matchedTracesCardRef.value?.expandSection('turn_profile'),
+          },
+        ],
       })
     }
   }
@@ -1017,6 +1059,19 @@ onBeforeUnmount(() => {
               />
             </div>
           </n-card>
+
+          <matched-traces-compare-card
+            v-if="activePair && hasMatchedTraces"
+            ref="matchedTracesCardRef"
+            :matched="matchedTraces"
+            :baseline-requests="baselineMetricsQuery.data.value?.requests ?? []"
+            :candidate-requests="candidateMetricsQuery.data.value?.requests ?? []"
+            :baseline-inline="baselineInlineQuery.data.value"
+            :candidate-inline="candidateInlineQuery.data.value"
+            :input-only="compareInputOnly"
+            :has-cached-tokens="compareHasCachedTokens"
+            :uid-prefix="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}`"
+          />
         </n-tab-pane>
       </n-tabs>
 
@@ -1119,6 +1174,19 @@ onBeforeUnmount(() => {
             />
           </div>
         </n-card>
+
+        <matched-traces-compare-card
+          v-if="activePair && hasMatchedTraces"
+          ref="matchedTracesCardRef"
+          :matched="matchedTraces"
+          :baseline-requests="baselineMetricsQuery.data.value?.requests ?? []"
+          :candidate-requests="candidateMetricsQuery.data.value?.requests ?? []"
+          :baseline-inline="baselineInlineQuery.data.value"
+          :candidate-inline="candidateInlineQuery.data.value"
+          :input-only="compareInputOnly"
+          :has-cached-tokens="compareHasCachedTokens"
+          :uid-prefix="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}`"
+        />
       </template>
 
       <floating-toc :sections="tocSections" />

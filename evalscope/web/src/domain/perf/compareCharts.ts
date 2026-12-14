@@ -7,10 +7,17 @@
  * - Selected runs produce overlaid Percentile distribution curves (Latency, TTFT, TPOT,
  *   ITL, Throughput, Token Lengths).
  */
-import type { PerfDetailResponse, PerfRunItem, PerfSummaryRow } from '../../api/generated/contracts'
+import type {
+  PerfDetailResponse,
+  PerfInlineAccuracyResponse,
+  PerfRequestMetrics,
+  PerfRunItem,
+  PerfSummaryRow,
+} from '../../api/generated/contracts'
 import type { ChartDef, Series } from '../../charts/spec'
-import { isInputOnlyDetail } from './compareModel'
+import { isInputOnlyDetail, type MatchedTraceRow } from './compareModel'
 import { LARGE_MILLISECONDS, SECONDS, SMALL_MILLISECONDS, TOKENS } from './requestCharts'
+import { traceIdentityKey } from './traceMatch'
 
 const BASELINE_COLORS = { light: '#0284c7', dark: '#38bdf8' }
 const CANDIDATE_COLORS = { light: '#ea580c', dark: '#fb923c' }
@@ -297,4 +304,288 @@ export function buildPercentileCompareCharts(
   ].filter((c): c is ChartDef => c !== undefined)
 
   return charts
+}
+
+// ---------------------------------------------------------------------------
+// Matched Traces Turn Profile overlay (Baseline vs Candidate)
+// ---------------------------------------------------------------------------
+
+function medianOf(values: number[]): number | null {
+  if (!values.length) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+function meanOf(values: number[]): number | null {
+  if (!values.length) return null
+  return values.reduce((a, b) => a + b, 0) / values.length
+}
+
+interface TurnBuckets {
+  latency: Map<number, number[]>
+  ttft: Map<number, number[]>
+  tpot: Map<number, number[]>
+  cacheHit: Map<number, number[]>
+}
+
+function collectRequestTurns(requests: PerfRequestMetrics[], allowedTraceIds: Set<string>): TurnBuckets {
+  const latency = new Map<number, number[]>()
+  const ttft = new Map<number, number[]>()
+  const tpot = new Map<number, number[]>()
+  const cacheHit = new Map<number, number[]>()
+  const fallbackTurnCounter = new Map<string, number>()
+
+  const push = (map: Map<number, number[]>, turn: number, value: number | null | undefined) => {
+    if (value == null || !Number.isFinite(value)) return
+    const list = map.get(turn)
+    if (list) list.push(value)
+    else map.set(turn, [value])
+  }
+
+  for (const r of requests) {
+    if (!r.trace_id || !allowedTraceIds.has(r.trace_id)) continue
+    const nextFallback = (fallbackTurnCounter.get(r.trace_id) ?? 0) + 1
+    fallbackTurnCounter.set(r.trace_id, nextFallback)
+    const turn = r.turn_index != null && r.turn_index > 0 ? r.turn_index : nextFallback
+    push(latency, turn, r.latency_s)
+    push(ttft, turn, r.ttft_ms)
+    push(tpot, turn, r.tpot_ms)
+    if (r.cached_tokens != null && r.prompt_tokens > 0) {
+      push(cacheHit, turn, (r.cached_tokens / r.prompt_tokens) * 100)
+    }
+  }
+  return { latency, ttft, tpot, cacheHit }
+}
+
+function collectInlineTurns(
+  report: PerfInlineAccuracyResponse | null | undefined,
+  allowedKeys: Set<string>,
+  allowedConvs: Set<string>,
+): Map<number, number[]> {
+  const map = new Map<number, number[]>()
+  const perTurn = report?.per_turn ?? []
+  if (!perTurn.length) return map
+  const useSemantic = report?.semantic_score != null
+
+  // Match exact (conversation_id, repeat) first; fall back to conversation_id if repeats weren't recorded.
+  const exactMatched = perTurn.filter((t) => allowedKeys.has(traceIdentityKey(t.conversation_id, t.repeat)))
+  const scoped = exactMatched.length ? exactMatched : perTurn.filter((t) => allowedConvs.has(t.conversation_id))
+
+  for (const turn of scoped) {
+    const score = (useSemantic && turn.semantic_score != null ? turn.semantic_score : turn.score) * 100
+    if (!Number.isFinite(score)) continue
+    const list = map.get(turn.turn)
+    if (list) list.push(score)
+    else map.set(turn.turn, [score])
+  }
+  return map
+}
+
+function buildTurnOverlayChart(
+  id: string,
+  title: string,
+  yLabel: string,
+  turns: number[],
+  bMap: Map<number, number[]>,
+  cMap: Map<number, number[]>,
+  agg: (vals: number[]) => number | null,
+  baselineName: string,
+  candidateName: string,
+  format: Partial<Series>,
+  range?: [number, number],
+): ChartDef | undefined {
+  const ticks = turns.map(String)
+  const bPoints = turns.map((t, i): [string, number | null] => [ticks[i], agg(bMap.get(t) ?? [])])
+  const cPoints = turns.map((t, i): [string, number | null] => [ticks[i], agg(cMap.get(t) ?? [])])
+  const hasB = bPoints.some(([, v]) => v !== null)
+  const hasC = cPoints.some(([, v]) => v !== null)
+  if (!hasB && !hasC) return undefined
+
+  const series: Series[] = []
+  if (hasB) {
+    series.push({
+      name: baselineName,
+      kind: 'line',
+      color: BASELINE_COLORS.light,
+      themeColors: BASELINE_COLORS,
+      ...format,
+      points: bPoints,
+    })
+  }
+  if (hasC) {
+    series.push({
+      name: candidateName,
+      kind: 'line',
+      color: CANDIDATE_COLORS.light,
+      themeColors: CANDIDATE_COLORS,
+      ...format,
+      points: cPoints,
+    })
+  }
+
+  return {
+    id,
+    title,
+    spec: {
+      x: { label: 'Turn', ticks },
+      panels: [
+        {
+          left: yLabel,
+          ...(range ? { range } : { fromZero: true }),
+          series,
+        },
+      ],
+    },
+  }
+}
+
+export interface TurnProfileCompareOptions {
+  inputOnly: boolean
+  hasCachedTokens: boolean
+  baselineName?: string
+  candidateName?: string
+}
+
+/**
+ * Overlaid per-turn progression charts across matched traces (P50 / Mean) or for
+ * a single drilled-down trace (exact per-turn values).
+ */
+export function buildTurnProfileCompareCharts(
+  matchedRows: MatchedTraceRow[],
+  selectedTraceKey: string | null,
+  baselineRequests: PerfRequestMetrics[],
+  candidateRequests: PerfRequestMetrics[],
+  baselineInline: PerfInlineAccuracyResponse | null | undefined,
+  candidateInline: PerfInlineAccuracyResponse | null | undefined,
+  options: TurnProfileCompareOptions,
+): ChartDef[] {
+  const activeRows = selectedTraceKey ? matchedRows.filter((r) => r.key === selectedTraceKey) : matchedRows
+  if (!activeRows.length) return []
+
+  const isSingle = activeRows.length === 1
+  const bName = options.baselineName ?? 'Baseline'
+  const cName = options.candidateName ?? 'Candidate'
+
+  const bTraceIds = new Set(activeRows.map((r) => r.baselineTraceId))
+  const cTraceIds = new Set(activeRows.map((r) => r.candidateTraceId))
+  const traceKeys = new Set(activeRows.map((r) => r.key))
+  const convIds = new Set(activeRows.map((r) => r.conversationId))
+
+  const bReqTurns = collectRequestTurns(baselineRequests, bTraceIds)
+  const cReqTurns = collectRequestTurns(candidateRequests, cTraceIds)
+  const bInlineTurns = collectInlineTurns(baselineInline, traceKeys, convIds)
+  const cInlineTurns = collectInlineTurns(candidateInline, traceKeys, convIds)
+
+  const reqTurnSet = new Set<number>()
+  for (const m of [
+    bReqTurns.latency,
+    cReqTurns.latency,
+    bReqTurns.ttft,
+    cReqTurns.ttft,
+    bReqTurns.tpot,
+    cReqTurns.tpot,
+    bReqTurns.cacheHit,
+    cReqTurns.cacheHit,
+  ]) {
+    for (const t of m.keys()) reqTurnSet.add(t)
+  }
+  const reqTurns = [...reqTurnSet].sort((a, b) => a - b)
+
+  const inlineTurnSet = new Set<number>()
+  for (const m of [bInlineTurns, cInlineTurns]) {
+    for (const t of m.keys()) inlineTurnSet.add(t)
+  }
+  const inlineTurns = [...inlineTurnSet].sort((a, b) => a - b)
+
+  if (!reqTurns.length && !inlineTurns.length) return []
+
+  const p50Suffix = isSingle ? '' : ' (P50)'
+  const meanSuffix = isSingle ? '' : ' (Mean)'
+
+  if (options.inputOnly) {
+    if (!reqTurns.length) return []
+    const lat = buildTurnOverlayChart(
+      'cmp_turn_latency',
+      `Latency by Turn${p50Suffix}`,
+      'Latency (s)',
+      reqTurns,
+      bReqTurns.latency,
+      cReqTurns.latency,
+      medianOf,
+      bName,
+      cName,
+      SECONDS,
+    )
+    return lat ? [lat] : []
+  }
+
+  const charts: Array<ChartDef | undefined> = []
+  if (reqTurns.length) {
+    charts.push(
+      buildTurnOverlayChart(
+        'cmp_turn_ttft',
+        `TTFT by Turn${p50Suffix}`,
+        'TTFT (ms)',
+        reqTurns,
+        bReqTurns.ttft,
+        cReqTurns.ttft,
+        medianOf,
+        bName,
+        cName,
+        LARGE_MILLISECONDS,
+      ),
+      buildTurnOverlayChart(
+        'cmp_turn_tpot',
+        `TPOT by Turn${p50Suffix}`,
+        'TPOT (ms)',
+        reqTurns,
+        bReqTurns.tpot,
+        cReqTurns.tpot,
+        medianOf,
+        bName,
+        cName,
+        SMALL_MILLISECONDS,
+      ),
+    )
+
+    if (options.hasCachedTokens) {
+      charts.push(
+        buildTurnOverlayChart(
+          'cmp_turn_cache',
+          `Cache Hit by Turn${p50Suffix}`,
+          'Cache Hit (%)',
+          reqTurns,
+          bReqTurns.cacheHit,
+          cReqTurns.cacheHit,
+          medianOf,
+          bName,
+          cName,
+          PCT_FMT,
+          [0, 100],
+        ),
+      )
+    }
+  }
+
+  if (inlineTurns.length) {
+    const useSem = baselineInline?.semantic_score != null || candidateInline?.semantic_score != null
+    charts.push(
+      buildTurnOverlayChart(
+        'cmp_turn_inline',
+        `${useSem ? 'Semantic Score' : 'Inline Score'} by Turn${meanSuffix}`,
+        'Score (%)',
+        inlineTurns,
+        bInlineTurns,
+        cInlineTurns,
+        meanOf,
+        bName,
+        cName,
+        PCT_FMT,
+        [0, 100],
+      ),
+    )
+  }
+
+  return charts.filter((c): c is ChartDef => c !== undefined)
 }
