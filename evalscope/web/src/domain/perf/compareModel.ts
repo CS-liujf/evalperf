@@ -120,6 +120,14 @@ export function reportSubtitle(detail: PerfDetailResponse): string {
   return [detail.model, detail.dataset, endpoint || identity.provider].filter(Boolean).join(' · ')
 }
 
+export function formatReportCreatedAt(detail: PerfDetailResponse): string {
+  const raw = (detail.generated_at || '').trim()
+  if (!raw) return '—'
+  const [date, time = ''] = raw.split('T')
+  const hms = time.slice(0, 8)
+  return hms ? `${date} ${hms}` : date
+}
+
 export interface MatchedRunPair {
   /** Stable key based on (parallel, normalized rate) so Swap keeps the same alignment. */
   key: string

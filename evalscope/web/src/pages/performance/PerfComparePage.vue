@@ -48,6 +48,7 @@ import {
   type CrossRunSummaryRow,
   type DeltaVerdict,
   evaluateCompareAlerts,
+  formatReportCreatedAt,
   isInputOnlyDetail,
   type MatchedRunPair,
   type MetricDeltaRow,
@@ -745,7 +746,10 @@ onBeforeUnmount(() => {
               </n-button>
             </template>
             <div class="muted side-sub">{{ reportSubtitle(baselineReport.detail) }}</div>
-            <div class="muted side-path">{{ baselineReport.path }}</div>
+            <div class="muted side-meta">
+              <span class="side-path">{{ baselineReport.path }}</span>
+              <span class="side-time tabular">Created {{ formatReportCreatedAt(baselineReport.detail) }}</span>
+            </div>
           </n-card>
 
           <div class="swap-col">
@@ -785,7 +789,10 @@ onBeforeUnmount(() => {
               </n-button>
             </template>
             <div class="muted side-sub">{{ reportSubtitle(candidateReport.detail) }}</div>
-            <div class="muted side-path">{{ candidateReport.path }}</div>
+            <div class="muted side-meta">
+              <span class="side-path">{{ candidateReport.path }}</span>
+              <span class="side-time tabular">Created {{ formatReportCreatedAt(candidateReport.detail) }}</span>
+            </div>
           </n-card>
         </div>
 
@@ -1244,11 +1251,23 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 
-.side-path {
+.side-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   margin-top: 4px;
   font-size: 12px;
+}
+
+.side-path {
   font-family: v-mono, ui-monospace, Consolas, monospace;
   overflow-wrap: anywhere;
+}
+
+.side-time {
+  white-space: nowrap;
 }
 
 .run-stats :deep(.n-statistic__value) {
