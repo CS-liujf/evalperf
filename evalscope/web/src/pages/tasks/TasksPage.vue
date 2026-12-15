@@ -332,7 +332,6 @@ try {
 if (typeof route.query.model === 'string') connection.value.model = route.query.model
 if (typeof route.query.dataset === 'string') {
   evaluation.value.datasets = route.query.dataset
-  configTab.value = 'eval'
 }
 watch([connection, evaluation, performance, rememberKey], persistWorkspace, { deep: true })
 
@@ -1011,7 +1010,7 @@ onBeforeUnmount(() => {
               </n-card>
             </n-flex>
           </n-tab-pane>
-          <n-tab-pane name="eval" tab="Evaluation">
+          <n-tab-pane name="eval" tab="Evaluation" disabled>
             <n-flex vertical :size="16">
               <n-flex align="center" :size="12" :wrap="true">
                 <n-select :value="selectedConfig.eval"

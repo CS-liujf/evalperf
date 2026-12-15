@@ -23,8 +23,8 @@ import { dark, toggleTheme } from './state'
 const route = useRoute()
 const router = useRouter()
 // Same five sections as the original dashboard; only Performance is implemented so far.
-const navItems: Array<{ to: string; label: string; icon: Component }> = [
-  { to: '/reports', label: 'Evaluations', icon: DocumentText },
+const navItems: Array<{ to: string; label: string; icon: Component; disabled?: boolean }> = [
+  { to: '/reports', label: 'Evaluations', icon: DocumentText, disabled: true },
   { to: '/performance', label: 'Performance', icon: Speedometer },
   { to: '/tasks', label: 'Tasks', icon: Flask },
   { to: '/benchmarks', label: 'Benchmarks', icon: Book },
@@ -75,7 +75,8 @@ watchEffect(() => {
               <n-flex align="center" :size="4" :wrap="false">
                 <n-button v-for="item in navItems" :key="item.to" round :quaternary="route.path !== item.to"
                   :secondary="route.path === item.to" :type="route.path === item.to ? 'info' : 'default'"
-                  @click="router.push(item.to)">
+                  :disabled="item.disabled"
+                  @click="!item.disabled && router.push(item.to)">
                   <template #icon>
                     <n-icon :component="item.icon" />
                   </template>
