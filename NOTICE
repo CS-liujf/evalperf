@@ -1,13 +1,22 @@
-VEval
-Copyright 2026 The VEval Authors
+EvalPerf
+Copyright 2026 The EvalPerf Authors
 
 This product is based on EvalScope (https://github.com/modelscope/evalscope),
 Copyright The EvalScope Authors, licensed under the Apache License, Version 2.0.
 
-Significant modifications from the original work:
-- The web dashboard is rewritten from scratch with Vue 3 + TypeScript +
-  Naive UI ("VEval"); the original React SPA is removed entirely.
-- The project is restructured as a strict frontend/backend separation:
-  charts are delivered as Plotly figure JSON (/api/v1/perf/figure) and
-  rendered client-side with plotly.js, without HTML iframes.
-- Static per-run HTML report generation has been removed.
+This product also incorporates and extends inline agentic replay scoring adapted
+from MLCommons / MLPerf Inference endpoints (https://github.com/mlcommons/endpoints),
+Copyright NVIDIA CORPORATION & AFFILIATES (MLCommons endpoints), licensed under
+the Apache License, Version 2.0.
+
+Significant modifications from the original works:
+- Rewrote the web dashboard from scratch with Vue 3 + TypeScript + Naive UI +
+  ECharts ("EvalPerf"), removing the original React SPA, Plotly dependencies
+  (frontend and backend), and legacy static Jinja2 HTML report pipelines.
+- Enforced strict frontend/backend decoupling driven by Pydantic v2 API contracts
+  and auto-generated TypeScript definitions.
+- Extended MLPerf's inline raw executable IoU with Semantic Action + Repository
+  Path scoring, tool-call validity rate, OSL diagnostics, and per-turn inspection.
+- Added multi-trace run observability (Wall-Clock Timeline, Worker Execution
+  Gantt Timeline, TPOT vs Context Length, 2-step KV-cache repro export) and a
+  dedicated 2-report Baseline-vs-Candidate comparison workspace.
