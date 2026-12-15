@@ -361,7 +361,8 @@ export interface MatchedTraceRow {
   avgTtft: TraceMetricDelta
   avgTpot: TraceMetricDelta
   cacheHit: TraceMetricDelta
-  inlineScore: TraceMetricDelta
+  semanticScore: TraceMetricDelta
+  rawIou: TraceMetricDelta
 }
 
 export interface MatchedTracesResult {
@@ -369,45 +370,64 @@ export interface MatchedTracesResult {
   unmatchedBaseline: number
   unmatchedCandidate: number
   hasCacheHit: boolean
-  hasInlineScore: boolean
-  inlineScoreLabel: string
+  hasSemanticScore: boolean
+  hasRawIou: boolean
 }
 
-function buildTraceInlineScoreMap(report?: PerfInlineAccuracyResponse | null): {
-  exact: Map<string, number>
-  fallback: Map<string, number>
-  usesSemantic: boolean
+function buildTraceInlineScoreMaps(report?: PerfInlineAccuracyResponse | null): {
+  semanticExact: Map<string, number>
+  semanticFallback: Map<string, number>
+  rawExact: Map<string, number>
+  rawFallback: Map<string, number>
 } {
   const perTurn = report?.per_turn ?? []
-  const usesSemantic = report?.semantic_score != null
-  if (!perTurn.length) return { exact: new Map(), fallback: new Map(), usesSemantic }
+  const empty = () => ({
+    semanticExact: new Map<string, number>(),
+    semanticFallback: new Map<string, number>(),
+    rawExact: new Map<string, number>(),
+    rawFallback: new Map<string, number>(),
+  })
+  if (!perTurn.length) return empty()
 
-  const exactAcc = new Map<string, { sum: number; count: number }>()
-  const convAcc = new Map<string, { sum: number; count: number }>()
-  for (const turn of perTurn) {
-    const val = usesSemantic && turn.semantic_score != null ? turn.semantic_score : turn.score
-    const key = traceIdentityKey(turn.conversation_id, turn.repeat)
-    const prevE = exactAcc.get(key)
-    if (prevE) {
-      prevE.sum += val
-      prevE.count += 1
+  const acc = () => new Map<string, { sum: number; count: number }>()
+  const add = (map: Map<string, { sum: number; count: number }>, key: string, val: number) => {
+    const prev = map.get(key)
+    if (prev) {
+      prev.sum += val
+      prev.count += 1
     } else {
-      exactAcc.set(key, { sum: val, count: 1 })
+      map.set(key, { sum: val, count: 1 })
     }
-    const prevC = convAcc.get(turn.conversation_id)
-    if (prevC) {
-      prevC.sum += val
-      prevC.count += 1
-    } else {
-      convAcc.set(turn.conversation_id, { sum: val, count: 1 })
+  }
+  const finalize = (map: Map<string, { sum: number; count: number }>) => {
+    const out = new Map<string, number>()
+    for (const [k, v] of map) out.set(k, (v.sum / v.count) * 100)
+    return out
+  }
+
+  const semExactAcc = acc()
+  const semConvAcc = acc()
+  const rawExactAcc = acc()
+  const rawConvAcc = acc()
+
+  for (const turn of perTurn) {
+    const key = traceIdentityKey(turn.conversation_id, turn.repeat)
+    if (typeof turn.semantic_score === 'number' && Number.isFinite(turn.semantic_score)) {
+      add(semExactAcc, key, turn.semantic_score)
+      add(semConvAcc, turn.conversation_id, turn.semantic_score)
+    }
+    if (typeof turn.score === 'number' && Number.isFinite(turn.score)) {
+      add(rawExactAcc, key, turn.score)
+      add(rawConvAcc, turn.conversation_id, turn.score)
     }
   }
 
-  const exact = new Map<string, number>()
-  for (const [k, v] of exactAcc) exact.set(k, (v.sum / v.count) * 100)
-  const fallback = new Map<string, number>()
-  for (const [k, v] of convAcc) fallback.set(k, (v.sum / v.count) * 100)
-  return { exact, fallback, usesSemantic }
+  return {
+    semanticExact: finalize(semExactAcc),
+    semanticFallback: finalize(semConvAcc),
+    rawExact: finalize(rawExactAcc),
+    rawFallback: finalize(rawConvAcc),
+  }
 }
 
 function makeTraceMetricDelta(
@@ -450,8 +470,8 @@ export function matchTraces(
       unmatchedBaseline: bList.length,
       unmatchedCandidate: cList.length,
       hasCacheHit: false,
-      hasInlineScore: false,
-      inlineScoreLabel: 'Inline Score (%)',
+      hasSemanticScore: false,
+      hasRawIou: false,
     }
   }
 
@@ -465,14 +485,13 @@ export function matchTraces(
     if (!cByKey.has(key)) cByKey.set(key, trace)
   }
 
-  const bInlineMap = buildTraceInlineScoreMap(baselineInline)
-  const cInlineMap = buildTraceInlineScoreMap(candidateInline)
-  const inlineScoreLabel =
-    bInlineMap.usesSemantic || cInlineMap.usesSemantic ? 'Semantic Score (%)' : 'Inline Score (%)'
+  const bInlineMaps = buildTraceInlineScoreMaps(baselineInline)
+  const cInlineMaps = buildTraceInlineScoreMaps(candidateInline)
 
   const rows: MatchedTraceRow[] = []
   let hasCacheHit = false
-  let hasInlineScore = false
+  let hasSemanticScore = false
+  let hasRawIou = false
 
   for (const bTrace of bList) {
     const id = bIdMap.get(bTrace.trace_id)
@@ -481,13 +500,17 @@ export function matchTraces(
     const cTrace = cByKey.get(key)
     if (!cTrace) continue
 
-    const bInlineVal = bInlineMap.exact.get(key) ?? bInlineMap.fallback.get(id.conversationId) ?? null
-    const cInlineVal = cInlineMap.exact.get(key) ?? cInlineMap.fallback.get(id.conversationId) ?? null
+    const bSemVal = bInlineMaps.semanticExact.get(key) ?? bInlineMaps.semanticFallback.get(id.conversationId) ?? null
+    const cSemVal = cInlineMaps.semanticExact.get(key) ?? cInlineMaps.semanticFallback.get(id.conversationId) ?? null
+    const bRawVal = bInlineMaps.rawExact.get(key) ?? bInlineMaps.rawFallback.get(id.conversationId) ?? null
+    const cRawVal = cInlineMaps.rawExact.get(key) ?? cInlineMaps.rawFallback.get(id.conversationId) ?? null
 
     const cacheHit = makeTraceMetricDelta(bTrace.cache_hit_rate, cTrace.cache_hit_rate, 1, 'higher_is_better', '%')
-    const inlineScore = makeTraceMetricDelta(bInlineVal, cInlineVal, 1, 'higher_is_better', '%')
+    const semanticScore = makeTraceMetricDelta(bSemVal, cSemVal, 1, 'higher_is_better', '%')
+    const rawIou = makeTraceMetricDelta(bRawVal, cRawVal, 1, 'higher_is_better', '%')
     if (cacheHit.baselineValue !== null || cacheHit.candidateValue !== null) hasCacheHit = true
-    if (inlineScore.baselineValue !== null || inlineScore.candidateValue !== null) hasInlineScore = true
+    if (semanticScore.baselineValue !== null || semanticScore.candidateValue !== null) hasSemanticScore = true
+    if (rawIou.baselineValue !== null || rawIou.candidateValue !== null) hasRawIou = true
 
     const displayName = id.repeat > 1 ? `${id.conversationId} #${id.repeat}` : id.conversationId
     const turnsText =
@@ -510,7 +533,8 @@ export function matchTraces(
       avgTtft: makeTraceMetricDelta(bTrace.avg_ttft_ms, cTrace.avg_ttft_ms, 0, 'lower_is_better'),
       avgTpot: makeTraceMetricDelta(bTrace.avg_tpot_ms, cTrace.avg_tpot_ms, 1, 'lower_is_better'),
       cacheHit,
-      inlineScore,
+      semanticScore,
+      rawIou,
     })
   }
 
@@ -519,8 +543,8 @@ export function matchTraces(
     unmatchedBaseline: Math.max(0, bList.length - rows.length),
     unmatchedCandidate: Math.max(0, cList.length - rows.length),
     hasCacheHit,
-    hasInlineScore,
-    inlineScoreLabel,
+    hasSemanticScore,
+    hasRawIou,
   }
 }
 

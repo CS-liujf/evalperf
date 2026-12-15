@@ -323,14 +323,19 @@ const alerts = computed(() => {
   )
 })
 
+const hasInlineAccuracyReport = computed(() =>
+  Boolean(baselineRun.value?.has_inline_accuracy || candidateRun.value?.has_inline_accuracy),
+)
+
 const coreDeltas = computed<MetricDeltaRow[]>(() => {
   if (!baselineReport.value || !candidateReport.value || !activePair.value) return []
-  return buildSummaryDeltas(
+  const rows = buildSummaryDeltas(
     baselineReport.value.detail,
     candidateReport.value.detail,
     activePair.value.baselineIdx,
     activePair.value.candidateIdx,
   )
+  return hasInlineAccuracyReport.value ? rows.filter((r) => r.key !== 'core:inline_accuracy') : rows
 })
 
 const workloadDeltas = computed<MetricDeltaRow[]>(() =>

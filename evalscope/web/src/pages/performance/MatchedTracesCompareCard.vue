@@ -138,14 +138,25 @@ const tableColumns = computed<DataTableColumns<MatchedTraceRow>>(() => {
     })
   }
 
-  if (props.matched.hasInlineScore) {
+  if (props.matched.hasSemanticScore) {
     cols.push({
-      key: 'inlineScore',
-      title: props.matched.inlineScoreLabel,
+      key: 'semanticScore',
+      title: 'Semantic Score (%)',
       minWidth: 152,
       align: 'right',
-      sorter: pctSorter((r) => r.inlineScore),
-      render: (row) => renderDeltaCell(row.inlineScore),
+      sorter: pctSorter((r) => r.semanticScore),
+      render: (row) => renderDeltaCell(row.semanticScore),
+    })
+  }
+
+  if (props.matched.hasRawIou) {
+    cols.push({
+      key: 'rawIou',
+      title: props.matched.hasSemanticScore ? 'Raw IoU (%)' : 'Inline Accuracy (%)',
+      minWidth: 144,
+      align: 'right',
+      sorter: pctSorter((r) => r.rawIou),
+      render: (row) => renderDeltaCell(row.rawIou),
     })
   }
 

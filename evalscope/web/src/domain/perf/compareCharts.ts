@@ -358,28 +358,38 @@ function collectRequestTurns(requests: PerfRequestMetrics[], allowedTraceIds: Se
   return { latency, ttft, tpot, cacheHit }
 }
 
+interface InlineTurnBuckets {
+  semantic: Map<number, number[]>
+  rawIou: Map<number, number[]>
+}
+
 function collectInlineTurns(
   report: PerfInlineAccuracyResponse | null | undefined,
   allowedKeys: Set<string>,
   allowedConvs: Set<string>,
-): Map<number, number[]> {
-  const map = new Map<number, number[]>()
+): InlineTurnBuckets {
+  const semantic = new Map<number, number[]>()
+  const rawIou = new Map<number, number[]>()
   const perTurn = report?.per_turn ?? []
-  if (!perTurn.length) return map
-  const useSemantic = report?.semantic_score != null
+  if (!perTurn.length) return { semantic, rawIou }
 
   // Match exact (conversation_id, repeat) first; fall back to conversation_id if repeats weren't recorded.
   const exactMatched = perTurn.filter((t) => allowedKeys.has(traceIdentityKey(t.conversation_id, t.repeat)))
   const scoped = exactMatched.length ? exactMatched : perTurn.filter((t) => allowedConvs.has(t.conversation_id))
 
-  for (const turn of scoped) {
-    const score = (useSemantic && turn.semantic_score != null ? turn.semantic_score : turn.score) * 100
-    if (!Number.isFinite(score)) continue
-    const list = map.get(turn.turn)
-    if (list) list.push(score)
-    else map.set(turn.turn, [score])
+  const push = (map: Map<number, number[]>, turn: number, score: number | null | undefined) => {
+    if (score == null || !Number.isFinite(score)) return
+    const pct = score * 100
+    const list = map.get(turn)
+    if (list) list.push(pct)
+    else map.set(turn, [pct])
   }
-  return map
+
+  for (const turn of scoped) {
+    push(semantic, turn.turn, turn.semantic_score)
+    push(rawIou, turn.turn, turn.score)
+  }
+  return { semantic, rawIou }
 }
 
 function buildTurnOverlayChart(
@@ -394,6 +404,7 @@ function buildTurnOverlayChart(
   candidateName: string,
   format: Partial<Series>,
   range?: [number, number],
+  kind: 'line' | 'bar' = 'line',
 ): ChartDef | undefined {
   const ticks = turns.map(String)
   const bPoints = turns.map((t, i): [string, number | null] => [ticks[i], agg(bMap.get(t) ?? [])])
@@ -406,7 +417,7 @@ function buildTurnOverlayChart(
   if (hasB) {
     series.push({
       name: baselineName,
-      kind: 'line',
+      kind,
       color: BASELINE_COLORS.light,
       themeColors: BASELINE_COLORS,
       ...format,
@@ -416,7 +427,7 @@ function buildTurnOverlayChart(
   if (hasC) {
     series.push({
       name: candidateName,
-      kind: 'line',
+      kind,
       color: CANDIDATE_COLORS.light,
       themeColors: CANDIDATE_COLORS,
       ...format,
@@ -474,8 +485,8 @@ export function buildTurnProfileCompareCharts(
 
   const bReqTurns = collectRequestTurns(baselineRequests, bTraceIds)
   const cReqTurns = collectRequestTurns(candidateRequests, cTraceIds)
-  const bInlineTurns = collectInlineTurns(baselineInline, traceKeys, convIds)
-  const cInlineTurns = collectInlineTurns(candidateInline, traceKeys, convIds)
+  const bInlineTurns = isSingle ? collectInlineTurns(baselineInline, traceKeys, convIds) : null
+  const cInlineTurns = isSingle ? collectInlineTurns(candidateInline, traceKeys, convIds) : null
 
   const reqTurnSet = new Set<number>()
   for (const m of [
@@ -492,16 +503,22 @@ export function buildTurnProfileCompareCharts(
   }
   const reqTurns = [...reqTurnSet].sort((a, b) => a - b)
 
-  const inlineTurnSet = new Set<number>()
-  for (const m of [bInlineTurns, cInlineTurns]) {
-    for (const t of m.keys()) inlineTurnSet.add(t)
+  const semTurnSet = new Set<number>()
+  const rawTurnSet = new Set<number>()
+  if (bInlineTurns && cInlineTurns) {
+    for (const m of [bInlineTurns.semantic, cInlineTurns.semantic]) {
+      for (const t of m.keys()) semTurnSet.add(t)
+    }
+    for (const m of [bInlineTurns.rawIou, cInlineTurns.rawIou]) {
+      for (const t of m.keys()) rawTurnSet.add(t)
+    }
   }
-  const inlineTurns = [...inlineTurnSet].sort((a, b) => a - b)
+  const semTurns = [...semTurnSet].sort((a, b) => a - b)
+  const rawTurns = [...rawTurnSet].sort((a, b) => a - b)
 
-  if (!reqTurns.length && !inlineTurns.length) return []
+  if (!reqTurns.length && !semTurns.length && !rawTurns.length) return []
 
   const p50Suffix = isSingle ? '' : ' (P50)'
-  const meanSuffix = isSingle ? '' : ' (Mean)'
 
   if (options.inputOnly) {
     if (!reqTurns.length) return []
@@ -568,21 +585,40 @@ export function buildTurnProfileCompareCharts(
     }
   }
 
-  if (inlineTurns.length) {
-    const useSem = baselineInline?.semantic_score != null || candidateInline?.semantic_score != null
+  if (bInlineTurns && cInlineTurns && semTurns.length) {
     charts.push(
       buildTurnOverlayChart(
-        'cmp_turn_inline',
-        `${useSem ? 'Semantic Score' : 'Inline Score'} by Turn${meanSuffix}`,
+        'cmp_turn_semantic',
+        'Semantic Score by Turn',
         'Score (%)',
-        inlineTurns,
-        bInlineTurns,
-        cInlineTurns,
+        semTurns,
+        bInlineTurns.semantic,
+        cInlineTurns.semantic,
         meanOf,
         bName,
         cName,
         PCT_FMT,
         [0, 100],
+        'bar',
+      ),
+    )
+  }
+
+  if (bInlineTurns && cInlineTurns && rawTurns.length) {
+    charts.push(
+      buildTurnOverlayChart(
+        'cmp_turn_raw_iou',
+        `${semTurns.length ? 'Raw IoU' : 'Inline Accuracy'} by Turn`,
+        'Score (%)',
+        rawTurns,
+        bInlineTurns.rawIou,
+        cInlineTurns.rawIou,
+        meanOf,
+        bName,
+        cName,
+        PCT_FMT,
+        [0, 100],
+        'bar',
       ),
     )
   }
