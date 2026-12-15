@@ -3,24 +3,13 @@ include README.md
 # Include all resources (code + other files) inside the package
 recursive-include evalscope *
 
+# Exclude frontend dev files (only __init__.py and built dist/ are needed at runtime)
+prune evalscope/web
+include evalscope/web/__init__.py
+recursive-include evalscope/web/dist *
+
 # Exclude cache/compiled artifacts
 global-exclude *.py[cod] __pycache__ *.so *.dylib .DS_Store
 
 # Exclude large data files
 global-exclude *.h5 *.hdf5 *.parquet *.bin *.safetensors *.gguf *.pth *.pt
-
-# Exclude frontend dev files (only dist/ is needed at runtime)
-prune evalscope/web/coverage
-prune evalscope/web/node_modules
-prune evalscope/web/public
-prune evalscope/web/scripts
-prune evalscope/web/src
-exclude evalscope/web/.gitignore
-exclude evalscope/web/README.md
-exclude evalscope/web/index.html
-exclude evalscope/web/package.json
-exclude evalscope/web/package-lock.json
-exclude evalscope/web/tsconfig*.json
-exclude evalscope/web/vite.config.ts
-exclude evalscope/web/vitest.config.ts
-exclude evalscope/web/eslint.config.js
