@@ -44,9 +44,17 @@ const filtered = computed(() => {
   return runs.value.filter(
     (run) =>
       !q ||
-      [run.model, run.alias, run.path, run.dataset, run.api_type, run.api_host, run.provider, run.protocol].some((v) =>
-        v?.toLowerCase().includes(q),
-      ),
+      [
+        run.model,
+        run.alias,
+        run.description,
+        run.path,
+        run.dataset,
+        run.api_type,
+        run.api_host,
+        run.provider,
+        run.protocol,
+      ].some((v) => v?.toLowerCase().includes(q)),
   )
 })
 const totalRequests = computed(() => runs.value.reduce((n, r) => n + r.total_requests, 0))
@@ -55,8 +63,8 @@ const datasetCount = computed(() => new Set(runs.value.map((r) => r.dataset).fil
 function reportHref(run: PerfRunSummary): string {
   return router.resolve({ path: '/perf-report', query: { path: run.path, root_path: rootPath.value } }).href
 }
-const columns: DataTableColumns<PerfRunSummary> = [
-  { type: 'selection' },
+const hasAnyDescription = computed(() => runs.value.some((r) => Boolean(r.description?.trim())))
+const baseColumns: DataTableColumns<PerfRunSummary> = [
   {
     title: 'Report',
     key: 'model',
@@ -139,6 +147,22 @@ const columns: DataTableColumns<PerfRunSummary> = [
     },
   },
 ]
+const columns = computed<DataTableColumns<PerfRunSummary>>(() => {
+  const leading: DataTableColumns<PerfRunSummary> = [{ type: 'selection' }]
+  if (hasAnyDescription.value) {
+    leading.push({
+      type: 'expand',
+      expandable: (row) => Boolean(row.description?.trim()),
+      renderExpand: (row) => (
+        <div class="report-description">
+          <span class="report-description-label">Description</span>
+          <p class="report-description-text">{row.description}</p>
+        </div>
+      ),
+    })
+  }
+  return [...leading, ...baseColumns]
+})
 async function load() {
   controller?.abort()
   const current = new AbortController()
@@ -308,5 +332,23 @@ p { margin: 6px 0; }
 }
 :global(.dark) :deep(.report-cell-link:hover .report-link-title) {
   color: #70c0e8;
+}
+:deep(.report-description) {
+  padding: 4px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+:deep(.report-description-label) {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+:deep(.report-description-text) {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 </style>

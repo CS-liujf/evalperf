@@ -21,6 +21,7 @@ class PerfRunSummary(ApiResponseModel):
     api_type: str
     dataset: str
     alias: Optional[str] = None
+    description: Optional[str] = None
     num_runs: int
     total_requests: int
     success_rate: float
@@ -60,6 +61,7 @@ class PerfDetailResponse(ApiResponseModel):
     api_type: str
     dataset: str
     alias: Optional[str] = None
+    description: Optional[str] = None
     generated_at: str
     basic_info: Dict[str, str]
     configuration: Optional[Dict[str, str]] = None

@@ -1564,6 +1564,17 @@
         "dataset": {
           "type": "string"
         },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "generated_at": {
           "type": "string"
         },
@@ -2972,6 +2983,17 @@
         },
         "dataset": {
           "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "has_html": {
           "type": "boolean"

@@ -364,6 +364,7 @@ export interface PerfRunSummary {
   best_rps: number;
   concurrency?: number[] | null;
   dataset: string;
+  description?: string | null;
   has_html: boolean;
   is_embedding: boolean;
   model: string;
@@ -559,6 +560,7 @@ export interface PerfDetailResponse {
     [k: string]: string;
   } | null;
   dataset: string;
+  description?: string | null;
   generated_at: string;
   has_html: boolean;
   is_embedding: boolean;

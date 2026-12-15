@@ -281,6 +281,9 @@ class Arguments(BaseArgument):
     """Human-readable run alias shown in the Web dashboard and reports to distinguish runs
     of the same model (e.g. different servers). Purely a display label; never affects metrics."""
 
+    description: Optional[str] = None
+    """Optional free-text notes about the run shown in the Web dashboard."""
+
     # Output settings
     outputs_dir: str = DEFAULT_WORK_DIR
     """Output directory."""
@@ -1023,6 +1026,11 @@ def _add_logging_arguments(parser: argparse.ArgumentParser) -> None:
         type=str,
         default=None,
         help='Human-readable run alias shown in the Web dashboard and reports (display label only)')
+    parser.add_argument(
+        '--description',
+        type=str,
+        default=None,
+        help='Optional notes about this run shown in the Web dashboard')
     parser.add_argument('--enable-progress-tracker', action='store_true', default=False, help='Enable progress tracker')
 
 

@@ -252,6 +252,15 @@ watch(dark, () => {
             @update:value="updatePerf({ alias: $event })"
           />
         </NFormItem>
+        <NFormItem label="Description">
+          <NInput
+            type="textarea"
+            :autosize="{ minRows: 2, maxRows: 5 }"
+            :value="performance.description"
+            placeholder="Optional notes about this run (e.g. server flags, quantization, experiment purpose)"
+            @update:value="updatePerf({ description: $event })"
+          />
+        </NFormItem>
         <NGrid cols="3" :x-gap="12">
           <NGi>
             <NFormItem :label="performance.multiTurn ? 'Parallel conversations' : 'Parallelism'" required>

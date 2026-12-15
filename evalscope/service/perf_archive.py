@@ -200,6 +200,10 @@ def _build_identity_metadata(args_dict: dict) -> dict:
     if isinstance(alias, str) and alias.strip():
         metadata['alias'] = alias.strip()
 
+    description = args_dict.get('description')
+    if isinstance(description, str) and description.strip():
+        metadata['description'] = description.strip()
+
     endpoint = sanitize_endpoint(args_dict.get('url'))
     if endpoint:
         metadata['api_host'] = endpoint
@@ -345,6 +349,7 @@ def build_run_detail(root: str, rel_path: str) -> dict:
         'api_type': api_type,
         'dataset': first_args.get('dataset', 'N/A'),
         'alias': identity.get('alias'),
+        'description': identity.get('description'),
         'generated_at': extract_timestamp(rel_path, run_dir),
         'basic_info': basic_info,
         'configuration': build_run_config(first_args, runs),

@@ -29,6 +29,7 @@ export interface EvalDraft {
 
 export interface PerfDraft {
   alias: string
+  description: string
   parallel: string
   number: string
   rate: string
@@ -81,6 +82,7 @@ export function createEvalDraft(): EvalDraft {
 export function createPerfDraft(): PerfDraft {
   return {
     alias: '',
+    description: '',
     parallel: '1',
     number: '10',
     rate: '',
@@ -390,6 +392,7 @@ function perfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[]): JsonObject
   const payload: JsonObject = { parallel, number, stream: draft.stream, multi_turn: draft.multiTurn }
   if (conversationIndices) payload.conversation_indices = conversationIndices
   if (draft.alias.trim()) payload.alias = draft.alias.trim()
+  if (draft.description.trim()) payload.description = draft.description.trim()
   for (const [field, key, label, min, integer] of [
     ['rate', 'rate', 'Request rate', -1, false],
     ['maxTokens', 'max_tokens', 'Max tokens', 1, true],
