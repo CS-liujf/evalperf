@@ -422,12 +422,19 @@ const CHECKING_NOTICE_DELAY = 150
 // registers the task immediately, so it appears in Active tasks) instead of
 // staying locked for the whole run. How the run itself ends is visible in
 // Active tasks; it and how the starting went are reported here as notifications.
+function makeTaskId(kind: TaskKind): string {
+  const now = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+  return `${stamp}_${kind}`
+}
+
 async function launch(kind: TaskKind, data: Record<string, unknown>) {
   if (kind === 'perf') {
     await launchPerf(data)
     return
   }
-  const id = `${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  const id = makeTaskId(kind)
   submitting.value[kind] = true
   const controller = new AbortController()
   submissions.add(controller)
@@ -496,7 +503,7 @@ async function launch(kind: TaskKind, data: Record<string, unknown>) {
 // success only once the task appears in Active tasks, and show an error notice
 // if validation, connection testing, or execution fails.
 async function launchPerf(data: Record<string, unknown>) {
-  const id = `perf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  const id = makeTaskId('perf')
   submitting.value.perf = true
   const controller = new AbortController()
   submissions.add(controller)

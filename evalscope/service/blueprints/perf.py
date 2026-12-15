@@ -48,8 +48,10 @@ from ..utils import (
     create_log_file,
     finish_task,
     get_log_content,
+    resolve_perf_subdir,
     run_in_subprocess,
     run_perf_wrapper,
+    sanitize_perf_subdir,
     serialize_result,
     stop_process,
     task_file_path,
@@ -204,9 +206,10 @@ def run_performance_test():
     except ValueError as error:
         return jsonify({'error': str(error)}), 400
 
+    perf_subdir = sanitize_perf_subdir(perf_args.name or perf_args.model_id)
     perf_args.no_timestamp = True
     perf_args.outputs_dir = os.path.join(OUTPUT_DIR, task_id)
-    perf_args.name = 'perf'
+    perf_args.name = perf_subdir
     perf_args.enable_progress_tracker = True
 
     logger.info(f'[{task_id}] Running performance benchmark for model: {perf_args.model}')
@@ -223,7 +226,7 @@ def run_performance_test():
     # Connection already verified; skip repeating the probe inside the benchmark subprocess.
     perf_args.no_test_connection = True
 
-    create_log_file(task_id, os.path.join('perf', 'benchmark.log'))
+    create_log_file(task_id, os.path.join(perf_subdir, 'benchmark.log'))
 
     task_meta = build_task_info(task_id, 'perf', perf_args, perf_args.alias)
     try:
@@ -287,7 +290,8 @@ def get_performance_log():
     page = request.args.get('page', 500, type=int)
 
     try:
-        result = get_log_content(task_id, os.path.join('perf', 'benchmark.log'), start_line, page)
+        perf_subdir = resolve_perf_subdir(task_id)
+        result = get_log_content(task_id, os.path.join(perf_subdir, 'benchmark.log'), start_line, page)
         return json_response(LogResponse, result)
     except Exception as e:
         logger.error(f'Failed to get performance log: {str(e)}')
@@ -310,7 +314,8 @@ def get_performance_progress():
     except ValueError:
         return jsonify({'error': 'Invalid task_id'}), 400
     try:
-        progress_file = task_file_path(task_id, os.path.join('perf', 'progress.json'))
+        perf_subdir = resolve_perf_subdir(task_id)
+        progress_file = task_file_path(task_id, os.path.join(perf_subdir, 'progress.json'))
         with open(progress_file, 'r', encoding='utf-8') as f:
             progress = json.load(f)
         return json_response(ProgressResponse, progress)
@@ -592,7 +597,7 @@ def delete_perf_run():
         return jsonify({'error': 'path is required'}), 400
 
     # Running-task protection: in the service layout the run path is
-    # ``<task_id>/perf``, so refuse deletion while that task is still active.
+    # ``<task_id>/<model_id>`` (or legacy ``<task_id>/perf``), so refuse deletion while active.
     segments = set(rel_path.replace('\\', '/').strip('/').split('/'))
     running = segments & active_task_ids()
     if running:

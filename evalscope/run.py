@@ -81,7 +81,7 @@ def setup_work_directory(task_cfg: TaskConfig):
         task_cfg.work_dir = task_cfg.use_cache
         logger.info(f'Set resume from {task_cfg.work_dir}')
     elif not task_cfg.no_timestamp:
-        task_cfg.work_dir = os.path.join(task_cfg.work_dir, run_time)
+        task_cfg.work_dir = os.path.join(task_cfg.work_dir, f'{run_time}_eval')
 
     outputs = OutputsStructure(outputs_dir=task_cfg.work_dir)
 

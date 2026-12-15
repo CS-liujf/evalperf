@@ -58,7 +58,7 @@ function reportHref(run: PerfRunSummary): string {
 const columns: DataTableColumns<PerfRunSummary> = [
   { type: 'selection' },
   {
-    title: 'Model / Report',
+    title: 'Report',
     key: 'model',
     minWidth: 270,
     align: 'center',

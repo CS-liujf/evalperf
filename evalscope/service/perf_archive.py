@@ -131,9 +131,10 @@ def extract_timestamp(rel_path: str, abs_path: str) -> str:
     if recorded:
         return recorded
     for seg in segments:
+        base_seg = re.sub(r'_(?:eval|perf)$', '', seg)
         for fmt in ('%Y%m%d_%H%M%S', '%Y%m%d'):
             try:
-                return datetime.strptime(seg, fmt).isoformat()
+                return datetime.strptime(base_seg, fmt).isoformat()
             except ValueError:
                 continue
     try:

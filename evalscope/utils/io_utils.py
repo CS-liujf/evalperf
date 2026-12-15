@@ -542,16 +542,18 @@ def get_latest_folder_path(work_dir: str) -> Optional[str]:
         Optional[str]: Absolute path to the latest timestamped folder, or
         ``None`` when no matching folders are found.
     """
-    timestamp_pattern = re.compile(r'^\d{8}_\d{6}$')
-    folders = [
-        f for f in os.listdir(work_dir) if os.path.isdir(os.path.join(work_dir, f)) and timestamp_pattern.match(f)
+    timestamp_pattern = re.compile(r'^(\d{8}_\d{6})(?:_(?:eval|perf))?$')
+    matches = [
+        (f, m.group(1))
+        for f in os.listdir(work_dir)
+        if os.path.isdir(os.path.join(work_dir, f)) and (m := timestamp_pattern.match(f))
     ]
 
-    if not folders:
+    if not matches:
         print(f'>> No timestamped folders found in {work_dir}!')
         return None
 
-    latest = max(folders, key=lambda name: datetime.strptime(name, '%Y%m%d_%H%M%S'))
+    latest, _ = max(matches, key=lambda item: datetime.strptime(item[1], '%Y%m%d_%H%M%S'))
     return os.path.join(work_dir, latest)
 
 

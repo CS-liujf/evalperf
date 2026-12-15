@@ -14,22 +14,28 @@ from evalscope.utils.logger import get_logger
 from evalscope.utils.uri_utils import sanitize_endpoint
 
 from ..responses import json_response
-from ..utils import OUTPUT_DIR, list_active_tasks, read_task_manifest, task_file_path, validate_task_id
+from ..utils import (
+    OUTPUT_DIR,
+    list_active_tasks,
+    read_task_manifest,
+    resolve_perf_subdir,
+    task_file_path,
+    validate_task_id,
+)
 
 logger = get_logger()
 
 bp_tasks = Blueprint('tasks', __name__, url_prefix='/api/v1/tasks')
 
-# Progress tracker file location relative to the task output directory, per kind.
-_PROGRESS_SUBPATH = {
-    'eval': 'progress.json',
-    'perf': os.path.join('perf', 'progress.json'),
-}
-
-
 def _read_progress_percent(task_id: str, kind: str) -> float | None:
-    sub_path = _PROGRESS_SUBPATH.get(kind)
-    if not sub_path:
+    if kind == 'eval':
+        sub_path = 'progress.json'
+    elif kind == 'perf':
+        try:
+            sub_path = os.path.join(resolve_perf_subdir(task_id), 'progress.json')
+        except ValueError:
+            return None
+    else:
         return None
     try:
         progress_file = task_file_path(task_id, sub_path)
@@ -82,12 +88,12 @@ def _set_report_links(info: ActiveTaskInfo, run_dir: str) -> None:
     if info.kind == 'perf':
         from ..perf_archive import build_run_summary
 
-        perf_dir = os.path.join(run_dir, 'perf')
-        if os.path.isfile(os.path.join(perf_dir, 'perf_report.html')):
-            info.html_report_url = f'/api/v1/perf/report?{task_query}'
-        summary = build_run_summary(task_id + '/perf', perf_dir)
+        perf_subdir = resolve_perf_subdir(task_id)
+        perf_dir = os.path.join(run_dir, perf_subdir)
+        rel_path = f'{task_id}/{perf_subdir}'
+        summary = build_run_summary(rel_path, perf_dir)
         if summary and summary['num_runs'] > 0:
-            path_query = urlencode({'path': task_id + '/perf'})
+            path_query = urlencode({'path': rel_path})
             info.report_url = f'/perf-report?{root_query}&{path_query}'
         return
 
@@ -119,7 +125,14 @@ def get_task(task_id: str) -> ResponseReturnValue:
     if manifest is None:
         if not os.path.isdir(run_dir):
             return jsonify({'error': 'Task not found'}), 404
-        manifest = {'kind': 'perf' if os.path.isdir(os.path.join(run_dir, 'perf')) else 'eval'}
+        from ..perf_archive import is_run_dir
+
+        has_perf_dir = any(
+            is_run_dir(os.path.join(run_dir, entry))
+            for entry in os.listdir(run_dir)
+            if os.path.isdir(os.path.join(run_dir, entry))
+        )
+        manifest = {'kind': 'perf' if has_perf_dir else 'eval'}
     try:
         info = _saved_task_info(task_id, manifest)
     except ValidationError:

@@ -172,7 +172,7 @@ def get_output_path(args: Arguments) -> str:
     if args.no_timestamp:
         output_path = os.path.join(args.outputs_dir, name)
     else:
-        current_time_str = current_time().strftime('%Y%m%d_%H%M%S')
+        current_time_str = f"{current_time().strftime('%Y%m%d_%H%M%S')}_perf"
         output_path = os.path.join(args.outputs_dir, current_time_str, name)
     if not os.path.exists(output_path):
         os.makedirs(output_path, exist_ok=True)

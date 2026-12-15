@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from collections import deque
 from datetime import datetime
@@ -18,6 +19,61 @@ if TYPE_CHECKING:
 OUTPUT_DIR = os.path.abspath(os.getenv('EVALSCOPE_OUTPUT_DIR', DEFAULT_WORK_DIR))
 
 TASK_INFO_FILENAME = 'task_info.json'
+_UNSAFE_DIR_RE = re.compile(r'[<>:"|?*\\/\0]')
+_EVAL_SUBDIRS = frozenset({'reports', 'predictions', 'reviews', 'logs', 'configs'})
+
+
+def sanitize_perf_subdir(name: Optional[str]) -> str:
+    """Mirror ``db_util.get_output_path`` sanitization for perf run sub-directories."""
+    raw = (name or '').strip()
+    cleaned = _UNSAFE_DIR_RE.sub('_', raw)
+    if not cleaned or cleaned in ('.', '..'):
+        return 'perf'
+    return cleaned
+
+
+def resolve_perf_subdir(task_id: str) -> str:
+    """Locate the perf run sub-directory under ``OUTPUT_DIR/<task_id>``.
+
+    Service-launched perf runs use ``<model_id>`` (matching CLI ``evalscope perf``),
+    while older runs used a literal ``perf`` sub-directory.
+    """
+    validate_task_id(task_id)
+    run_dir = os.path.join(OUTPUT_DIR, task_id)
+    if os.path.isdir(run_dir):
+        candidates: list[str] = []
+        try:
+            for entry in sorted(os.listdir(run_dir)):
+                if entry in _EVAL_SUBDIRS:
+                    continue
+                child = os.path.join(run_dir, entry)
+                if not os.path.isdir(child):
+                    continue
+                candidates.append(entry)
+                if os.path.isfile(os.path.join(child, 'benchmark.log')) or os.path.isfile(
+                    os.path.join(child, 'progress.json')
+                ):
+                    return entry
+        except OSError:
+            pass
+        if len(candidates) == 1:
+            return candidates[0]
+        manifest = read_task_manifest(run_dir) or {}
+        model = manifest.get('model')
+        if isinstance(model, str) and model.strip():
+            preferred = sanitize_perf_subdir(os.path.basename(model.strip()))
+            if preferred in candidates:
+                return preferred
+        if 'perf' in candidates:
+            return 'perf'
+        if candidates:
+            return candidates[0]
+
+    manifest = read_task_manifest(run_dir) if os.path.isdir(run_dir) else None
+    model = (manifest or {}).get('model')
+    if isinstance(model, str) and model.strip():
+        return sanitize_perf_subdir(os.path.basename(model.strip()))
+    return 'perf'
 
 
 def validate_task_id(task_id: str) -> None:
@@ -204,16 +260,25 @@ def read_task_manifest(run_dir: str) -> Optional[dict]:
     return manifest if isinstance(manifest, dict) else None
 
 
+_DATED_RUN_ID_RE = re.compile(r'^(\d{8}_\d{6})(?:_(?:eval|perf))?$')
+
+
 def recorded_start_time(run_id: str, run_dir: Optional[str]) -> Optional[str]:
     """Return when a service-launched run started, or ``None`` when the run does not record it.
 
-    Uses ``started_at`` from the task manifest in *run_dir*, else the epoch milliseconds in an
-    ``eval_<ms>`` or ``perf_<ms>`` run id.
+    Uses ``started_at`` from the task manifest in *run_dir*, else a dated
+    ``YYYYMMDD_HHMMSS(_eval|_perf)`` run id or legacy ``eval_<ms>`` / ``perf_<ms>`` id.
     """
     started_at = (read_task_manifest(run_dir) or {}).get('started_at') if run_dir else None
     if isinstance(started_at, str):
         try:
             return datetime.fromisoformat(started_at).isoformat()
+        except ValueError:
+            pass
+    dated = _DATED_RUN_ID_RE.match(run_id)
+    if dated:
+        try:
+            return datetime.strptime(dated.group(1), '%Y%m%d_%H%M%S').isoformat()
         except ValueError:
             pass
     prefix, _, epoch_ms = run_id.rpartition('_')
