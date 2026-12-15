@@ -5,7 +5,7 @@ import math
 import os
 from typing import Optional
 
-from flask import Blueprint, current_app, jsonify, request, send_file
+from flask import Blueprint, current_app, jsonify, request
 from tabulate import tabulate
 
 from evalscope.metrics.semantics import resolve_perf_semantics
@@ -24,7 +24,6 @@ from evalscope.service.api_models import (
     ListPerfRunsResponse,
     LogResponse,
     PerfDetailResponse,
-    PerfFigureResponse,
     PerfInlineAccuracyResponse,
     PerfInlineAccuracyTurnDetailResponse,
     PerfRequestConversationResponse,
@@ -112,12 +111,6 @@ def _build_perf_table(result, api_type: str = None) -> str:
 
 
 bp_perf = Blueprint('perf', __name__, url_prefix='/api/v1/perf')
-
-
-def _send_safe_perf_report(report_file: str):
-    from evalscope.perf.utils.report.generate_report import is_current_perf_report
-
-    return send_file(report_file, mimetype='text/html', as_attachment=not is_current_perf_report(report_file))
 
 
 def _validate_performance_config(args: PerfArguments) -> None:
@@ -274,29 +267,6 @@ def stop_performance_test():
         return jsonify({'error': f'No running task found for task_id: {task_id}'}), 404
 
 
-@bp_perf.route('/report', methods=['GET'])
-def get_performance_report():
-    """Get the HTML performance report for a completed task.
-
-    Query params:
-        task_id (str): the task identifier
-    """
-    task_id = request.args.get('task_id')
-    if not task_id:
-        return jsonify({'error': 'task_id is required'}), 400
-
-    try:
-        validate_task_id(task_id)
-    except ValueError as e:
-        return jsonify({'error': str(e)}), 400
-
-    try:
-        report_file = perf_archive.ensure_history_report(OUTPUT_DIR, os.path.join(task_id, 'perf'))
-        return _send_safe_perf_report(report_file)
-    except PerfArchiveError as e:
-        return jsonify({'error': e.message}), e.status
-
-
 @bp_perf.route('/log', methods=['GET'])
 def get_performance_log():
     """Get performance benchmark log content with pagination.
@@ -428,89 +398,6 @@ def get_perf_detail():
         return jsonify({'error': e.message}), e.status
     except Exception as e:
         logger.error(f'Failed to load perf detail for {rel_path}: {e}')
-        return jsonify({'error': str(e)}), 500
-
-
-@bp_perf.route('/figure', methods=['GET'])
-def get_perf_figure():
-    """Return a validated Plotly figure for native client-side rendering."""
-    from evalscope.perf.utils.report.perf_charts import FIGURE_JSON
-
-    rel_path = request.args.get('path')
-    if not rel_path:
-        return jsonify({'error': 'path is required'}), 400
-    token = FIGURE_JSON.set(True)
-    try:
-        figure = perf_archive.render_chart(
-            _root_path(),
-            rel_path,
-            request.args.get('chart_type', 'latency'),
-            request.args.get('run'),
-            'light' if request.args.get('theme') == 'light' else 'dark',
-            figure_json=True,
-        )
-        return json_response(PerfFigureResponse, json.loads(figure))
-    except PerfArchiveError as exc:
-        return jsonify({'error': exc.message}), exc.status
-    except Exception as exc:
-        logger.exception(f'Failed to build perf figure: {exc}')
-        return jsonify({'error': str(exc)}), 500
-    finally:
-        FIGURE_JSON.reset(token)
-
-
-@bp_perf.route('/chart', methods=['GET'])
-def get_perf_chart():
-    """Render a single chart as standalone Plotly HTML for a perf run.
-
-    Query params:
-        root_path  (str): output root directory
-        path       (str): run directory path relative to root
-        chart_type (str): sweep (latency|ttft|tpot|rps|throughput|success) or
-                          per-run (percentile_latency|percentile_token|
-                          req_latency|req_ttft_tpot|req_tokens|req_success)
-        run        (str): required for per-run chart types; the run sub-dir name
-        theme      (str): 'dark' (default) or 'light'
-    """
-    rel_path = request.args.get('path')
-    chart_type = request.args.get('chart_type', 'latency')
-    run_name = request.args.get('run')
-    theme = 'light' if request.args.get('theme') == 'light' else 'dark'
-    if not rel_path:
-        return jsonify({'error': 'path is required'}), 400
-    try:
-        html = perf_archive.render_chart(_root_path(), rel_path, chart_type, run_name, theme)
-        return html, 200, {'Content-Type': 'text/html'}
-    except PerfArchiveError as e:
-        return jsonify({'error': e.message}), e.status
-    except Exception as e:
-        logger.error(f'Failed to render perf chart {chart_type} for {rel_path}: {e}')
-        return jsonify({'error': str(e)}), 500
-
-
-@bp_perf.route('/compare/chart', methods=['GET'])
-def get_perf_compare_chart():
-    """Overlay a single sweep metric across multiple perf-run directories.
-
-    Query params:
-        root_path  (str): output root directory
-        paths      (str): ';'-separated run directory paths (relative to root)
-        chart_type (str): sweep metric (latency|ttft|tpot|rps|throughput|success)
-        theme      (str): 'dark' (default) or 'light'
-    """
-    paths_raw = request.args.get('paths', '')
-    chart_type = request.args.get('chart_type', 'rps')
-    theme = 'light' if request.args.get('theme') == 'light' else 'dark'
-    rel_paths = [p for p in paths_raw.split(';') if p.strip()]
-    if not rel_paths:
-        return jsonify({'error': 'paths is required'}), 400
-    try:
-        html = perf_archive.render_compare_chart(_root_path(), rel_paths, chart_type, theme)
-        return html, 200, {'Content-Type': 'text/html'}
-    except PerfArchiveError as e:
-        return jsonify({'error': e.message}), e.status
-    except Exception as e:
-        logger.error(f'Failed to render perf compare chart {chart_type}: {e}')
         return jsonify({'error': str(e)}), 500
 
 
@@ -687,27 +574,6 @@ def get_perf_inline_accuracy_turn():
         return jsonify({'error': e.message}), e.status
     except Exception as e:
         logger.error(f'Failed to load inline accuracy turn {turn_index} for {rel_path}/{run_name}: {e}')
-        return jsonify({'error': str(e)}), 500
-
-
-@bp_perf.route('/history/report', methods=['GET'])
-def get_perf_history_report():
-    """Serve (or lazily generate) the full HTML report for a historical perf run.
-
-    Query params:
-        root_path (str): output root directory
-        path      (str): run directory path relative to root
-    """
-    rel_path = request.args.get('path')
-    if not rel_path:
-        return jsonify({'error': 'path is required'}), 400
-    try:
-        report_file = perf_archive.ensure_history_report(_root_path(), rel_path)
-        return _send_safe_perf_report(report_file)
-    except PerfArchiveError as e:
-        return jsonify({'error': e.message}), e.status
-    except Exception as e:
-        logger.error(f'Failed to serve perf history report for {rel_path}: {e}')
         return jsonify({'error': str(e)}), 500
 
 

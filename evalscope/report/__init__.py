@@ -16,7 +16,6 @@ if TYPE_CHECKING:
     )
     from .generator import ReportGenerator
     from .ref import ReportRef
-    from .renderer import gen_html_report_file
     from .report import (
         BenchmarkAnalysisContext,
         Category,
@@ -57,9 +56,6 @@ else:
             'Subset',
             'Metric',
             'build_analysis_context',
-        ],
-        'renderer': [
-            'gen_html_report_file',
         ],
     }
 

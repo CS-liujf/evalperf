@@ -17,9 +17,6 @@ importers:
       naive-ui:
         specifier: ^2.45.3
         version: 2.45.3(vue@3.5.45(typescript@6.0.3))
-      plotly.js-dist-min:
-        specifier: ^4.3.0
-        version: 4.3.0
       vditor:
         specifier: ^4.0.1
         version: 4.0.1
@@ -42,9 +39,6 @@ importers:
       '@types/node':
         specifier: ^24.12.2
         version: 24.19.2
-      '@types/plotly.js':
-        specifier: ^3.0.15
-        version: 3.0.15
       '@vitejs/plugin-vue':
         specifier: ^6.0.11
         version: 6.0.11(vite@8.3.8(@types/node@24.19.2)(jiti@2.7.0)(tsx@4.20.6))(vue@3.5.45(typescript@6.0.3))
@@ -615,9 +609,6 @@ packages:
   '@types/node@24.19.2':
     resolution: {integrity: sha512-93d49wCWJkCyN87MxLpNN6KXPCwFw7bVUg79mGUV1OS40JGWwVCr8n61DXCSqz7CV6/VfPkb7xec7uP2M+QHWQ==}
 
-  '@types/plotly.js@3.0.15':
-    resolution: {integrity: sha512-ftBxk2fB7BxxeMpT0IVEb/3HKpYTXO5nCdR5mGEz6gHpLd6GGRFxvDVoG1gpD/gBAgoN36KIyRflxCnOfWlskQ==}
-
   '@vicons/ionicons-v5@0.0.4':
     resolution: {integrity: sha512-jW/WTChokfYEjpPtdTmEN1npQvWwxrBl4gf/UwwiUhPq04JUrliAKoQPeZxVvoMBFRZvLP0mdIEqIpinqy84gA==}
 
@@ -1064,9 +1055,6 @@ packages:
     resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
     engines: {node: '>=20'}
     hasBin: true
-
-  plotly.js-dist-min@4.3.0:
-    resolution: {integrity: sha512-Vv1gkRoFXiCDmGDe1q22jEvTSJgB+nASs5tzkqotUTIXfP++N0hAOaqVN3QMgGPxsuBRviupX8+1dJX/V6jqgA==}
 
   postcss@8.5.33:
     resolution: {integrity: sha512-RVHEU9/Pp1Fnjr/MpAJsZoADukCKhfIi15OunEYiGktIkYLkPVvC1sioWolGDS7XByMTx9m/IGbro0Js13zhnQ==}
@@ -1755,8 +1743,6 @@ snapshots:
     dependencies:
       undici-types: 7.24.6
 
-  '@types/plotly.js@3.0.15': {}
-
   '@vicons/ionicons-v5@0.0.4(typescript@6.0.3)':
     dependencies:
       vue: 3.5.45(typescript@6.0.3)
@@ -2239,8 +2225,6 @@ snapshots:
   playwright@1.65.1:
     dependencies:
       playwright-core: 1.65.1
-
-  plotly.js-dist-min@4.3.0: {}
 
   postcss@8.5.33:
     dependencies:

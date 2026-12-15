@@ -69,7 +69,6 @@ export interface WebApiContracts {
   perf_conversation_message: PerfConversationMessage;
   perf_dataset_entry: PerfDatasetEntry;
   perf_detail_response: PerfDetailResponse;
-  perf_figure_response: PerfFigureResponse;
   perf_inline_accuracy_domain: PerfInlineAccuracyDomain;
   perf_inline_accuracy_excluded_turn: PerfInlineAccuracyExcludedTurn;
   perf_inline_accuracy_message: PerfInlineAccuracyMessage;
@@ -582,17 +581,6 @@ export interface PerfSummaryRow {
   };
   values: {
     [k: string]: number | null;
-  };
-}
-/**
- * Plotly figure data rendered by the Vue client, without HTML or scripts.
- */
-export interface PerfFigureResponse {
-  data: {
-    [k: string]: any;
-  }[];
-  layout: {
-    [k: string]: any;
   };
 }
 export interface PerfInlineAccuracyDomain {

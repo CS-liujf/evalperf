@@ -4,7 +4,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from jinja2 import Environment, FileSystemLoader
 
 from evalscope.report import ReportRef
 from evalscope.service.api_models import ActiveTaskInfo
@@ -153,37 +152,3 @@ def test_bad_request_is_400_without_echoing_config(client, scope: str) -> None:
     assert b'SECRET' not in response.data
     assert client.post(f'/api/v1/{scope}/stop?task_id=..').status_code == 400
     assert client.get(f'/api/v1/{scope}/progress?task_id=..').status_code == 400
-
-
-def test_unrebuildable_old_html_is_download_only(client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from evalscope.service.blueprints import perf
-    monkeypatch.setattr(perf, 'OUTPUT_DIR', str(tmp_path))
-    folder = tmp_path / 'old_perf' / 'perf'
-    folder.mkdir(parents=True)
-    (folder / 'perf_report.html').write_text('<script>window.oldReportExecuted=true</script>')
-    response = client.get('/api/v1/perf/report?task_id=old_perf')
-    assert response.status_code == 200
-    assert response.headers['Content-Disposition'].startswith('attachment;')
-
-
-def test_render_marker_only_identifies_the_generated_header(tmp_path: Path) -> None:
-    from evalscope.perf.utils.report.generate_report import PERF_HTML_MARKER, is_current_perf_report
-
-    report = tmp_path / 'perf_report.html'
-    assert not is_current_perf_report(str(report))
-    report.write_text(f'<!DOCTYPE html>\n{PERF_HTML_MARKER}\n<html></html>', encoding='utf-8')
-    assert is_current_perf_report(str(report))
-    report.write_text(f'<html><body>{PERF_HTML_MARKER}</body></html>', encoding='utf-8')
-    assert not is_current_perf_report(str(report))
-
-
-def test_html_identity_text_is_escaped_without_escaping_charts() -> None:
-    root = Path(__file__).parents[2] / 'evalscope' / 'report' / 'template'
-    template = Environment(loader=FileSystemLoader(root), autoescape=False).get_template('perf_report.html.j2')
-    value = '<script>window.aliasExecuted=true</script>'
-    html = template.render(model=value, alias=value, api_type='openai', dataset='qa', endpoint='host:8000',
-                           basic_info={'Alias': value}, default_lang='en', generated_at='',
-                           latency_tabs=[{'label': 'Latency', 'chart': '<div id="trusted-chart"></div>'}])
-    assert value not in html
-    assert '&lt;script&gt;window.aliasExecuted=true&lt;/script&gt;' in html
-    assert '<div id="trusted-chart"></div>' in html

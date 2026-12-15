@@ -340,10 +340,3 @@ class PerfDatasetEntry(ApiResponseModel):
 class ListPerfDatasetsResponse(ApiResponseModel):
     datasets: List[PerfDatasetEntry]
     total: int
-
-
-class PerfFigureResponse(ApiResponseModel):
-    """Plotly figure data rendered by the Vue client, without HTML or scripts."""
-
-    data: List[Dict[str, Any]]
-    layout: Dict[str, Any]

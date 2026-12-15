@@ -147,7 +147,7 @@ def evaluate_model(task_config: TaskConfig, outputs: OutputsStructure) -> dict:
     from evalscope.api.evaluator import Evaluator
     from evalscope.api.model.lazy_model import LazyModel
     from evalscope.api.registry import create_evaluator, get_benchmark
-    from evalscope.report import Report, gen_html_report_file, gen_perf_table, gen_table
+    from evalscope.report import Report, gen_perf_table, gen_table
     from evalscope.utils.tqdm_utils import TqdmLogging as tqdm
     from evalscope.utils.tqdm_utils import make_tracker
 
@@ -255,12 +255,6 @@ def evaluate_model(task_config: TaskConfig, outputs: OutputsStructure) -> dict:
     except Exception:
         logger.error('Failed to generate perf table.')
 
-    # Generate interactive HTML report
-    try:
-        html_path = gen_html_report_file(outputs.reports_dir)
-        logger.info(f'HTML report generated: {html_path}')
-    except Exception as e:
-        logger.error(f'Failed to generate HTML report: {e}')
     # Clean up
     if model is not None:
         import gc

@@ -2,11 +2,7 @@
 
 These builders operate purely on :class:`~evalscope.perf.utils.perf_models.RunData`
 aggregates (summary + percentiles) and never touch the per-request DB rows, so
-they are cheap to call from both the HTML report generator
-(:mod:`evalscope.perf.utils.report.generate_report`) and the web-service archive
-endpoints. Promoting them to this public module lets both render identical
-Basic-Info / summary-table / recommendations without importing private
-underscored helpers.
+they are cheap to call from the web-service archive endpoints.
 """
 
 from __future__ import annotations

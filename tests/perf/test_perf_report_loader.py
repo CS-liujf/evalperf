@@ -10,11 +10,8 @@ generated.
 """
 import json
 import os
-import re
 import tempfile
 import unittest
-from pathlib import Path
-from types import SimpleNamespace
 
 
 def _write_json(path: str, obj: object) -> None:
@@ -65,44 +62,6 @@ class TestPerfReportLoader(unittest.TestCase):
         run = self._by_dir()['parallel_2_number_5']
         self.assertFalse(run.is_open_loop)
         self.assertEqual(run.name, 'Parallel 2 / Number 5')
-
-    def test_x_axis_detects_open_loop(self):
-        from evalscope.perf.utils.report import perf_charts
-        run = self._by_dir()['rate_-1.0_number_30']
-        _, x_title = perf_charts._x_axis([run])
-        self.assertEqual(x_title, 'Rate (req/s)')
-
-    def test_x_axis_closed_loop(self):
-        from evalscope.perf.utils.report import perf_charts
-        run = self._by_dir()['parallel_2_number_5']
-        _, x_title = perf_charts._x_axis([run])
-        self.assertEqual(x_title, 'Concurrency')
-
-    def test_request_x_axis_starts_at_zero_with_sparse_ticks(self):
-        from evalscope.perf.utils.report import perf_charts
-
-        for count in (1, 6, 50, 500, 5000):
-            axis = perf_charts._request_x_axis(count)
-            top = max(count - 1, 1)
-            self.assertEqual(axis['range'], [0, top])
-            self.assertLessEqual(len(range(0, top + 1, axis['dtick'])), 11)
-        self.assertEqual(perf_charts._request_x_axis(6)['dtick'], 1)
-        self.assertEqual(perf_charts._request_x_axis(50)['dtick'], 5)
-        self.assertEqual(perf_charts._request_x_axis(500)['dtick'], 50)
-
-    def test_html_percentiles_distinguish_missing_values_from_zero(self) -> None:
-        from evalscope.perf.utils.report.generate_report import gen_perf_html_report
-
-        _write_json(
-            os.path.join(self.tmp, 'parallel_2_number_5', 'benchmark_percentile.json'),
-            [{'Percentiles': '99%', 'Latency (s)': 0, 'TTFT (ms)': float('nan'), 'TPOT (ms)': float('inf')}],
-        )
-        report = gen_perf_html_report(self.tmp, {}, SimpleNamespace(api='openai'))
-        cells = re.findall(r'<td class="num-cell">([^<]*)</td>', Path(report).read_text())
-        self.assertIn('0.0', cells)
-        self.assertIn('—', cells)
-        self.assertNotIn('nan', cells)
-        self.assertNotIn('inf', cells)
 
 
 if __name__ == '__main__':

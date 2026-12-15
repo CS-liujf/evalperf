@@ -142,23 +142,6 @@ class TestSemanticsEndToEnd:
         assert df.iloc[0]['Score'] == pytest.approx(report.primary_metric.score)
         assert isinstance(df.iloc[0]['Score'], float)
 
-    def test_html_report_shows_the_same_formatted_value(
-        self, report: Report, scenario, benchmark, primary_metric, agg_scores, expected_semantic_id, tmp_path: Path
-    ) -> None:
-        from evalscope.report.renderer import gen_html_report_file
-
-        reports_dir = tmp_path / 'reports' / 'test-model'
-        reports_dir.mkdir(parents=True)
-        (reports_dir / f'{benchmark}.json').write_text(report.to_json_str(), encoding='utf-8')
-
-        html_path = gen_html_report_file(str(tmp_path / 'reports'))
-        html = Path(html_path).read_text(encoding='utf-8')
-
-        semantics = report.primary_metric.semantics
-        expected_value = format_metric_value(report.primary_metric.score, semantics)
-        assert semantics.metric_name in html, scenario
-        assert expected_value in html, f'{scenario}: expected {expected_value!r} in the HTML report'
-
     def test_api_payload_carries_the_same_contract(
         self, report: Report, scenario, benchmark, primary_metric, agg_scores, expected_semantic_id
     ) -> None:

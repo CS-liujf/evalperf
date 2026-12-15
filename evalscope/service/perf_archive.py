@@ -1,4 +1,4 @@
-"""Historical perf-run archive: discovery, view-models, charts, request paging.
+"""Historical perf-run archive: discovery, view-models, request paging.
 
 This module holds all the non-HTTP logic behind the ``/api/v1/perf/*`` archive
 endpoints so the Flask blueprint stays thin (route parsing + JSON/error
@@ -18,10 +18,8 @@ import re
 import shutil
 import statistics
 from datetime import datetime
-from types import SimpleNamespace
 from typing import Dict, List, Optional
 
-from evalscope.constants import PLOTLY_CDN_URL
 from evalscope.perf.utils.perf_constants import Metrics
 from evalscope.perf.utils.report.summary import (
     build_basic_info,
@@ -43,27 +41,6 @@ _PARALLEL_RE = re.compile(r'^parallel_(\d+)_number_(\d+)$')
 _RATE_RE = re.compile(r'^rate_(-?[\d.]+)_number_(\d+)$')
 # Bound recursive scan depth so large output trees stay cheap to walk.
 MAX_SCAN_DEPTH = 3
-
-# Sweep chart_type -> (builder attr, needs is_embedding flag). One point per run.
-SWEEP_CHARTS = {
-    'latency': ('build_latency_chart', False),
-    'ttft': ('build_ttft_chart', False),
-    'tpot': ('build_tpot_chart', False),
-    'rps': ('build_rps_chart', False),
-    'throughput': ('build_throughput_chart', True),
-    'success': ('build_success_chart', False),
-}
-
-# Per-run request-detail chart_type -> tab label from build_request_detail_tabs.
-REQUEST_CHARTS = {
-    'req_latency': 'Latency',
-    'req_ttft_tpot': 'TTFT / TPOT / ITL',
-    'req_tokens': 'Tokens',
-    'req_success': 'Success',
-}
-
-# Per-run percentile chart_type -> index into build_percentile_chart() tuple.
-PERCENTILE_CHARTS = {'percentile_latency': 0, 'percentile_token': 1}
 
 
 class PerfArchiveError(Exception):
@@ -926,149 +903,6 @@ def load_inline_accuracy_turn(root: str, rel_path: str, run_name: str, turn_inde
         'expected': expected,
         'model': model,
     }
-
-
-# ------------------------------------------------------------------
-# Charts
-# ------------------------------------------------------------------
-
-
-def wrap_chart_html(div: str) -> str:
-    """Wrap a Plotly <div> into a standalone HTML page that fills the iframe.
-
-    The Plotly graph div is emitted with ``height:100%``; without giving the
-    html/body and the wrapping div a definite height it collapses to Plotly's
-    default size and overflows the fixed-height iframe (scrollbars + clipping).
-    Forcing the full chain to 100% height and hiding overflow makes the chart
-    fill the iframe cleanly.
-    """
-    return (
-        '<!DOCTYPE html><html><head><meta charset="utf-8">'
-        f'<script src="{PLOTLY_CDN_URL}" charset="utf-8"></script>'
-        '<style>'
-        'html,body{margin:0;padding:0;background:transparent;height:100%;width:100%;overflow:hidden;}'
-        'body>div{height:100%;width:100%;}'
-        '.plotly-graph-div,.js-plotly-plot{width:100%!important;height:100%!important;}'
-        '</style>'
-        f'</head><body>{div}</body></html>'
-    )
-
-
-def render_chart(
-    root: str, rel_path: str, chart_type: str, run_name: Optional[str], theme: str, *, figure_json: bool = False
-) -> str:
-    """Render one chart (sweep or per-run) as standalone Plotly HTML."""
-    known = set(SWEEP_CHARTS) | set(REQUEST_CHARTS) | set(PERCENTILE_CHARTS)
-    if chart_type not in known:
-        raise PerfArchiveError(f'Unknown chart_type: {chart_type}', 400)
-
-    run_dir = resolve_run_dir(root, rel_path)
-    if run_dir is None:
-        raise PerfArchiveError('Invalid path', 400)
-
-    from evalscope.perf.utils.report import perf_charts
-    from evalscope.perf.utils.report.perf_data import RunLoader
-
-    runs = _load_runs(run_dir, with_requests=False)
-    if not runs:
-        raise PerfArchiveError(f'No perf runs found under: {rel_path}', 404)
-    input_only = Metrics.is_input_only((runs[0].args or {}).get('api', ''))
-    if input_only and chart_type in ('ttft', 'tpot', 'req_ttft_tpot', 'percentile_token'):
-        raise PerfArchiveError('Token-generation timings are not applicable to input-only APIs', 404)
-
-    if chart_type in SWEEP_CHARTS:
-        builder_name, needs_emb = SWEEP_CHARTS[chart_type]
-        builder = getattr(perf_charts, builder_name)
-        div = builder(runs, input_only, theme=theme) if needs_emb else builder(runs, theme=theme)
-    else:
-        # Per-run charts require a specific run sub-directory.
-        if not run_name:
-            raise PerfArchiveError('run is required for this chart_type', 400)
-        run = _find_run(runs, run_name)
-        if run is None:
-            raise PerfArchiveError(f'Run not found: {run_name}', 404)
-        if chart_type in PERCENTILE_CHARTS:
-            charts = perf_charts.build_percentile_chart(run, input_only, theme=theme)
-            div = charts[PERCENTILE_CHARTS[chart_type]]
-        else:
-            # Per-request charts need the DB rows for just this one run.
-            full = RunLoader.load_run(os.path.join(run_dir, run_name), run_name, with_requests=True)
-            if full is None:
-                raise PerfArchiveError(f'Run not found: {run_name}', 404)
-            label = REQUEST_CHARTS[chart_type]
-            tabs = perf_charts.build_request_detail_tabs(full, input_only, theme=theme)
-            div = next((t['chart'] for t in tabs if t['label'] == label), '')
-        if not div:
-            raise PerfArchiveError('Chart not available for this run', 404)
-
-    return div if figure_json else wrap_chart_html(div)
-
-
-def render_compare_chart(root: str, rel_paths: List[str], chart_type: str, theme: str) -> str:
-    """Overlay a single sweep metric across multiple perf-run directories."""
-    if chart_type not in SWEEP_CHARTS:
-        raise PerfArchiveError(f'Unknown chart_type: {chart_type}', 400)
-
-    from evalscope.perf.utils.report import perf_charts
-
-    series = []
-    input_modes = set()
-    for rel in rel_paths:
-        run_dir = resolve_run_dir(root, rel)
-        if run_dir is None:
-            raise PerfArchiveError(f'Invalid path: {rel}', 400)
-        runs = _load_runs(run_dir, with_requests=False)
-        if not runs:
-            continue
-        first_args = runs[0].args or {}
-        input_modes.add(Metrics.is_input_only(first_args.get('api', '')))
-        model = first_args.get('model', first_args.get('model_id', rel))
-        ts = extract_timestamp(rel, run_dir)
-        identity = _build_identity_metadata(first_args)
-        label = ' · '.join(
-            str(value) for value in (identity.get('alias') or model, identity.get('api_host'), ts) if value
-        )
-        series.append((label, runs))
-    if not series:
-        raise PerfArchiveError('No perf runs found for the given paths', 404)
-    if len(input_modes) > 1:
-        raise PerfArchiveError('Cannot compare input-only and token-generation runs in the same chart', 400)
-    input_only = input_modes.pop()
-    if input_only and chart_type in ('ttft', 'tpot'):
-        raise PerfArchiveError('Token-generation timings are not applicable to input-only APIs', 404)
-
-    div = perf_charts.build_compare_chart(series, chart_type, is_embedding=input_only, theme=theme)
-    return wrap_chart_html(div)
-
-
-# ------------------------------------------------------------------
-# History report
-# ------------------------------------------------------------------
-
-
-def ensure_history_report(root: str, rel_path: str) -> str:
-    """Return the path to the run's HTML report, generating it lazily if absent."""
-    run_dir = resolve_run_dir(root, rel_path)
-    if run_dir is None:
-        raise PerfArchiveError('Invalid path', 400)
-
-    report_file = os.path.join(run_dir, 'perf_report.html')
-    from evalscope.perf.utils.report.generate_report import gen_perf_html_report, is_current_perf_report
-
-    if is_current_perf_report(report_file):
-        return report_file
-
-    runs = _load_runs(run_dir, with_requests=False)
-    if not runs:
-        if os.path.isfile(report_file):
-            return report_file
-        raise PerfArchiveError(f'No perf runs found under: {rel_path}', 404)
-
-    api_type = (runs[0].args or {}).get('api', '')
-    out_path = gen_perf_html_report(run_dir, {}, SimpleNamespace(api=api_type))
-    if not out_path or not os.path.isfile(out_path):
-        raise PerfArchiveError('Failed to generate perf report', 500)
-    return out_path
 
 
 def delete_run(root: str, rel_path: str) -> None:

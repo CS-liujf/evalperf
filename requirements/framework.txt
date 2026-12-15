@@ -17,7 +17,6 @@ nltk
 openai
 pandas
 pillow
-plotly
 pydantic
 pyyaml>=5.1
 requests

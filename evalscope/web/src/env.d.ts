@@ -1,8 +1,4 @@
 /// <reference types="vite/client" />
-declare module 'plotly.js-dist-min' {
-  import * as Plotly from 'plotly.js'
-  export = Plotly
-}
 // The theme files of ECharts ship no type declarations; importing one only registers
 // the theme, so there is nothing to import by name.
 declare module 'echarts/theme/*'

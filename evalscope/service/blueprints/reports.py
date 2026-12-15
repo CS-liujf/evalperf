@@ -12,39 +12,26 @@ import shutil
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
-import plotly.express as px
-import plotly.graph_objects as go
 from flask import Blueprint, Response, jsonify, request, send_file
 from flask.typing import ResponseReturnValue
 from pydantic import ValidationError
 
-from evalscope.constants import PLOTLY_CDN_URL, PLOTLY_THEME
 from evalscope.metrics.semantics import PrimaryMetricRef
-from evalscope.report import ReportKey, ReportRef, get_data_frame, get_report_list
+from evalscope.report import ReportRef, get_data_frame, get_report_list
 from evalscope.report.combinator import format_num_correct_for_display
 from evalscope.report.data_frames import (
     get_acc_report_df,
     get_compare_report_df,
-    get_comparison_quality_report_df,
     get_model_prediction,
     get_prediction_source_paths,
-    get_quality_metric_df,
-    get_quality_report_df,
     get_report_analysis,
     get_single_dataset_df,
-    load_multi_report_groups,
     load_report_bundle,
     normalize_score,
     report_model_dir,
     scan_report_refs,
 )
 from evalscope.report.report import Report
-from evalscope.report.visualization import (
-    plot_multi_report_radar,
-    plot_single_dataset_scores,
-    plot_single_report_scores,
-    plot_single_report_sunburst,
-)
 from evalscope.service.api_models import (
     AnalysisResponse,
     DataFrameResponse,
@@ -147,12 +134,6 @@ def _root_path() -> str:
     return request.args.get('root_path', current_app.config.get('OUTPUTS_ROOT') or _DEFAULT_ROOT)
 
 
-def _apply_chart_theme(fig: go.Figure, theme: str) -> None:
-    """Apply the Web console theme to a generated Plotly figure."""
-    template = 'plotly_white' if theme == 'light' else PLOTLY_THEME
-    fig.update_layout(template=template)
-
-
 # ------------------------------------------------------------------
 # Helpers
 # ------------------------------------------------------------------
@@ -172,15 +153,6 @@ def _parse_path_ref(run_id: str, model_id: str) -> ReportRef:
         ValidationError: when a segment is not a single, non-escaping name.
     """
     return ReportRef(run_id=run_id, model_id=model_id)
-
-
-def _query_refs() -> List[ReportRef]:
-    """Parse the repeated ``report={run_id}/{model_id}`` query parameter.
-
-    Raises:
-        ValueError: when a value is not a valid flat reference.
-    """
-    return [ReportRef.parse(value.strip()) for value in request.args.getlist('report') if value.strip()]
 
 
 def _extract_timestamp(ref: ReportRef, root: str) -> str:
@@ -334,22 +306,15 @@ def _report_to_service_dict(report: Report) -> dict:
     return report.to_dict()
 
 
-def _refresh_html_report(reports_dir: str) -> None:
-    """Refresh a generated report.html, or remove it if regeneration fails."""
+def _remove_stale_html_report(reports_dir: str) -> None:
+    """Remove a legacy static report.html if present after deleting a model report."""
     html_report = os.path.join(reports_dir, 'report.html')
     if not os.path.isfile(html_report):
         return
-
     try:
-        from evalscope.report import gen_html_report_file
-
-        gen_html_report_file(reports_dir)
-    except Exception as e:
-        logger.warning(f'Failed to refresh report HTML after deletion, removing stale file: {e}')
-        try:
-            os.remove(html_report)
-        except OSError as remove_error:
-            logger.warning(f'Failed to remove stale report HTML {html_report}: {remove_error}')
+        os.remove(html_report)
+    except OSError as remove_error:
+        logger.warning(f'Failed to remove stale report HTML {html_report}: {remove_error}')
 
 
 # ------------------------------------------------------------------
@@ -562,7 +527,7 @@ def delete_report(run_id: str, model_id: str) -> ResponseReturnValue:
         if not has_reports:
             shutil.rmtree(run_dir)
         else:
-            _refresh_html_report(reports_dir)
+            _remove_stale_html_report(reports_dir)
         logger.info(f'Deleted eval report {ref.key} under {run_dir}')
         return json_response(
             DeleteReportResponse,
@@ -750,141 +715,3 @@ def get_html_report(run_id: str) -> ResponseReturnValue:
     except Exception:
         logger.error('Failed to get HTML report', exc_info=True)
         return jsonify({'error': 'Failed to get HTML report'}), 500
-
-
-def _render_chart_html(fig: Optional[go.Figure]) -> Tuple[str, int, dict]:
-    """Turn a figure into standalone Plotly HTML, or an empty-state page when there is nothing to plot."""
-    if fig is None:
-        return (
-            '<html><body style="background:#0f172a;color:#94a3b8;display:flex;align-items:center;'
-            'justify-content:center;height:100vh;font-family:sans-serif;">No data to plot</body></html>',
-            200,
-            {'Content-Type': 'text/html'},
-        )
-
-    _apply_chart_theme(fig, request.args.get('theme', 'dark'))
-    html = fig.to_html(full_html=True, include_plotlyjs=False, config={'responsive': True})
-    plotly_script = f'<script src="{PLOTLY_CDN_URL}" charset="utf-8"></script>'
-    html = html.replace('</head>', f'  {plotly_script}\n</head>')
-    return html, 200, {'Content-Type': 'text/html'}
-
-
-@bp_reports.route('/charts/<chart_type>', methods=['GET'])
-def get_compare_chart(chart_type: str) -> ResponseReturnValue:
-    """Generate a multi-report comparison chart as standalone HTML.
-
-    Query params:
-        root_path (str): output root directory
-        report    (str): repeated ``{run_id}/{model_id}`` reference (one per compared report)
-        theme     (str): 'light' | 'dark'; defaults to the existing dark report theme
-    """
-    if chart_type not in ('radar', 'grouped_bar'):
-        return jsonify({'error': f'Unknown comparison chart type: {chart_type}'}), 400
-
-    try:
-        refs = _query_refs()
-    except ValueError as e:
-        return jsonify({'error': f'Invalid report reference: {e}'}), 400
-    if not refs:
-        return jsonify({'error': 'at least one report is required'}), 400
-
-    try:
-        quality_df = get_comparison_quality_report_df(load_multi_report_groups(_root_path(), refs))
-        fig = None
-        if chart_type == 'radar':
-            fig = plot_multi_report_radar(quality_df)
-        elif not quality_df.empty:
-            color_seq = ['#816DF8', '#0F9C7E', '#fbbf24', '#a78bfa', '#63b3ed']
-            fig = px.bar(
-                quality_df,
-                x=ReportKey.model_name,
-                y=ReportKey.score,
-                color=ReportKey.dataset_name,
-                barmode='group',
-                text=ReportKey.display_score,
-                custom_data=[ReportKey.metric_name, ReportKey.raw_score],
-                color_discrete_sequence=color_seq,
-            )
-            fig.update_traces(
-                textposition='outside',
-                hovertemplate=('%{x}<br>%{customdata[0]}: %{text}<br>Quality: %{y:.3f}<extra>%{fullData.name}</extra>'),
-            )
-            fig.update_layout(
-                template=PLOTLY_THEME,
-                uniformtext_minsize=12,
-                uniformtext_mode='hide',
-                yaxis=dict(range=[0, 1]),
-                margin=dict(t=20, l=20, r=20, b=20),
-                paper_bgcolor='rgba(0,0,0,0)',
-                plot_bgcolor='rgba(0,0,0,0)',
-            )
-        return _render_chart_html(fig)
-    except Exception:
-        logger.error('Failed to generate comparison chart', exc_info=True)
-        return jsonify({'error': 'Failed to generate comparison chart'}), 500
-
-
-@bp_reports.route('/runs/<run_id>/models/<model_id>/charts/<chart_type>', methods=['GET'])
-def get_chart(run_id: str, model_id: str, chart_type: str) -> ResponseReturnValue:
-    """Generate a single-report chart as standalone HTML.
-
-    Path params:
-        chart_type (str): 'scores' | 'sunburst' | 'dataset_scores' | 'histogram'
-
-    Query params:
-        root_path    (str): output root directory
-        dataset_name (str): required for the 'dataset_scores' and 'histogram' charts
-        subset_name  (str): required for the 'histogram' chart
-        theme        (str): 'light' | 'dark'; defaults to the existing dark report theme
-    """
-    try:
-        ref = _parse_path_ref(run_id, model_id)
-    except ValidationError as e:
-        return jsonify({'error': f'Invalid report reference: {e}'}), 400
-
-    root = _root_path()
-    try:
-        fig = None
-        if chart_type == 'histogram':
-            # Score distribution histogram from prediction NScore values
-            dataset_name = request.args.get('dataset_name', '')
-            subset_name = request.args.get('subset_name', '')
-            if not dataset_name or not subset_name:
-                return jsonify({'error': 'dataset_name and subset_name are required for histogram'}), 400
-            work_dir = os.path.join(root, ref.run_id)
-            pred_df = get_model_prediction(work_dir, ref.model_id, dataset_name, subset_name)
-            if pred_df is not None and not pred_df.empty and 'NScore' in pred_df.columns:
-                fig = px.histogram(
-                    pred_df,
-                    x='NScore',
-                    nbins=20,
-                    color_discrete_sequence=['#816DF8'],
-                )
-                fig.update_layout(
-                    template=PLOTLY_THEME,
-                    xaxis_title='Score',
-                    yaxis_title='Count',
-                    margin=dict(t=20, l=20, r=20, b=20),
-                    paper_bgcolor='rgba(0,0,0,0)',
-                    plot_bgcolor='rgba(0,0,0,0)',
-                )
-        else:
-            report_list, _, _ = load_report_bundle(root, ref)
-            if chart_type == 'sunburst':
-                fig = plot_single_report_sunburst(report_list)
-            elif chart_type == 'dataset_scores':
-                dataset_name = request.args.get('dataset_name', '')
-                if not dataset_name:
-                    return jsonify({'error': 'dataset_name is required for dataset_scores'}), 400
-                report_df = get_data_frame(report_list=report_list, flatten_metrics=True, flatten_categories=True)
-                ds_df = get_single_dataset_df(report_df, dataset_name)
-                fig = plot_single_dataset_scores(get_quality_metric_df(report_list, ds_df))
-            elif chart_type == 'scores':
-                fig = plot_single_report_scores(get_quality_report_df(report_list))
-            else:
-                return jsonify({'error': f'Unknown chart type: {chart_type}'}), 400
-
-        return _render_chart_html(fig)
-    except Exception:
-        logger.error('Failed to generate chart', exc_info=True)
-        return jsonify({'error': 'Failed to generate chart'}), 500

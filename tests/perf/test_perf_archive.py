@@ -198,9 +198,6 @@ class TestPerfArchive(unittest.TestCase):
         self.assertEqual(requests.status_code, 200)
         self.assertEqual(requests.get_json()['total'], 2)
 
-        chart = self.client.get('/api/v1/perf/chart', query_string={**query, 'chart_type': 'req_latency'})
-        self.assertEqual(chart.status_code, 200)
-
     def test_detail_returns_summary_fields(self):
         res = self.client.get('/api/v1/perf/detail', query_string={'root_path': self.tmp, 'path': self.cli_rel})
         self.assertEqual(res.status_code, 200)
@@ -250,32 +247,6 @@ class TestPerfArchive(unittest.TestCase):
                 self.assertNotIn('p99_tpot', columns)
                 self.assertNotIn('output_token_throughput', columns)
                 self.assertFalse(body['is_embedding'])
-                for chart_type in ('ttft', 'tpot', 'req_ttft_tpot', 'percentile_token'):
-                    chart = self.client.get('/api/v1/perf/chart', query_string={**query, 'chart_type': chart_type})
-                    self.assertEqual(chart.status_code, 404)
-
-    def test_decision_html_uses_the_same_metric_mode_as_the_web_archive(self) -> None:
-        from pathlib import Path
-        from types import SimpleNamespace
-
-        from evalscope.perf.utils.report.generate_report import gen_perf_html_report
-
-        run_dir = os.path.join(self.tmp, self.cli_rel)
-        _write_json(
-            os.path.join(run_dir, 'parallel_1_number_2', 'benchmark_summary.json'),
-            {'Total Requests': 2, 'Success Requests': 2, 'Request Rate (req/s)': -1},
-        )
-        for api_type in ('systemone', 'autotrust'):
-            with self.subTest(api=api_type):
-                _write_json(
-                    os.path.join(run_dir, 'parallel_1_number_2', 'benchmark_args.json'),
-                    {'model': 'my-model', 'api': api_type, 'dataset': 'line_by_line'},
-                )
-                report = Path(gen_perf_html_report(run_dir, {}, SimpleNamespace(api=api_type))).read_text()
-                self.assertIn('Avg Inp.TPS', report)
-                self.assertNotIn('data-i18n="TTFT"', report)
-                self.assertNotIn('data-i18n="TPOT"', report)
-                self.assertNotIn('data-i18n="card.percentile_curves_token_lat"', report)
 
     def test_detail_includes_pd_metrics_when_measured(self):
         pd_rel = os.path.join('20260103_120000', 'pd-model')
@@ -306,27 +277,9 @@ class TestPerfArchive(unittest.TestCase):
             self.assertNotIn(None, list(row['values'].values()))
         self._assert_optional_columns_pruned(body)
 
-    def test_history_report_serves_existing_html(self):
-        res = self.client.get('/api/v1/perf/history/report', query_string={'root_path': self.tmp, 'path': self.cli_rel})
-        self.assertEqual(res.status_code, 200)
-        self.assertIn(b'perf report', res.data)
-
     def test_path_traversal_is_rejected(self):
         res = self.client.get('/api/v1/perf/detail', query_string={'root_path': self.tmp, 'path': '../../etc'})
         self.assertEqual(res.status_code, 400)
-
-    def test_chart_returns_plotly_html(self):
-        pytest.importorskip('plotly')
-        res = self.client.get(
-            '/api/v1/perf/chart',
-            query_string={
-                'root_path': self.tmp,
-                'path': self.cli_rel,
-                'chart_type': 'latency'
-            },
-        )
-        self.assertEqual(res.status_code, 200)
-        self.assertIn('text/html', res.headers.get('Content-Type', ''))
 
     def test_runs_reports_request_count(self):
         res = self.client.get('/api/v1/perf/runs', query_string={'root_path': self.tmp, 'path': self.cli_rel})

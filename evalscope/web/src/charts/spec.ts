@@ -2,8 +2,8 @@
  * What a chart shows, said without mentioning any plotting library.
  *
  * Data is turned into these descriptions (`domain/perf`), a plotting library turns a
- * description into a drawing (`charts/plotly`), and `ChartCard.vue` shows it. Another
- * library only needs its own folder next to `charts/plotly` and to be selected in
+ * description into a drawing (`charts/echarts`), and `ChartCard.vue` shows it. Another
+ * library only needs its own folder next to `charts/echarts` and to be selected in
  * `charts/view.ts`.
  */
 

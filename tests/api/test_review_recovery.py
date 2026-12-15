@@ -74,8 +74,6 @@ def local_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> LocalRun:
     row = {'id': 'one', 'question': 'Choose the second option.', 'A': 'first', 'B': 'second', 'answer': 'B'}
     (dataset_dir / 'default_val.jsonl').write_text(json.dumps(row) + '\n', encoding='utf-8')
     monkeypatch.setattr(MockLLM, 'default_output', 'B A')
-    # The regression concerns durable JSON/YAML artifacts; rendering adds no coverage.
-    monkeypatch.setattr('evalscope.report.gen_html_report_file', lambda *args, **kwargs: '')
     return LocalRun(work_dir=tmp_path / 'run', dataset_dir=dataset_dir)
 
 

@@ -1,8 +1,8 @@
 """Pydantic v2 data models for the perf benchmark pipeline.
 
 Provides strongly-typed, serialisable classes that replace the bare ``dict``
-objects previously produced by ``db_util`` and consumed by ``rich_display``,
-``generate_report``, and ``perf_charts``.
+objects previously produced by ``db_util`` and consumed by ``rich_display``
+and the web-service archive endpoints.
 
 Public classes
 --------------
