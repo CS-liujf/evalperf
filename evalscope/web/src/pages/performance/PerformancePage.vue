@@ -11,6 +11,7 @@ import {
   NFlex,
   NIcon,
   NInput,
+  NInputGroup,
   NNumberAnimation,
   NSpace,
   NStatistic,
@@ -37,6 +38,7 @@ const checked = ref<Array<string | number>>([])
 const loading = ref(false)
 const error = ref('')
 let controller: AbortController | undefined
+
 const filtered = computed(() => {
   const q = search.value.toLowerCase().trim()
   return runs.value.filter(
@@ -48,6 +50,8 @@ const filtered = computed(() => {
   )
 })
 const totalRequests = computed(() => runs.value.reduce((n, r) => n + r.total_requests, 0))
+const modelCount = computed(() => new Set(runs.value.map((r) => r.model).filter(Boolean)).size)
+const datasetCount = computed(() => new Set(runs.value.map((r) => r.dataset).filter(Boolean)).size)
 function reportHref(run: PerfRunSummary): string {
   return router.resolve({ path: '/perf-report', query: { path: run.path, root_path: rootPath.value } }).href
 }
@@ -219,15 +223,30 @@ onBeforeUnmount(() => controller?.abort())
   <n-flex vertical :size="20">
     <div class="page-heading"><div><h1>Performance</h1><p class="muted">Browse performance test runs and inspect latency, throughput and per-request behaviour.</p></div></div>
     <n-card title="Overview" :bordered="false">
-      <n-flex justify="space-between" align="center" :size="80" :wrap="true">
-        <n-flex vertical :size="10" class="scan-group">
-          <div><label class="field-label" for="output-root">Outputs directory</label><n-input id="output-root" v-model:value="draftRoot" placeholder="Outputs directory on the server" @keyup.enter="scan" /></div>
-          <n-flex justify="start"><n-button type="info" :loading="loading" @click="scan">Scan directory</n-button></n-flex>
+      <div class="overview-layout">
+        <div class="overview-left">
+          <label class="field-label" for="output-root">Outputs directory</label>
+          <n-input-group class="scan-input-group">
+            <n-input
+              id="output-root"
+              v-model:value="draftRoot"
+              placeholder="Outputs directory on the server"
+              @keyup.enter="scan"
+            />
+            <n-button type="info" :loading="loading" @click="scan">Scan</n-button>
+          </n-input-group>
+        </div>
+
+        <n-flex align="center" :size="24" :wrap="true" class="stats-row">
+          <n-statistic label="Reports"><n-number-animation :from="0" :to="runs.length" /></n-statistic>
+          <n-divider vertical />
+          <n-statistic label="Total requests"><n-number-animation :from="0" :to="totalRequests" /></n-statistic>
+          <n-divider vertical />
+          <n-statistic label="Models"><n-number-animation :from="0" :to="modelCount" /></n-statistic>
+          <n-divider vertical />
+          <n-statistic label="Datasets"><n-number-animation :from="0" :to="datasetCount" /></n-statistic>
         </n-flex>
-        <n-flex align="center" :size="28" :wrap="true" class="stats-row">
-          <n-statistic label="Reports"><n-number-animation :from="0" :to="runs.length" /></n-statistic><n-divider vertical /><n-statistic label="Total requests"><n-number-animation :from="0" :to="totalRequests" /></n-statistic><n-divider vertical /><n-statistic label="Models"><n-number-animation :from="0" :to="new Set(runs.map(r => r.model)).size" /></n-statistic>
-        </n-flex>
-      </n-flex>
+      </div>
     </n-card>
     <n-alert v-if="error" type="error" title="Failed to load reports">{{ error }} <n-button size="small" @click="load">Retry</n-button></n-alert>
     <n-card title="Performance reports" :bordered="false">
@@ -245,9 +264,25 @@ p { margin: 6px 0; }
 .toolbar-actions { margin-left: auto; }
 .section { margin-bottom: 20px; }
 /* Same metrics as n-statistic's label (14px, muted). */
-.field-label { display: block; color: var(--muted); margin-bottom: 10px; font-size: 14px; }
+.field-label { display: block; color: var(--muted); margin-bottom: 8px; font-size: 13px; }
 
-.scan-group { flex: 1; min-width: 280px; }
+.overview-layout {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px 36px;
+  flex-wrap: wrap;
+}
+.overview-left {
+  flex: 1 1 420px;
+  min-width: 280px;
+}
+.scan-input-group {
+  width: 90%;
+}
+.stats-row {
+  flex-shrink: 0;
+}
 .stats-row :deep(.n-statistic__value) { font-variant-numeric: tabular-nums; }
 :deep(.report-link-cell) {
   padding: 0 !important;

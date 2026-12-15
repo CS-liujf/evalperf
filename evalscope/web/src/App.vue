@@ -70,7 +70,7 @@ watchEffect(() => {
         <n-layout position="absolute" class="app-shell" :class="{ dark }">
           <n-layout-header position="absolute" bordered class="app-header">
             <n-flex align="center" :size="18" :wrap="false" class="header-left">
-              <router-link class="brand" to="/performance"><img class="brand-icon" src="/favicon.svg" alt="" width="44" height="44" /> VEval</router-link>
+              <router-link class="brand" to="/performance"><img class="brand-icon" src="/favicon.svg" alt="" width="44" height="44" /> EvalPerf</router-link>
               <n-divider vertical class="brand-divider" />
               <n-flex align="center" :size="4" :wrap="false">
                 <n-button v-for="item in navItems" :key="item.to" round :quaternary="route.path !== item.to"
@@ -93,7 +93,7 @@ watchEffect(() => {
           </n-layout-header>
           <main class="app-body">
             <div class="page-container"><router-view /></div>
-            <footer class="app-footer">VEval · Local performance analysis <span>Vue 3 / Naive UI</span></footer>
+            <footer class="app-footer">EvalPerf · Local evaluation &amp; performance analysis <span>Vue 3 / Naive UI</span></footer>
           </main>
         </n-layout>
       </n-notification-provider></n-dialog-provider></n-message-provider>
