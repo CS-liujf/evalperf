@@ -495,6 +495,112 @@ class TestPerfAnalysis(unittest.TestCase):
         self.assertEqual(payload['baseline']['alias'], 'baseline-run')
         self.assertEqual(payload['candidate']['alias'], 'candidate-run')
 
+    def test_rich_renderers_all_commands_and_markup_safety(self) -> None:
+        import io
+        from unittest import mock
+
+        from rich.console import Console
+
+        from evalscope.perf.analysis import (
+            compare_reports,
+            diagnose_report,
+            inspect_request,
+            inspect_trace,
+            inspect_turn,
+            list_reports,
+            render_comparison_rich,
+            render_diagnosis_rich,
+            render_report_list_rich,
+            render_request_rich,
+            render_trace_rich,
+            render_turn_rich,
+        )
+
+        def _capture(fn, payload, width: int = 120) -> str:
+            with mock.patch.dict(os.environ, {'TERM': 'xterm-256color'}, clear=False):
+                con = Console(file=io.StringIO(), record=True, width=width, force_terminal=True)
+                fn(payload, console=con)
+                return con.export_text()
+
+        # Inject square brackets to ensure Rich never parses user data as markup tags
+        lst = list_reports(self.tmp)
+        lst['reports'][0]['alias'] = 'candidate [fp8] [unclosed'
+        out_list_120 = _capture(render_report_list_rich, lst, width=120)
+        self.assertIn('Performance Reports', out_list_120)
+        self.assertIn('candidate [fp8] [unclosed', out_list_120)
+        # Also verify narrow 80-col terminal never collapses the Report column
+        out_list_80 = _capture(render_report_list_rich, lst, width=80)
+        self.assertIn('candidate', out_list_80)
+
+        diag = diagnose_report(self.tmp, 'latest~1')
+        diag['report']['alias'] = 'baseline [v2] [unclosed'
+        out_diag = _capture(render_diagnosis_rich, diag)
+        self.assertIn('baseline [v2] [unclosed', out_diag)
+        self.assertIn('Automated Findings', out_diag)
+        self.assertIn('Percentiles', out_diag)
+
+        cmp_data = compare_reports(self.tmp, 'latest~1', 'latest')
+        out_cmp = _capture(render_comparison_rich, cmp_data)
+        self.assertIn('Performance Comparison:', out_cmp)
+        self.assertIn('Core Performance Delta', out_cmp)
+        self.assertIn('Matched Traces', out_cmp)
+
+        tr = inspect_trace(self.tmp, 'latest~1', 'repo__issue-1')
+        out_tr = _capture(render_trace_rich, tr)
+        self.assertIn('Per-Turn Request Timings', out_tr)
+        self.assertIn('Per-Turn Inline Accuracy', out_tr)
+
+        turn = inspect_turn(self.tmp, 'latest~1', 0)
+        out_turn = _capture(render_turn_rich, turn)
+        self.assertIn('Expected Reference', out_turn)
+        self.assertIn('Actual Model Output', out_turn)
+
+        req = inspect_request(self.tmp, 'latest~1', 1)
+        out_req = _capture(render_request_rich, req)
+        self.assertIn('Request row_id=1', out_req)
+        self.assertIn('Conversation Context', out_req)
+
+    def test_cli_format_auto_and_explicit_rich(self) -> None:
+        from unittest import mock
+
+        from evalscope.cli.analyze import _resolve_output_format
+
+        # Non-TTY subprocess with default --format auto must produce zero-ANSI Markdown
+        repo_root = str(Path(__file__).resolve().parents[2])
+        env = dict(os.environ, PYTHONPATH=repo_root)
+        proc_auto = subprocess.run(
+            [sys.executable, '-m', 'evalscope.cli.cli', 'analyze', 'list', '--outputs', self.tmp],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc_auto.returncode, 0, proc_auto.stderr)
+        self.assertIn('# Performance Reports', proc_auto.stdout)
+        self.assertNotIn('\x1b[', proc_auto.stdout)
+
+        # Explicit --format rich renders box-drawn tables & ANSI even when piped
+        proc_rich = subprocess.run(
+            [sys.executable, '-m', 'evalscope.cli.cli', 'analyze', 'report', 'latest~1', '--outputs', self.tmp, '--format', 'rich'],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc_rich.returncode, 0, proc_rich.stderr)
+        self.assertIn('╭', proc_rich.stdout)
+        self.assertIn('\x1b[', proc_rich.stdout)
+
+        # Verify TTY / NO_COLOR / TERM=dumb decision matrix
+        with mock.patch.object(sys.stdout, 'isatty', return_value=True):
+            with mock.patch.dict(os.environ, {'TERM': 'xterm-256color'}, clear=False):
+                os.environ.pop('NO_COLOR', None)
+                self.assertEqual(_resolve_output_format('auto', lambda: True), 'rich')
+                self.assertEqual(_resolve_output_format('auto', lambda: False), 'md')
+            with mock.patch.dict(os.environ, {'NO_COLOR': '1', 'TERM': 'xterm-256color'}, clear=False):
+                self.assertEqual(_resolve_output_format('auto', lambda: True), 'md')
+            with mock.patch.dict(os.environ, {'TERM': 'dumb'}, clear=False):
+                os.environ.pop('NO_COLOR', None)
+                self.assertEqual(_resolve_output_format('auto', lambda: True), 'md')
+
 
 if __name__ == '__main__':
     unittest.main()

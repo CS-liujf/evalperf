@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 from evalscope.cli.base import ArgumentParserWithSubParsers, CLICommand
@@ -23,10 +24,22 @@ def _add_common_options(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         '--format',
-        choices=('md', 'json'),
-        default='md',
-        help='Output format: compact Markdown (md) or structured JSON (json)',
+        choices=('auto', 'rich', 'md', 'json'),
+        default='auto',
+        help='Output format: auto (rich on TTY, md when piped/non-TTY), rich, md, or json (default: auto)',
     )
+
+
+def _resolve_output_format(requested: str, is_rich_available_fn) -> str:
+    if requested in ('md', 'json', 'rich'):
+        return requested
+    # auto: render rich only on interactive color-capable TTYs; otherwise zero-ANSI Markdown
+    is_tty = bool(getattr(sys.stdout, 'isatty', lambda: False)())
+    no_color = bool(os.environ.get('NO_COLOR'))
+    dumb_term = os.environ.get('TERM', '').strip().lower() == 'dumb'
+    if is_tty and not no_color and not dumb_term and is_rich_available_fn():
+        return 'rich'
+    return 'md'
 
 
 class AnalyzeCMD(CLICommand):
@@ -119,7 +132,14 @@ class AnalyzeCMD(CLICommand):
             inspect_request,
             inspect_trace,
             inspect_turn,
+            is_rich_available,
             list_reports,
+            render_comparison_rich,
+            render_diagnosis_rich,
+            render_report_list_rich,
+            render_request_rich,
+            render_trace_rich,
+            render_turn_rich,
         )
 
         try:
@@ -132,6 +152,7 @@ class AnalyzeCMD(CLICommand):
                     query=self.args.query,
                 )
                 md_fn = format_report_list_md
+                rich_fn = render_report_list_rich
             elif action == 'report':
                 data = diagnose_report(
                     self.args.outputs,
@@ -140,6 +161,7 @@ class AnalyzeCMD(CLICommand):
                     top_k=self.args.top_k,
                 )
                 md_fn = format_diagnosis_md
+                rich_fn = render_diagnosis_rich
             elif action == 'compare':
                 data = compare_reports(
                     self.args.outputs,
@@ -149,6 +171,7 @@ class AnalyzeCMD(CLICommand):
                     top_k=self.args.top_k,
                 )
                 md_fn = format_comparison_md
+                rich_fn = render_comparison_rich
             elif action == 'trace':
                 data = inspect_trace(
                     self.args.outputs,
@@ -157,6 +180,7 @@ class AnalyzeCMD(CLICommand):
                     run_name=self.args.run,
                 )
                 md_fn = format_trace_md
+                rich_fn = render_trace_rich
             elif action == 'turn':
                 data = inspect_turn(
                     self.args.outputs,
@@ -166,6 +190,7 @@ class AnalyzeCMD(CLICommand):
                     max_chars=0 if self.args.full else self.args.max_chars,
                 )
                 md_fn = format_turn_md
+                rich_fn = render_turn_rich
             elif action == 'request':
                 data = inspect_request(
                     self.args.outputs,
@@ -176,13 +201,21 @@ class AnalyzeCMD(CLICommand):
                     repro_out=self.args.repro,
                 )
                 md_fn = format_request_md
+                rich_fn = render_request_rich
             else:
                 raise PerfAnalysisError(f'Unknown analyze action: {action}')
         except PerfAnalysisError as exc:
             print(f'Error: {exc}', file=sys.stderr)
             sys.exit(1)
 
-        if self.args.format == 'json':
+        out_fmt = _resolve_output_format(self.args.format, is_rich_available)
+        if out_fmt == 'json':
             print(json.dumps(data, ensure_ascii=False, indent=2))
+        elif out_fmt == 'rich':
+            try:
+                rich_fn(data, force_terminal=(self.args.format == 'rich'))
+            except RuntimeError as exc:
+                print(f'Error: {exc}', file=sys.stderr)
+                sys.exit(1)
         else:
             print(md_fn(data))

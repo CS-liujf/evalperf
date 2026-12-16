@@ -22,6 +22,15 @@ from .formatter import (
     format_trace_md,
     format_turn_md,
 )
+from .rich_formatter import (
+    is_rich_available,
+    render_comparison_rich,
+    render_diagnosis_rich,
+    render_report_list_rich,
+    render_request_rich,
+    render_trace_rich,
+    render_turn_rich,
+)
 
 __all__ = [
     'PerfAnalysisError',
@@ -40,7 +49,14 @@ __all__ = [
     'inspect_request',
     'inspect_trace',
     'inspect_turn',
+    'is_rich_available',
     'list_reports',
+    'render_comparison_rich',
+    'render_diagnosis_rich',
+    'render_report_list_rich',
+    'render_request_rich',
+    'render_trace_rich',
+    'render_turn_rich',
     'resolve_report_ref',
     'select_run_item',
     'trace_identity_key',
