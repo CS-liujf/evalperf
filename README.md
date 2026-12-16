@@ -31,7 +31,7 @@ Rather than a shallow wrapper or glue layer, EvalPerf is a deep architectural an
 - **Beyond Raw IoU — Semantic + Path Inline Scoring**: Extended MLPerf's inline executable multiset IoU with a **Semantic Action + Repository Path** scorer, tool-call syntactic validity checks, Output Sequence Length (OSL) ratios, and full per-turn expected-vs-actual inspection.
 - **Run → Trace → Turn Deep Observability**: Added wall-clock physical-phase timelines, interactive worker Gantt timelines, TPOT-vs-Context-Length diagnostics (split by first-output type), and 2-step KV-cache reproduction JSONL export.
 - **Structured Side-by-Side Comparison**: Built a dedicated Baseline-vs-Candidate comparison workspace covering configuration diffs, cross-run concurrency scaling, percentile distributions, matched traces, and single-trace turn profiles.
-- **CLI & Coding Agent Diagnosis (`evalscope analyze` + Skill)**: Added a Flask-free Python diagnostic kernel (`evalscope/perf/analysis/`), a TTY-adaptive CLI (`evalscope analyze`, rendering color-coded Rich tables on interactive terminals and zero-ANSI Markdown/JSON for pipes & AI agents), and a ready-to-use Coding Agent skill ([`skills/evalperf/`](skills/evalperf/SKILL.md)).
+- **CLI & Coding Agent Diagnosis (`evalperf analyze` + Skill)**: Added a Flask-free Python diagnostic kernel (`evalscope/perf/analysis/`), a TTY-adaptive CLI (`evalperf analyze`, rendering color-coded Rich tables on interactive terminals and zero-ANSI Markdown/JSON for pipes & AI agents), and a ready-to-use Coding Agent skill ([`skills/evalperf/`](skills/evalperf/SKILL.md)).
 
 > **Current Scope**: The **Performance** &amp; **Agentic Replay** pipeline (`Tasks` → `Performance Reports` → `Performance Compare`) is fully rewritten and verified. The legacy `Evaluations` dashboard page and the `Evaluation` tab in `Tasks` are temporarily disabled while awaiting migration to the new Vue architecture.
 
@@ -82,7 +82,7 @@ Select any two reports from the Performance table to open a dedicated comparison
 
 ### 5. Unified Output Layout & Task Management
 
-- **Unified Directory Convention**: Both CLI (`evalscope perf` / `evalscope eval`) and Web Tasks write to chronologically sortable directories:
+- **Unified Directory Convention**: Both CLI (`evalperf perf` / `evalperf eval`) and Web Tasks write to chronologically sortable directories:
   - Perf runs: `outputs/<YYYYMMDD_HHMMSS>_perf/<model_id>/`
   - Eval runs: `outputs/<YYYYMMDD_HHMMSS>_eval/`
 - **Run Descriptions**: Optional multi-line `Description` field in the Tasks Performance form (and `--description` CLI flag), rendered via expandable rows and searchable directly in the Performance reports table.
@@ -90,8 +90,8 @@ Select any two reports from the Performance table to open a dedicated comparison
 
 ### 6. CLI & Coding Agent Performance Diagnosis
 
-- **Flask-Free Diagnostic CLI (`evalscope analyze`)**: Inspect and compare reports directly from `outputs/` without running the Web server (`list`, `report`, `compare`, `trace`, `turn`, `request --repro`). Supports flexible references (`latest`, `latest~N`, timestamp parent folder, path, unique alias) and TTY-adaptive formatting (`--format auto|rich|md|json`).
-- **Coding Agent Skill ([`skills/evalperf/`](skills/evalperf/SKILL.md))**: Encodes how to run `evalscope perf`, EvalPerf's 4-step progressive diagnosis SOP, domain troubleshooting rules (Prefill/KV cache, TPOT scaling, special-token SSE swallowing, Tail Drain & worker balance, Semantic vs. Raw IoU, OSL/thinking truncation), and execution architecture / SQLite artifact schemas for custom ad-hoc analysis.
+- **Flask-Free Diagnostic CLI (`evalperf analyze`)**: Inspect and compare reports directly from `outputs/` without running the Web server (`list`, `report`, `compare`, `trace`, `turn`, `request --repro`). Supports flexible references (`latest`, `latest~N`, timestamp parent folder, path, unique alias) and TTY-adaptive formatting (`--format auto|rich|md|json`).
+- **Coding Agent Skill ([`skills/evalperf/`](skills/evalperf/SKILL.md))**: Encodes how to run `evalperf perf`, EvalPerf's 4-step progressive diagnosis SOP, domain troubleshooting rules (Prefill/KV cache, TPOT scaling, special-token SSE swallowing, Tail Drain & worker balance, Semantic vs. Raw IoU, OSL/thinking truncation), and execution architecture / SQLite artifact schemas for custom ad-hoc analysis.
 
 ---
 
@@ -100,7 +100,7 @@ Select any two reports from the Performance table to open a dedicated comparison
 ```text
 evalscope/
 ├── cli/
-│   └── analyze.py                 # `evalscope analyze` CLI (Rich TTY / Markdown / JSON)
+│   └── analyze.py                 # `evalperf analyze` CLI (Rich TTY / Markdown / JSON)
 ├── perf/                          # Performance & multi-turn agentic replay engine
 │   ├── analysis/                  # Flask-free diagnostic kernel (report, compare, drill-down, Rich/MD formatters)
 │   ├── arguments.py               # Pydantic Arguments (alias, description, conversation_indices, ...)
@@ -143,13 +143,13 @@ cd evalperf
 
 # Build wheel (automatically compiles Vue frontend) and install with service + perf extras
 uv build --wheel
-uv pip install "dist/evalscope-*.whl[service]"
+uv pip install "dist/evalperf-*.whl[service]"
 ```
 
 If you only modified Python code and want to skip rebuilding the frontend:
 
 ```bash
-EVALSCOPE_SKIP_WEB_BUILD=1 uv build --wheel
+EVALPERF_SKIP_WEB_BUILD=1 uv build --wheel
 ```
 
 ---
@@ -159,7 +159,7 @@ EVALSCOPE_SKIP_WEB_BUILD=1 uv build --wheel
 ### 1. Launch the Web Dashboard
 
 ```bash
-evalscope service --port 9000 --outputs ./outputs
+evalperf service --port 9000 --outputs ./outputs
 ```
 
 Open `http://127.0.0.1:9000` in your browser:
@@ -170,7 +170,7 @@ Open `http://127.0.0.1:9000` in your browser:
 ### 2. Run from CLI
 
 ```bash
-evalscope perf \
+evalperf perf \
   --model qwen3.8-27b-fp8 \
   --url http://127.0.0.1:8001/v1/chat/completions \
   --api openai \
@@ -193,19 +193,21 @@ Results are saved under `outputs/<YYYYMMDD_HHMMSS>_perf/qwen3.8-27b-fp8/` and im
 
 ```bash
 # List reports (auto Rich tables on TTY; zero-ANSI Markdown when piped or called by an agent)
-evalscope analyze list --outputs ./outputs
+evalperf analyze list --outputs ./outputs
 
 # Automated single-report bottleneck diagnosis & Baseline-vs-Candidate comparison
-evalscope analyze report latest --outputs ./outputs
-evalscope analyze compare latest~1 latest --outputs ./outputs
+evalperf analyze report latest --outputs ./outputs
+evalperf analyze compare latest~1 latest --outputs ./outputs
 
 # Drill down into a trace, inline-accuracy turn, or export a 2-step KV repro JSONL
-evalscope analyze trace latest --outputs ./outputs --trace "<trace_id>"
-evalscope analyze turn latest --outputs ./outputs --index 0
-evalscope analyze request latest --outputs ./outputs --row-id 1 --repro /tmp/repro.jsonl
+evalperf analyze trace latest --outputs ./outputs --trace "<trace_id>"
+evalperf analyze turn latest --outputs ./outputs --index 0
+evalperf analyze request latest --outputs ./outputs --row-id 1 --repro /tmp/repro.jsonl
 ```
 
-To teach your local Coding Agent (Antigravity, Claude Code, Codex, etc.) how to run `evalscope perf` and diagnose reports, install or symlink [`skills/evalperf/`](skills/evalperf/SKILL.md) into your agent's skills directory.
+To teach your local Coding Agent (Antigravity, Claude Code, Codex, etc.) how to run `evalperf perf` and diagnose reports, install or symlink [`skills/evalperf/`](skills/evalperf/SKILL.md) into your agent's skills directory.
+
+*(Compatibility note: the legacy `evalscope` CLI alias is retained alongside `evalperf`, and the internal Python import namespace remains `evalscope` to facilitate tracking upstream fixes.)*
 
 ---
 
@@ -213,7 +215,7 @@ To teach your local Coding Agent (Antigravity, Claude Code, Codex, etc.) how to 
 
 ```bash
 # 1. Start the Flask backend (port 9000)
-evalscope service --port 9000 --outputs ./outputs
+evalperf service --port 9000 --outputs ./outputs
 
 # 2. Start the Vite dev server (port 9001, proxies /api -> 9000)
 cd evalscope/web

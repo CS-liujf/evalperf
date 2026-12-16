@@ -1,5 +1,5 @@
 # Copyright (c) Alibaba, Inc. and its affiliates.
-"""CLI command for starting the EvalScope Flask service."""
+"""CLI command for starting the EvalPerf Web dashboard and REST API service."""
 
 import os
 from argparse import ArgumentTypeError
@@ -30,7 +30,7 @@ class ServiceCMD(CLICommand):
     def define_args(parsers: ArgumentParserWithSubParsers) -> None:
         """Define args for service command."""
         parser = parsers.add_parser(
-            ServiceCMD.name, help='Start the EvalScope Flask service for eval and perf endpoints'
+            ServiceCMD.name, help='Start the EvalPerf Web dashboard and REST API service'
         )
         parser.add_argument('--host', type=str, default='0.0.0.0', help='Host address to bind to (default: 0.0.0.0)')
         parser.add_argument('--port', type=int, default=9000, help='Port to listen on (default: 9000)')

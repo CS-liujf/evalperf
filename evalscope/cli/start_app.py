@@ -1,7 +1,7 @@
 # Copyright (c) Alibaba, Inc. and its affiliates.
-"""CLI command for starting the EvalScope service (alias for 'service').
+"""CLI command for starting the EvalPerf service (alias for 'service').
 
-The 'app' command is deprecated.  Use 'evalscope service' instead.
+The 'app' command is deprecated.  Use 'evalperf service' instead.
 """
 
 import warnings
@@ -25,7 +25,7 @@ class StartAppCMD(CLICommand):
         """Define args for app command (deprecated alias for service)."""
         parser = parsers.add_parser(
             StartAppCMD.name,
-            help='[DEPRECATED] Use "evalscope service" instead',
+            help='[DEPRECATED] Use "evalperf service" instead',
         )
         parser.add_argument('--host', type=str, default='0.0.0.0', help='Host address to bind to (default: 0.0.0.0)')
         parser.add_argument('--port', type=int, default=9000, help='Port to listen on (default: 9000)')
@@ -37,8 +37,8 @@ class StartAppCMD(CLICommand):
 
     def execute(self):
         warnings.warn(
-            'The "evalscope app" command is deprecated and will be removed in a future release. '
-            'Use "evalscope service" instead.',
+            'The "evalperf app" command is deprecated and will be removed in a future release. '
+            'Use "evalperf service" instead.',
             DeprecationWarning,
             stacklevel=2,
         )

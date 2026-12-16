@@ -28,7 +28,7 @@ class PerfBenchCMD(CLICommand):
         except ImportError as e:
             raise ImportError(
                 f'Failed to import run_perf_benchmark from evalscope.perf.main, due to {e}. '
-                "Please run `pip install 'evalscope[perf]'`."
+                "Please run `pip install 'evalperf[perf]'`."
             )
 
         try:

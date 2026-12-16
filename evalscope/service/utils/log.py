@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from evalscope.config import TaskConfig
     from evalscope.perf.arguments import Arguments as PerfArguments
 
-OUTPUT_DIR = os.path.abspath(os.getenv('EVALSCOPE_OUTPUT_DIR', DEFAULT_WORK_DIR))
+OUTPUT_DIR = os.path.abspath(os.getenv('EVALPERF_OUTPUT_DIR') or os.getenv('EVALSCOPE_OUTPUT_DIR') or DEFAULT_WORK_DIR)
 
 TASK_INFO_FILENAME = 'task_info.json'
 _UNSAFE_DIR_RE = re.compile(r'[<>:"|?*\\/\0]')

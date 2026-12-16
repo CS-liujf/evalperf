@@ -31,7 +31,7 @@
 - **超越原始 IoU 的 Semantic + Path 在线判分**：在 MLPerf 原始可执行命令多重集 IoU（Raw IoU）的基础上，新增 **Semantic 动作语义族 + 仓库路径相似度（Path Similarity）** 联合判分，同时补齐工具调用语法合法率（Tool-Call Validity）、输出长度诊断（OSL / Output-to-GT Ratio）以及逐轮期望/实测响应对比。
 - **Run → Trace → Turn 全链路细粒度诊断**：提供按物理阶段分桶的 Wall-Clock 时间线、可联动的 Worker 甘特图（Worker Execution Timeline）、按首输出类型拆分的 TPOT vs Context Length 分析，以及单请求一键导出 2-step KV-Cache 复现 JSONL。
 - **结构化的双报告对比系统（Baseline vs. Candidate）**：支持配置差异对比（Configuration Diff）、跨并发扩展曲线与总览矩阵（Cross-Run Summary）、统一 `(Parallel, Rate)` 匹配的指标 Delta 与分位数分布、以及细化到单条轨迹和单轮次（Matched Traces / Turn Profile）的深度对比。
-- **面向终端与 Coding Agent 的智能诊断体系（`evalscope analyze` + Skill）**：提供无 Flask 依赖的纯 Python 诊断分析内核（`evalscope/perf/analysis/`）、支持 TTY 自适应 Rich 彩色表格与零 ANSI Markdown/JSON 输出的命令行工具 `evalscope analyze`，以及配套的 Coding Agent Skill（[`skills/evalperf/`](skills/evalperf/SKILL.md)）。
+- **面向终端与 Coding Agent 的智能诊断体系（`evalperf analyze` + Skill）**：提供无 Flask 依赖的纯 Python 诊断分析内核（`evalscope/perf/analysis/`）、支持 TTY 自适应 Rich 彩色表格与零 ANSI Markdown/JSON 输出的命令行工具 `evalperf analyze`，以及配套的 Coding Agent Skill（[`skills/evalperf/`](skills/evalperf/SKILL.md)）。
 
 > **当前功能范围**：**Performance 压测与 Agentic 回放分析**全链路（`Tasks` → `Performance` 报告详情 → `Compare` 对比）已重构并验证完成；原有的 `Evaluations` 评估看板及 `Tasks` 页的 `Evaluation` 标签页目前暂时禁用，将在后续阶段迁移至新架构。
 
@@ -90,8 +90,8 @@
 
 ### 6. CLI 与 Coding Agent 性能诊断
 
-- **无 Flask 诊断命令行（`evalscope analyze`）**：无需启动 Web 服务，即可直接分析 `outputs/` 下的单份或双份对比报告（`list`、`report`、`compare`、`trace`、`turn`、`request --repro`）；支持 `latest`、`latest~N`、时间戳目录、路径与唯一别名定位，并在交互式终端自动以 Rich 彩色表格渲染、在管道或 Agent 调用时自动切换零 ANSI 的 Markdown/JSON。
-- **Coding Agent Skill（[`skills/evalperf/`](skills/evalperf/SKILL.md)）**：沉淀了 `evalscope perf` 压测用法、4 步渐进式性能诊断 SOP、领域排障手册（Prefill/KV Cache、TPOT 扩展性、特殊 token SSE 吞包识别、Tail Drain 与 Worker 均衡、Semantic vs Raw IoU、OSL/thinking 截断）以及压测执行原理与 SQLite/JSON 产物结构，方便 Agent 在需要时进一步编写定制化分析脚本。
+- **无 Flask 诊断命令行（`evalperf analyze`）**：无需启动 Web 服务，即可直接分析 `outputs/` 下的单份或双份对比报告（`list`、`report`、`compare`、`trace`、`turn`、`request --repro`）；支持 `latest`、`latest~N`、时间戳目录、路径与唯一别名定位，并在交互式终端自动以 Rich 彩色表格渲染、在管道或 Agent 调用时自动切换零 ANSI 的 Markdown/JSON。
+- **Coding Agent Skill（[`skills/evalperf/`](skills/evalperf/SKILL.md)）**：沉淀了 `evalperf perf` 压测用法、4 步渐进式性能诊断 SOP、领域排障手册（Prefill/KV Cache、TPOT 扩展性、特殊 token SSE 吞包识别、Tail Drain 与 Worker 均衡、Semantic vs Raw IoU、OSL/thinking 截断）以及压测执行原理与 SQLite/JSON 产物结构，方便 Agent 在需要时进一步编写定制化分析脚本。
 
 ---
 
@@ -100,7 +100,7 @@
 ```text
 evalscope/
 ├── cli/
-│   └── analyze.py                 # `evalscope analyze` CLI（支持 Rich TTY / Markdown / JSON）
+│   └── analyze.py                 # `evalperf analyze` CLI（支持 Rich TTY / Markdown / JSON）
 ├── perf/                          # 推理性能压测与多轮 Agentic 回放核心引擎
 │   ├── analysis/                  # 无 Flask 诊断分析内核（单报告诊断、双报告对比、下钻、Rich/MD 格式化）
 │   ├── arguments.py               # Pydantic 参数定义（alias、description、conversation_indices 等）
@@ -143,13 +143,13 @@ cd evalperf
 
 # 构建 wheel（自动执行前端 vue-tsc + vite build）并安装 service 依赖
 uv build --wheel
-uv pip install "dist/evalscope-*.whl[service]"
+uv pip install "dist/evalperf-*.whl[service]"
 ```
 
 如果仅修改了后端 Python 代码、希望跳过前端构建，可设置环境变量：
 
 ```bash
-EVALSCOPE_SKIP_WEB_BUILD=1 uv build --wheel
+EVALPERF_SKIP_WEB_BUILD=1 uv build --wheel
 ```
 
 ---
@@ -159,7 +159,7 @@ EVALSCOPE_SKIP_WEB_BUILD=1 uv build --wheel
 ### 1. 启动 Web 控制台
 
 ```bash
-evalscope service --port 9000 --outputs ./outputs
+evalperf service --port 9000 --outputs ./outputs
 ```
 
 浏览器访问 `http://127.0.0.1:9000`：
@@ -170,7 +170,7 @@ evalscope service --port 9000 --outputs ./outputs
 ### 2. 命令行压测示例
 
 ```bash
-evalscope perf \
+evalperf perf \
   --model qwen3.8-27b-fp8 \
   --url http://127.0.0.1:8001/v1/chat/completions \
   --api openai \
@@ -193,19 +193,21 @@ evalscope perf \
 
 ```bash
 # 查看报告列表（交互终端自动启用 Rich 彩色表格；管道或 Agent 场景自动输出纯 Markdown）
-evalscope analyze list --outputs ./outputs
+evalperf analyze list --outputs ./outputs
 
 # 单报告自动化瓶颈体检与双报告对比
-evalscope analyze report latest --outputs ./outputs
-evalscope analyze compare latest~1 latest --outputs ./outputs
+evalperf analyze report latest --outputs ./outputs
+evalperf analyze compare latest~1 latest --outputs ./outputs
 
 # 按异常锚点下钻单条轨迹、单轮精度对比，或导出 2-step KV 复现 JSONL
-evalscope analyze trace latest --outputs ./outputs --trace "<trace_id>"
-evalscope analyze turn latest --outputs ./outputs --index 0
-evalscope analyze request latest --outputs ./outputs --row-id 1 --repro /tmp/repro.jsonl
+evalperf analyze trace latest --outputs ./outputs --trace "<trace_id>"
+evalperf analyze turn latest --outputs ./outputs --index 0
+evalperf analyze request latest --outputs ./outputs --row-id 1 --repro /tmp/repro.jsonl
 ```
 
 如需让本地 Coding Agent（如 Antigravity、Claude Code、Codex 等）自动掌握 EvalPerf 的压测执行与瓶颈诊断方法，可将仓库中的 [`skills/evalperf/`](skills/evalperf/SKILL.md) 目录安装或链接到对应 Agent 的 skill 目录中。
+
+> **兼容性说明**：命令行仍保留 `evalscope` 兼容别名，内部 Python 包命名空间保持为 `evalscope` 以便持续跟踪和对照上游修复。
 
 ---
 
@@ -213,7 +215,7 @@ evalscope analyze request latest --outputs ./outputs --row-id 1 --repro /tmp/rep
 
 ```bash
 # 1. 启动后端服务（9000 端口）
-evalscope service --port 9000 --outputs ./outputs
+evalperf service --port 9000 --outputs ./outputs
 
 # 2. 启动前端 Vite 开发服务器（9001 端口，自动代理 /api -> 9000）
 cd evalscope/web

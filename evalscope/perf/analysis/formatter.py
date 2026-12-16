@@ -278,7 +278,7 @@ def format_diagnosis_md(data: Dict[str, Any]) -> str:
                 )
             )
             sample_trace = tr_info['slowest_traces'][0]['display_name']
-            lines.append(f'_Drill down:_ `evalscope analyze trace "{rep["path"]}" --run {run["dir_name"]} --trace "{sample_trace}"`')
+            lines.append(f'_Drill down:_ `evalperf analyze trace "{rep["path"]}" --run {run["dir_name"]} --trace "{sample_trace}"`')
 
         # Inline Accuracy
         ia = run.get('inline_accuracy')
@@ -320,7 +320,7 @@ def format_diagnosis_md(data: Dict[str, Any]) -> str:
                     )
                 )
                 sample_idx = ia['lowest_score_turns'][0]['index']
-                lines.append(f'_Drill down:_ `evalscope analyze turn "{rep["path"]}" --run {run["dir_name"]} --index {sample_idx}`')
+                lines.append(f'_Drill down:_ `evalperf analyze turn "{rep["path"]}" --run {run["dir_name"]} --index {sample_idx}`')
 
         # Request Outliers
         out = run.get('outliers')
@@ -360,7 +360,7 @@ def format_diagnosis_md(data: Dict[str, Any]) -> str:
                     )
                 )
                 sample_row = out['slowest_requests'][0]['row_id']
-                lines.append(f'_Drill down / KV repro:_ `evalscope analyze request "{rep["path"]}" --run {run["dir_name"]} --row-id {sample_row} [--repro repro.jsonl]`')
+                lines.append(f'_Drill down / KV repro:_ `evalperf analyze request "{rep["path"]}" --run {run["dir_name"]} --row-id {sample_row} [--repro repro.jsonl]`')
 
     return '\n'.join(lines)
 

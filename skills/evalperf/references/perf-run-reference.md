@@ -1,6 +1,6 @@
 # EvalPerf Run & Web Dashboard Reference
 
-Complete practical reference for running `evalscope perf` benchmarks and launching the `evalscope service` Web dashboard. All CLI flags can also be checked live via `evalscope perf --help` and `evalscope service --help`.
+Complete practical reference for running `evalperf perf` benchmarks and launching the `evalperf service` Web dashboard. All CLI flags can also be checked live via `evalperf perf --help` and `evalperf service --help`.
 
 ---
 
@@ -37,7 +37,7 @@ Complete practical reference for running `evalscope perf` benchmarks and launchi
 
 ```bash
 # 3 closed-loop runs: (p=1, n=20), (p=4, n=80), (p=16, n=320)
-evalscope perf --model my-model --url http://127.0.0.1:8001/v1/chat/completions \
+evalperf perf --model my-model --url http://127.0.0.1:8001/v1/chat/completions \
   --parallel 1 4 16 --number 20 80 320 --stream
 ```
 
@@ -92,7 +92,7 @@ evalscope perf --model my-model --url http://127.0.0.1:8001/v1/chat/completions 
 | Flag | Default | Notes |
 | --- | --- | --- |
 | `--outputs-dir` | `outputs` | Root output directory |
-| `--alias` | `None` | Human-friendly report title shown in Web UI and `evalscope analyze` |
+| `--alias` | `None` | Human-friendly report title shown in Web UI and `evalperf analyze` |
 | `--description` | `None` | Optional multi-line experiment notes (searchable & diffed in Compare) |
 | `--name` | `None` | Custom internal run name |
 | `--no-timestamp` | `False` | Omit `<YYYYMMDD_HHMMSS>_perf` timestamp prefix |
@@ -101,7 +101,7 @@ evalscope perf --model my-model --url http://127.0.0.1:8001/v1/chat/completions 
 
 ### Reproducing an Outlier Request (2-Step KV Repro)
 
-When `evalscope analyze request <ref> --row-id <id> --repro /tmp/repro.jsonl` exports a 2-step JSONL file, each line is a full chat-completions request payload (`step 1` = prefix warmup, `step 2` = target turn). Send both lines sequentially to the target endpoint (e.g., via Python `requests`/`httpx` or `curl`) to isolate KV-cache behavior without re-running the entire benchmark.
+When `evalperf analyze request <ref> --row-id <id> --repro /tmp/repro.jsonl` exports a 2-step JSONL file, each line is a full chat-completions request payload (`step 1` = prefix warmup, `step 2` = target turn). Send both lines sequentially to the target endpoint (e.g., via Python `requests`/`httpx` or `curl`) to isolate KV-cache behavior without re-running the entire benchmark.
 
 ---
 
@@ -110,7 +110,7 @@ When `evalscope analyze request <ref> --row-id <id> --repro /tmp/repro.jsonl` ex
 Binary-search maximum `--parallel` or `--rate` satisfying SLA thresholds:
 
 ```bash
-evalscope perf \
+evalperf perf \
   --model qwen3-32b \
   --url http://127.0.0.1:8001/v1/chat/completions \
   --dataset random --tokenizer-path /path/to/model \
@@ -124,15 +124,15 @@ Constraint names: `latency`, `ttft`, `tpot`, `request_throughput`, `output_token
 
 ---
 
-## 6. Web Dashboard (`evalscope service`)
+## 6. Web Dashboard (`evalperf service`)
 
 ```bash
-evalscope service --host 0.0.0.0 --port 9000 --outputs ./outputs
+evalperf service --host 0.0.0.0 --port 9000 --outputs ./outputs
 ```
 
 - Serves both the REST API (`/api/v1/*`) and the built Vue 3 + Naive UI + ECharts SPA on the same port.
 - Supports launching tasks from `/tasks`, browsing & searching reports with expandable descriptions on `/performance`, inspecting full `Run → Trace → Turn` diagnostics on `/perf-report`, and side-by-side comparison on `/perf-compare`.
-- Requires `[service]` extra (`flask`, etc.). By contrast, `evalscope analyze` is Flask-free and works in minimal `[perf]` installs.
+- Requires `[service]` extra (`flask`, etc.). By contrast, `evalperf analyze` is Flask-free and works in minimal `[perf]` installs.
 
 ---
 

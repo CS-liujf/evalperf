@@ -1,14 +1,14 @@
 [project]
-name = "evalscope"
+name = "evalperf"
 dynamic = ["version", "dependencies", "optional-dependencies"]
-description = "EvalScope: Lightweight LLMs Evaluation Framework"
+description = "EvalPerf: LLM Inference Performance Benchmarking & Agentic Multi-Turn Diagnosis Platform"
 readme = {file = "README.md", content-type = "text/markdown"}
 license = "Apache-2.0"
 authors = [
   {name = "ModelScope team"},
   {email = "contact@modelscope.cn"}
 ]
-keywords = ["python", "llm", "evaluation"]
+keywords = ["python", "llm", "benchmark", "performance", "inference", "agentic", "evalperf"]
 requires-python = ">=3.11"
 classifiers = [
   "Development Status :: 4 - Beta",
@@ -17,9 +17,11 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/modelscope/evalscope"
+Homepage = "https://github.com/CS-liujf/evalperf"
+Repository = "https://github.com/CS-liujf/evalperf"
 
 [project.scripts]
+evalperf = "evalscope.cli.cli:run_cmd"
 evalscope = "evalscope.cli.cli:run_cmd"
 
 [build-system]

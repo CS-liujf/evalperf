@@ -12,9 +12,9 @@ from evalscope.cli.start_service import ServiceCMD
 
 
 def run_cmd():
-    parser = argparse.ArgumentParser('EvalScope Command Line tool', usage='evalscope <command> [<args>]')
-    parser.add_argument('-v', '--version', action='version', version=f'evalscope {__version__}')
-    subparsers = parser.add_subparsers(help='EvalScope command line helper.')
+    parser = argparse.ArgumentParser('EvalPerf Command Line tool', usage='evalperf <command> [<args>]')
+    parser.add_argument('-v', '--version', action='version', version=f'evalperf {__version__}')
+    subparsers = parser.add_subparsers(help='EvalPerf command line helper.')
 
     PerfBenchCMD.define_args(subparsers)
     EvalCMD.define_args(subparsers)

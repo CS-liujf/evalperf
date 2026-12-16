@@ -1,6 +1,8 @@
 # EvalPerf Execution Architecture, Code Map & Artifact Schemas
 
-Read this reference when you need to understand **how EvalPerf schedules requests and computes metrics**, locate source code for deeper verification, or write a **custom Python/SQLite analysis script** beyond what `evalscope analyze` reports.
+Read this reference when you need to understand **how EvalPerf schedules requests and computes metrics**, locate source code for deeper verification, or write a **custom Python/SQLite analysis script** beyond what `evalperf analyze` reports.
+
+> **Package naming note**: The distribution package (`pip`/`uv`) and primary CLI command are **`evalperf`** (with `evalscope` retained as a compatibility CLI alias), while the internal Python source tree and import namespace remain **`evalscope`** so upstream `modelscope/evalscope` fixes remain easy to diff and reference.
 
 ---
 
@@ -50,7 +52,7 @@ Read this reference when you need to understand **how EvalPerf schedules request
 
 ## 3. Output Directory Layout
 
-Both CLI (`evalscope perf`) and Web Tasks write to the same directory convention:
+Both CLI (`evalperf perf`) and Web Tasks write to the same directory convention:
 
 ```text
 outputs/<YYYYMMDD_HHMMSS>_perf/<model_id>/
@@ -68,7 +70,7 @@ outputs/<YYYYMMDD_HHMMSS>_perf/<model_id>/
     └── inline_accuracy.json       # Per-turn Semantic + Path & Raw IoU verification (agentic_replay_verified)
 ```
 
-*(Older historical reports may use `<task_id>/perf/` instead of `<YYYYMMDD_HHMMSS>_perf/<model_id>/`; `evalscope analyze` supports both.)*
+*(Older historical reports may use `<task_id>/perf/` instead of `<YYYYMMDD_HHMMSS>_perf/<model_id>/`; `evalperf analyze` supports both.)*
 
 ---
 
@@ -81,7 +83,7 @@ outputs/<YYYYMMDD_HHMMSS>_perf/<model_id>/
 | `benchmark_data.db` (`result` table) | **Seconds** (`latency`, `first_chunk_latency`, `time_per_output_token`, `inter_token_latencies`) |
 | `RunLoader.load_all(...)` (`RequestRecord`) | **Seconds** (raw DB fields: `latency`, `first_chunk_latency`, `time_per_output_token`, `inter_token_latencies`) |
 | `benchmark_percentile.json` | **`latency` in seconds; `ttft`, `tpot`, `itl` ALREADY in milliseconds!** |
-| `evalscope.service.perf_archive` (`list_request_metrics`) & `evalscope analyze` | **`latency_s` in seconds; `ttft_ms`, `tpot_ms`, `median_itl_ms` in milliseconds** |
+| `evalscope.service.perf_archive` (`list_request_metrics`) & `evalperf analyze` | **`latency_s` in seconds; `ttft_ms`, `tpot_ms`, `median_itl_ms` in milliseconds** |
 
 ### SQLite `benchmark_data.db` (`result` table) Encoding
 
@@ -89,7 +91,7 @@ Defined in `evalscope/perf/utils/db_util.py`:
 
 | Column | SQL Type | Encoding / Meaning |
 | --- | --- | --- |
-| `rowid` | `INTEGER` | 1-based SQLite row ID (matches `--row-id` in `evalscope analyze request`) |
+| `rowid` | `INTEGER` | 1-based SQLite row ID (matches `--row-id` in `evalperf analyze request`) |
 | `request` | `TEXT` | **Plain JSON string** (`json.loads(row)`) of the outgoing API request body |
 | `response_messages` | `TEXT` | **Base64-encoded `pickle.dumps(...)`** (`pickle.loads(base64.b64decode(row))`) — list of raw SSE/JSON response chunks |
 | `inter_token_latencies` | `TEXT` | **Plain JSON string** (`json.loads(row)`) — list of inter-chunk intervals in **seconds** |

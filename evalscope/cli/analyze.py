@@ -1,4 +1,4 @@
-"""CLI command ``evalscope analyze`` for agent-friendly performance report diagnosis."""
+"""CLI command ``evalperf analyze`` for agent-friendly performance report diagnosis."""
 
 from __future__ import annotations
 

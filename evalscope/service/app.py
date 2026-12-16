@@ -1,5 +1,5 @@
 # Copyright (c) Alibaba, Inc. and its affiliates.
-"""Flask service for EvalScope evaluation and performance testing."""
+"""Flask service for EvalPerf performance benchmarking and analysis."""
 
 import multiprocessing
 import os
@@ -59,7 +59,7 @@ def create_app(outputs: str = None):
     @app.route('/health', methods=['GET'])
     def health_check():
         """Health check endpoint."""
-        return jsonify({'status': 'ok', 'service': 'evalscope', 'timestamp': datetime.now().isoformat()})
+        return jsonify({'status': 'ok', 'service': 'evalperf', 'timestamp': datetime.now().isoformat()})
 
     @app.route('/api/v1/config', methods=['GET'])
     def get_config():
@@ -79,7 +79,7 @@ def create_app(outputs: str = None):
         @app.route('/', defaults={'path': ''})
         @app.route('/<path:path>')
         def serve_spa(path):
-            """Serve the React SPA for all non-API routes."""
+            """Serve the Vue SPA for all non-API routes."""
             file_path = os.path.join(_WEB_DIST, path)
             if path and os.path.isfile(file_path):
                 return send_from_directory(_WEB_DIST, path)
@@ -152,30 +152,23 @@ def run_service(host: str = '0.0.0.0', port: int = 9000, debug: bool = False, ou
     multiprocessing.set_start_method('spawn', force=True)
     app = create_app(outputs=outputs)
 
-    logger.info(f'Starting EvalScope service on {host}:{port}')
+    logger.info(f'Starting EvalPerf service on {host}:{port}')
     logger.info('Available endpoints:')
     logger.info('  GET  /health                         - Health check')
-    logger.info('  POST /api/v1/eval/invoke             - Run model evaluation task (blocking)')
-    logger.info('  GET  /api/v1/eval/benchmarks         - List supported benchmarks with descriptions')
-    logger.info('  GET  /api/v1/eval/log                - Get evaluation log')
-    logger.info('  GET  /api/v1/eval/progress           - Get real-time evaluation progress')
-    logger.info('  GET  /api/v1/eval/report             - Get HTML evaluation report')
-    logger.info('  POST /api/v1/eval/resume/invoke      - Resume a previous evaluation (blocking)')
     logger.info('  POST /api/v1/perf/invoke             - Run performance benchmark task (blocking)')
     logger.info('  GET  /api/v1/perf/datasets           - List datasets the performance benchmark can run')
     logger.info('  GET  /api/v1/perf/log                - Get performance benchmark log')
     logger.info('  GET  /api/v1/perf/progress           - Get real-time performance benchmark progress')
-    logger.info('  GET  /api/v1/perf/report             - Get HTML performance benchmark report')
     logger.info('  GET  /api/v1/perf/list               - List historical performance benchmark runs')
-    logger.info('  GET  /api/v1/perf/compare/chart      - Overlay a sweep metric across multiple perf runs')
-    logger.info('  GET  /api/v1/perf/history/report     - Get HTML report for a historical perf run')
-    logger.info('Refer to docs for parameters: https://evalscope.readthedocs.io/en/latest/user_guides/service.html')
+    logger.info('  GET  /api/v1/perf/detail             - Get native metadata for a perf run')
+    logger.info('  GET  /api/v1/tasks/active            - List currently running tasks')
+    logger.info('Project repository: https://github.com/CS-liujf/evalperf')
 
     # Print a user-friendly dashboard URL
     display_host = host if host != '0.0.0.0' else '127.0.0.1'
-    dashboard_url = f'http://{display_host}:{port}/dashboard'
+    dashboard_url = f'http://{display_host}:{port}'
     logger.info(f'Dashboard: {dashboard_url}')
-    print(f'\n  🌐 EvalScope Dashboard: {dashboard_url}\n')
+    print(f'\n  🌐 EvalPerf Dashboard: {dashboard_url}\n')
 
     app.run(host=host, port=port, debug=debug)
 

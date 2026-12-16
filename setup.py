@@ -14,7 +14,8 @@ _FRONTEND_BUILT = False
 
 
 def _should_skip_frontend_build() -> bool:
-    return os.environ.get('EVALSCOPE_SKIP_WEB_BUILD', '').strip().lower() in {'1', 'true', 'yes'}
+    raw = os.environ.get('EVALPERF_SKIP_WEB_BUILD') or os.environ.get('EVALSCOPE_SKIP_WEB_BUILD') or ''
+    return raw.strip().lower() in {'1', 'true', 'yes'}
 
 
 def _build_frontend() -> bool:
@@ -22,7 +23,7 @@ def _build_frontend() -> bool:
 
     Returns True when a build was executed, False when skipped (e.g. building a
     wheel from an sdist that already bundles evalscope/web/dist without frontend
-    sources, or when EVALSCOPE_SKIP_WEB_BUILD=1 is set).
+    sources, or when EVALPERF_SKIP_WEB_BUILD=1 is set).
     """
     global _FRONTEND_BUILT
     if _FRONTEND_BUILT or _should_skip_frontend_build():
@@ -36,7 +37,7 @@ def _build_frontend() -> bool:
     if not pnpm:
         raise RuntimeError(
             'pnpm is required to build the EvalPerf web frontend during packaging. '
-            'Install pnpm (and Node.js) or set EVALSCOPE_SKIP_WEB_BUILD=1 to skip.'
+            'Install pnpm (and Node.js) or set EVALPERF_SKIP_WEB_BUILD=1 to skip.'
         )
 
     if not (WEB_DIR / 'node_modules').is_dir():

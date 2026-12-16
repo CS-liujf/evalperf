@@ -220,7 +220,7 @@ def render_report_list_rich(data: Dict[str, Any], console: Any = None, force_ter
         )
 
     con.print(table)
-    _print_drilldown_hint(con, r, 'Inspect latest', f'evalscope analyze report latest --outputs "{data["root"]}"')
+    _print_drilldown_hint(con, r, 'Inspect latest', f'evalperf analyze report latest --outputs "{data["root"]}"')
 
 
 # ---------------------------------------------------------------------------
@@ -533,7 +533,7 @@ def render_diagnosis_rich(data: Dict[str, Any], console: Any = None, force_termi
                 )
             con.print(t)
             sample_trace = tr_info['slowest_traces'][0]['display_name']
-            _print_drilldown_hint(con, r, 'Drill down', f'evalscope analyze trace "{rep["path"]}" --run {run["dir_name"]} --trace "{sample_trace}"')
+            _print_drilldown_hint(con, r, 'Drill down', f'evalperf analyze trace "{rep["path"]}" --run {run["dir_name"]} --trace "{sample_trace}"')
 
         # Inline Accuracy
         ia = run.get('inline_accuracy')
@@ -596,7 +596,7 @@ def render_diagnosis_rich(data: Dict[str, Any], console: Any = None, force_termi
                     )
                 con.print(t)
                 sample_idx = ia['lowest_score_turns'][0]['index']
-                _print_drilldown_hint(con, r, 'Drill down', f'evalscope analyze turn "{rep["path"]}" --run {run["dir_name"]} --index {sample_idx}')
+                _print_drilldown_hint(con, r, 'Drill down', f'evalperf analyze turn "{rep["path"]}" --run {run["dir_name"]} --index {sample_idx}')
 
         # Outliers
         out = run.get('outliers')
@@ -647,7 +647,7 @@ def render_diagnosis_rich(data: Dict[str, Any], console: Any = None, force_termi
                     con,
                     r,
                     'Drill down / KV repro',
-                    f'evalscope analyze request "{rep["path"]}" --run {run["dir_name"]} --row-id {sample_row} [--repro repro.jsonl]',
+                    f'evalperf analyze request "{rep["path"]}" --run {run["dir_name"]} --row-id {sample_row} [--repro repro.jsonl]',
                 )
 
 
