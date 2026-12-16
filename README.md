@@ -31,6 +31,7 @@ Rather than a shallow wrapper or glue layer, EvalPerf is a deep architectural an
 - **Beyond Raw IoU — Semantic + Path Inline Scoring**: Extended MLPerf's inline executable multiset IoU with a **Semantic Action + Repository Path** scorer, tool-call syntactic validity checks, Output Sequence Length (OSL) ratios, and full per-turn expected-vs-actual inspection.
 - **Run → Trace → Turn Deep Observability**: Added wall-clock physical-phase timelines, interactive worker Gantt timelines, TPOT-vs-Context-Length diagnostics (split by first-output type), and 2-step KV-cache reproduction JSONL export.
 - **Structured Side-by-Side Comparison**: Built a dedicated Baseline-vs-Candidate comparison workspace covering configuration diffs, cross-run concurrency scaling, percentile distributions, matched traces, and single-trace turn profiles.
+- **CLI & Coding Agent Diagnosis (`evalscope analyze` + Skill)**: Added a Flask-free Python diagnostic kernel (`evalscope/perf/analysis/`), a TTY-adaptive CLI (`evalscope analyze`, rendering color-coded Rich tables on interactive terminals and zero-ANSI Markdown/JSON for pipes & AI agents), and a ready-to-use Coding Agent skill ([`skills/evalperf/`](skills/evalperf/SKILL.md)).
 
 > **Current Scope**: The **Performance** &amp; **Agentic Replay** pipeline (`Tasks` → `Performance Reports` → `Performance Compare`) is fully rewritten and verified. The legacy `Evaluations` dashboard page and the `Evaluation` tab in `Tasks` are temporarily disabled while awaiting migration to the new Vue architecture.
 
@@ -87,13 +88,21 @@ Select any two reports from the Performance table to open a dedicated comparison
 - **Run Descriptions**: Optional multi-line `Description` field in the Tasks Performance form (and `--description` CLI flag), rendered via expandable rows and searchable directly in the Performance reports table.
 - **Tasks Console (`/tasks`)**: Preflight connection probing, live hierarchical progress & log pagination, and browser-local connection/config presets with JSON import/export.
 
+### 6. CLI & Coding Agent Performance Diagnosis
+
+- **Flask-Free Diagnostic CLI (`evalscope analyze`)**: Inspect and compare reports directly from `outputs/` without running the Web server (`list`, `report`, `compare`, `trace`, `turn`, `request --repro`). Supports flexible references (`latest`, `latest~N`, timestamp parent folder, path, unique alias) and TTY-adaptive formatting (`--format auto|rich|md|json`).
+- **Coding Agent Skill ([`skills/evalperf/`](skills/evalperf/SKILL.md))**: Encodes how to run `evalscope perf`, EvalPerf's 4-step progressive diagnosis SOP, domain troubleshooting rules (Prefill/KV cache, TPOT scaling, special-token SSE swallowing, Tail Drain & worker balance, Semantic vs. Raw IoU, OSL/thinking truncation), and execution architecture / SQLite artifact schemas for custom ad-hoc analysis.
+
 ---
 
 ## Architecture Overview
 
 ```text
 evalscope/
+├── cli/
+│   └── analyze.py                 # `evalscope analyze` CLI (Rich TTY / Markdown / JSON)
 ├── perf/                          # Performance & multi-turn agentic replay engine
+│   ├── analysis/                  # Flask-free diagnostic kernel (report, compare, drill-down, Rich/MD formatters)
 │   ├── arguments.py               # Pydantic Arguments (alias, description, conversation_indices, ...)
 │   ├── multi_turn_benchmark.py    # Multi-turn replay scheduler & worker execution
 │   ├── plugin/datasets/           # Built-in & agentic replay datasets (agentic_replay_verified, trie_*, ...)
@@ -111,6 +120,8 @@ evalscope/
         ├── charts/                # Unified ChartSpec + ECharts adapter & ChartCard
         ├── domain/perf/           # Comparison models, trace matching & chart builders
         └── pages/                 # PerformancePage, PerfReportPage, PerfComparePage, TasksPage
+skills/
+└── evalperf/                      # Coding Agent skill (SKILL.md + perf/diagnosis/architecture references)
 ```
 
 ---
@@ -177,6 +188,24 @@ evalscope perf \
 ```
 
 Results are saved under `outputs/<YYYYMMDD_HHMMSS>_perf/qwen3.8-27b-fp8/` and immediately discoverable in the Web dashboard.
+
+### 3. CLI & Coding Agent Diagnosis
+
+```bash
+# List reports (auto Rich tables on TTY; zero-ANSI Markdown when piped or called by an agent)
+evalscope analyze list --outputs ./outputs
+
+# Automated single-report bottleneck diagnosis & Baseline-vs-Candidate comparison
+evalscope analyze report latest --outputs ./outputs
+evalscope analyze compare latest~1 latest --outputs ./outputs
+
+# Drill down into a trace, inline-accuracy turn, or export a 2-step KV repro JSONL
+evalscope analyze trace latest --outputs ./outputs --trace "<trace_id>"
+evalscope analyze turn latest --outputs ./outputs --index 0
+evalscope analyze request latest --outputs ./outputs --row-id 1 --repro /tmp/repro.jsonl
+```
+
+To teach your local Coding Agent (Antigravity, Claude Code, Codex, etc.) how to run `evalscope perf` and diagnose reports, install or symlink [`skills/evalperf/`](skills/evalperf/SKILL.md) into your agent's skills directory.
 
 ---
 
