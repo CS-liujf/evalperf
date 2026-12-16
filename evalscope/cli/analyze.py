@@ -1,0 +1,188 @@
+"""CLI command ``evalscope analyze`` for agent-friendly performance report diagnosis."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from evalscope.cli.base import ArgumentParserWithSubParsers, CLICommand
+from evalscope.constants import DEFAULT_WORK_DIR
+
+
+def subparser_func(args):
+    return AnalyzeCMD(args)
+
+
+def _add_common_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        '--outputs',
+        type=str,
+        default=DEFAULT_WORK_DIR,
+        help=f'Root directory containing performance outputs (default: {DEFAULT_WORK_DIR})',
+    )
+    parser.add_argument(
+        '--format',
+        choices=('md', 'json'),
+        default='md',
+        help='Output format: compact Markdown (md) or structured JSON (json)',
+    )
+
+
+class AnalyzeCMD(CLICommand):
+    name = 'analyze'
+
+    def __init__(self, args):
+        self.args = args
+
+    @staticmethod
+    def define_args(parsers: ArgumentParserWithSubParsers) -> None:
+        parser = parsers.add_parser(
+            AnalyzeCMD.name,
+            help='Analyze and compare EvalPerf performance reports (Markdown / JSON for CLI & Coding Agents)',
+        )
+        sub = parser.add_subparsers(dest='analyze_action', help='Analysis action to run')
+
+        # 1. list
+        p_list = sub.add_parser('list', help='List available performance reports sorted newest-first')
+        _add_common_options(p_list)
+        p_list.add_argument('--limit', type=int, default=20, help='Maximum number of reports to show (default: 20)')
+        p_list.add_argument('--model', type=str, default=None, help='Filter by model name substring')
+        p_list.add_argument('--dataset', type=str, default=None, help='Filter by dataset name substring')
+        p_list.add_argument('--query', type=str, default=None, help='Search across alias, description, model, dataset, path')
+        p_list.set_defaults(func=subparser_func)
+
+        # 2. report
+        p_rep = sub.add_parser('report', help='Run structured bottleneck diagnosis on a single performance report')
+        _add_common_options(p_rep)
+        p_rep.add_argument('path', type=str, help='Report path, alias, directory, or latest / latest~N')
+        p_rep.add_argument('--run', type=str, default=None, help='Optional run subdirectory (e.g. parallel_2_number_3 or p2)')
+        p_rep.add_argument('--top-k', type=int, default=5, help='Number of outlier items per table (default: 5)')
+        p_rep.set_defaults(func=subparser_func)
+
+        # 3. compare
+        p_cmp = sub.add_parser('compare', help='Compare Baseline vs. Candidate performance reports')
+        _add_common_options(p_cmp)
+        p_cmp.add_argument('baseline', type=str, help='Baseline report ref (path, alias, or latest~1)')
+        p_cmp.add_argument('candidate', type=str, help='Candidate report ref (path, alias, or latest)')
+        p_cmp.add_argument('--run', type=str, default=None, help='Optional matched run filter (e.g. parallel_2_number_3 or p2)')
+        p_cmp.add_argument('--top-k', type=int, default=5, help='Number of matched traces to show (default: 5)')
+        p_cmp.set_defaults(func=subparser_func)
+
+        # 4. trace
+        p_tr = sub.add_parser('trace', help='Inspect per-turn timings and accuracy for one trace')
+        _add_common_options(p_tr)
+        p_tr.add_argument('path', type=str, help='Report ref (path, alias, or latest)')
+        p_tr.add_argument('--run', type=str, default=None, help='Run subdirectory (optional when report has 1 run)')
+        p_tr.add_argument('--trace', required=True, type=str, help='Trace ID, conversation_id, "conv #repeat", or #1-based index')
+        p_tr.set_defaults(func=subparser_func)
+
+        # 5. turn
+        p_turn = sub.add_parser('turn', help='Inspect expected reference vs. actual model output for one inline-accuracy turn')
+        _add_common_options(p_turn)
+        p_turn.add_argument('path', type=str, help='Report ref (path, alias, or latest)')
+        p_turn.add_argument('--run', type=str, default=None, help='Run subdirectory (optional when report has 1 run)')
+        p_turn.add_argument('--index', required=True, type=int, help='0-based turn index in inline_accuracy per_turn')
+        p_turn.add_argument('--max-chars', type=int, default=2000, help='Max characters per text field (default: 2000)')
+        p_turn.add_argument('--full', action='store_true', default=False, help='Disable text truncation')
+        p_turn.set_defaults(func=subparser_func)
+
+        # 6. request
+        p_req = sub.add_parser('request', help='Inspect one request conversation and optionally export 2-step KV repro JSONL')
+        _add_common_options(p_req)
+        p_req.add_argument('path', type=str, help='Report ref (path, alias, or latest)')
+        p_req.add_argument('--run', type=str, default=None, help='Run subdirectory (optional when report has 1 run)')
+        p_req.add_argument('--row-id', required=True, type=int, help='SQLite row_id of the request')
+        p_req.add_argument('--max-chars', type=int, default=2000, help='Max characters per text field (default: 2000)')
+        p_req.add_argument('--full', action='store_true', default=False, help='Disable text truncation')
+        p_req.add_argument('--repro', type=str, default=None, help='Write 2-step KV-cache reproduction JSONL to this path')
+        p_req.set_defaults(func=subparser_func)
+
+        parser.set_defaults(func=subparser_func, _analyze_parser=parser)
+
+    def execute(self):
+        action = getattr(self.args, 'analyze_action', None)
+        if not action:
+            self.args._analyze_parser.print_help()
+            sys.exit(1)
+
+        from evalscope.perf.analysis import (
+            PerfAnalysisError,
+            compare_reports,
+            diagnose_report,
+            format_comparison_md,
+            format_diagnosis_md,
+            format_report_list_md,
+            format_request_md,
+            format_trace_md,
+            format_turn_md,
+            inspect_request,
+            inspect_trace,
+            inspect_turn,
+            list_reports,
+        )
+
+        try:
+            if action == 'list':
+                data = list_reports(
+                    self.args.outputs,
+                    limit=self.args.limit,
+                    model=self.args.model,
+                    dataset=self.args.dataset,
+                    query=self.args.query,
+                )
+                md_fn = format_report_list_md
+            elif action == 'report':
+                data = diagnose_report(
+                    self.args.outputs,
+                    self.args.path,
+                    run_name=self.args.run,
+                    top_k=self.args.top_k,
+                )
+                md_fn = format_diagnosis_md
+            elif action == 'compare':
+                data = compare_reports(
+                    self.args.outputs,
+                    self.args.baseline,
+                    self.args.candidate,
+                    run_name=self.args.run,
+                    top_k=self.args.top_k,
+                )
+                md_fn = format_comparison_md
+            elif action == 'trace':
+                data = inspect_trace(
+                    self.args.outputs,
+                    self.args.path,
+                    self.args.trace,
+                    run_name=self.args.run,
+                )
+                md_fn = format_trace_md
+            elif action == 'turn':
+                data = inspect_turn(
+                    self.args.outputs,
+                    self.args.path,
+                    self.args.index,
+                    run_name=self.args.run,
+                    max_chars=0 if self.args.full else self.args.max_chars,
+                )
+                md_fn = format_turn_md
+            elif action == 'request':
+                data = inspect_request(
+                    self.args.outputs,
+                    self.args.path,
+                    self.args.row_id,
+                    run_name=self.args.run,
+                    max_chars=0 if self.args.full else self.args.max_chars,
+                    repro_out=self.args.repro,
+                )
+                md_fn = format_request_md
+            else:
+                raise PerfAnalysisError(f'Unknown analyze action: {action}')
+        except PerfAnalysisError as exc:
+            print(f'Error: {exc}', file=sys.stderr)
+            sys.exit(1)
+
+        if self.args.format == 'json':
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            print(md_fn(data))
