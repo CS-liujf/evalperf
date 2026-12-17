@@ -395,8 +395,8 @@ function perfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[]): JsonObject
   if (draft.description.trim()) payload.description = draft.description.trim()
   for (const [field, key, label, min, integer] of [
     ['rate', 'rate', 'Request rate', -1, false],
-    ['maxTokens', 'max_tokens', 'Max tokens', 1, true],
-    ['minTokens', 'min_tokens', 'Min tokens', 0, true],
+    ['maxTokens', 'max_output_tokens', 'Max output tokens', 1, true],
+    ['minTokens', 'min_output_tokens', 'Min output tokens', 0, true],
     ['maxPromptLen', 'max_prompt_length', 'Max prompt length', 0, true],
     ['minPromptLen', 'min_prompt_length', 'Min prompt length', 0, true],
   ] as const) {
@@ -406,8 +406,8 @@ function perfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[]): JsonObject
     }
     if (value !== undefined) payload[key] = value
   }
-  if (Number(payload.min_tokens ?? 0) > Number(payload.max_tokens ?? 2048)) {
-    throw new Error('Min tokens cannot exceed max tokens.')
+  if (Number(payload.min_output_tokens ?? 0) > Number(payload.max_output_tokens ?? 2048)) {
+    throw new Error('Min output tokens cannot exceed max output tokens.')
   }
   if (Number(payload.min_prompt_length ?? 0) > Number(payload.max_prompt_length ?? 131072)) {
     throw new Error('Min prompt length cannot exceed max prompt length.')

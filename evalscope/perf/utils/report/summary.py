@@ -107,8 +107,8 @@ def build_run_config(args_dict: dict, runs: list | None = None) -> dict[str, str
         'parallel',
         'number',
         'rate',
-        'max_tokens',
-        'min_tokens',
+        'max_output_tokens',
+        'min_output_tokens',
         'max_prompt_length',
         'min_prompt_length',
     )

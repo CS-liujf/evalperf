@@ -78,8 +78,8 @@ evalperf perf --model my-model --url http://127.0.0.1:8001/v1/chat/completions \
 
 | Flag | Default | Notes |
 | --- | --- | --- |
-| `--max-tokens` | `2048` | Max completion tokens (set `4096`–`8192` for thinking/reasoning models to avoid truncation!) |
-| `--min-tokens` | `None` | Minimum output tokens |
+| `--max-output-tokens` | `2048` | Max generated output tokens (set `4096`–`8192` for thinking/reasoning models to avoid truncation!) |
+| `--min-output-tokens` | `None` | Minimum generated output tokens |
 | `--temperature` / `--top-p` / `--top-k` | `0.0` / `None` / `None` | Sampling controls (`0.0` recommended for deterministic inline-accuracy comparison) |
 | `--stream` / `--no-stream` | `--stream` | Streaming must be enabled to measure accurate TTFT, TPOT, and ITL |
 | `--extra-args` | `{}` | Arbitrary JSON merged into the API request body (e.g. `'{"chat_template_kwargs": {"enable_thinking": false}}'`) |
@@ -139,6 +139,6 @@ evalperf service --host 0.0.0.0 --port 9000 --outputs ./outputs
 ## 7. Quick Troubleshooting When Running `perf`
 
 - **Connection test fails**: Verify endpoint URL path (`/v1/chat/completions` vs `/v1/embeddings` vs `/v1/rerank`), `--api` matches the protocol, or inspect server readiness. Use `--no-test-connection` only when probing is unsupported.
-- **High `near_max_tokens_count` or empty tool calls on reasoning models**: Raise `--max-tokens` (e.g. `8192`) or disable thinking via `--extra-args` if benchmarking non-thinking behavior.
+- **High `near_max_output_tokens_count` or empty tool calls on reasoning models**: Raise `--max-output-tokens` (e.g. `8192`) or disable thinking via `--extra-args` if benchmarking non-thinking behavior.
 - **`cached_tokens` always 0 / `—`**: Ensure the inference server reports `usage.prompt_tokens_details.cached_tokens` (e.g., vLLM with `--enable-prefix-caching` and OpenAI-compatible usage reporting in streaming chunks).
 - **Large Tail Drain in multi-turn runs**: Increase `--number` relative to `--parallel` (e.g., `number >= 3 * parallel`) or use 2D `--conversation-indices` to balance long vs. short traces across workers.

@@ -43,7 +43,7 @@ class TestPreflightProbeTokenCap(unittest.TestCase):
         _CapturingClient.sent = []
 
     def test_sets_small_max_tokens_when_unset_with_ignore_eos(self) -> None:
-        args = Arguments(model='m', api='openai', max_tokens=None, extra_args={'ignore_eos': True})
+        args = Arguments(model='m', api='openai', max_output_tokens=None, extra_args={'ignore_eos': True})
         plugin = _StubPlugin({'model': 'm', 'messages': [{'role': 'user', 'content': 'hello'}], 'ignore_eos': True})
         with patch.object(http_client, 'AioHttpClient', _CapturingClient):
             err = asyncio.run(http_client.probe_connection(args, plugin))
@@ -52,7 +52,7 @@ class TestPreflightProbeTokenCap(unittest.TestCase):
         self.assertTrue(_CapturingClient.sent[0]['ignore_eos'])
 
     def test_caps_large_max_and_min_tokens(self) -> None:
-        args = Arguments(model='m', api='openai', max_tokens=2048, min_tokens=512)
+        args = Arguments(model='m', api='openai', max_output_tokens=2048, min_output_tokens=512)
         plugin = _StubPlugin({'model': 'm', 'max_tokens': 2048, 'min_tokens': 512})
         with patch.object(http_client, 'AioHttpClient', _CapturingClient):
             err = asyncio.run(http_client.probe_connection(args, plugin))
@@ -61,7 +61,7 @@ class TestPreflightProbeTokenCap(unittest.TestCase):
         self.assertEqual(_CapturingClient.sent[0]['min_tokens'], http_client._PREFLIGHT_MAX_TOKENS)
 
     def test_preserves_smaller_max_tokens(self) -> None:
-        args = Arguments(model='m', api='openai', max_tokens=2)
+        args = Arguments(model='m', api='openai', max_output_tokens=2)
         plugin = _StubPlugin({'model': 'm', 'max_tokens': 2})
         with patch.object(http_client, 'AioHttpClient', _CapturingClient):
             err = asyncio.run(http_client.probe_connection(args, plugin))

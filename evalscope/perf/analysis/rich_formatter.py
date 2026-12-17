@@ -559,8 +559,8 @@ def render_diagnosis_rich(data: Dict[str, Any], console: Any = None, force_termi
                 f'(expected={_fmt(osl.get("mean_expected_completion_tokens"), " tok")}), '
                 f'Output/GT={_fmt(osl.get("token_length_ratio") or osl.get("char_length_ratio"), "x")}, '
             )
-            near_max = osl.get('near_max_tokens_count', 0)
-            il2.append(f'near max_tokens={near_max}', style='bold red' if near_max else 'dim')
+            near_max = osl.get('near_max_output_tokens_count', 0)
+            il2.append(f'near max_output_tokens={near_max}', style='bold red' if near_max else 'dim')
             con.print(il2)
 
             if ia.get('lowest_score_turns'):

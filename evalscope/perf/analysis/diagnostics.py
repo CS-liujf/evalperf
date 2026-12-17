@@ -728,7 +728,7 @@ def _build_trace_score_lookup(inline_data: Optional[Dict[str, Any]]) -> Tuple[Di
 
 def _analyze_inline_accuracy(
     inline_data: Dict[str, Any],
-    max_tokens: Optional[int],
+    max_output_tokens: Optional[int],
     top_k: int,
 ) -> Dict[str, Any]:
     raw_score = _to_float(inline_data.get('score'))
@@ -739,8 +739,8 @@ def _analyze_inline_accuracy(
     per_turn = [t for t in (inline_data.get('per_turn') or []) if isinstance(t, dict)]
 
     near_max_count = 0
-    if max_tokens and max_tokens > 0:
-        threshold = max_tokens * 0.98
+    if max_output_tokens and max_output_tokens > 0:
+        threshold = max_output_tokens * 0.98
         for t in per_turn:
             comp = _to_float(t.get('completion_tokens'))
             if comp is not None and comp >= threshold:
@@ -812,8 +812,8 @@ def _analyze_inline_accuracy(
             'mean_expected_completion_tokens': _round_opt(_to_float(osl.get('mean_expected_completion_tokens')), 1),
             'token_length_ratio': _round_opt(_to_float(osl.get('token_length_ratio')), 2),
             'char_length_ratio': _round_opt(_to_float(osl.get('char_length_ratio')), 2),
-            'near_max_tokens_count': near_max_count,
-            'max_tokens': max_tokens,
+            'near_max_output_tokens_count': near_max_count,
+            'max_output_tokens': max_output_tokens,
         },
         'lowest_score_turns': lowest_turns,
     }
@@ -892,7 +892,7 @@ def _extract_outliers(
     }
 
 
-def _detect_run_findings(run_diag: Dict[str, Any], max_tokens: Optional[int]) -> List[Dict[str, Any]]:
+def _detect_run_findings(run_diag: Dict[str, Any], max_output_tokens: Optional[int]) -> List[Dict[str, Any]]:
     findings: List[Dict[str, Any]] = []
     run_name = run_diag['dir_name']
 
@@ -928,15 +928,15 @@ def _detect_run_findings(run_diag: Dict[str, Any], max_tokens: Optional[int]) ->
             {'total_requests': total},
         )
 
-    # Thinking / max_tokens truncation check across all requests
-    near_max_reqs = int(run_diag.get('near_max_tokens_requests') or 0)
-    if max_tokens and near_max_reqs > 0:
+    # Thinking / max_output_tokens truncation check across all requests
+    near_max_reqs = int(run_diag.get('near_max_output_tokens_requests') or 0)
+    if max_output_tokens and near_max_reqs > 0:
         pct = round(near_max_reqs / max(total, 1) * 100.0, 1)
         _add(
             'warn' if pct >= 10.0 else 'info',
             'truncation',
-            f'{near_max_reqs}/{total} requests ({pct}%) reached >=98% of max_tokens ({max_tokens}), indicating possible output/thinking truncation.',
-            {'near_max_tokens_requests': near_max_reqs, 'max_tokens': max_tokens},
+            f'{near_max_reqs}/{total} requests ({pct}%) reached >=98% of max_output_tokens ({max_output_tokens}), indicating possible output/thinking truncation.',
+            {'near_max_output_tokens_requests': near_max_reqs, 'max_output_tokens': max_output_tokens},
         )
 
     # Prefill & KV cache
@@ -1065,12 +1065,12 @@ def diagnose_report(
         )
 
     config = detail.get('configuration') or {}
-    max_tokens_val: Optional[int] = None
-    if config.get('max_tokens') is not None:
+    max_output_tokens_val: Optional[int] = None
+    if config.get('max_output_tokens') is not None:
         try:
-            max_tokens_val = int(float(str(config['max_tokens'])))
+            max_output_tokens_val = int(float(str(config['max_output_tokens'])))
         except ValueError:
-            max_tokens_val = None
+            max_output_tokens_val = None
 
     is_input_only = bool(detail.get('is_embedding')) or (detail.get('api_type') in ('systemone', 'autotrust'))
 
@@ -1126,8 +1126,8 @@ def diagnose_report(
         )[:top_k]
 
         near_max_reqs = 0
-        if max_tokens_val and max_tokens_val > 0:
-            thresh = max_tokens_val * 0.98
+        if max_output_tokens_val and max_output_tokens_val > 0:
+            thresh = max_output_tokens_val * 0.98
             near_max_reqs = sum(
                 1 for r in requests if r.get('success') and int(r.get('completion_tokens') or 0) >= thresh
             )
@@ -1152,7 +1152,7 @@ def diagnose_report(
             'failed_requests': max(0, int(item['total_requests']) - int(item['succeed_requests'])),
             'success_rate': item['success_rate'],
             'sample_tier': classify_sample_size(item['total_requests']),
-            'near_max_tokens_requests': near_max_reqs,
+            'near_max_output_tokens_requests': near_max_reqs,
             'summary': summary_vals,
             'percentiles': _extract_key_percentiles(loaded_by_dir.get(dname)),
             'workload_throughput': workload_rows,
@@ -1167,10 +1167,10 @@ def diagnose_report(
             }
             if enriched_traces
             else None,
-            'inline_accuracy': _analyze_inline_accuracy(inline_data, max_tokens_val, top_k) if inline_data else None,
+            'inline_accuracy': _analyze_inline_accuracy(inline_data, max_output_tokens_val, top_k) if inline_data else None,
             'outliers': _extract_outliers(requests, inflight, top_k) if requests else None,
         }
-        run_findings = _detect_run_findings(run_diag, max_tokens_val)
+        run_findings = _detect_run_findings(run_diag, max_output_tokens_val)
         run_diag['findings'] = run_findings
         all_findings.extend(run_findings)
         run_diagnostics.append(run_diag)

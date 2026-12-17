@@ -4215,18 +4215,7 @@
           ],
           "default": null
         },
-        "max_prompt_length": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "max_tokens": {
+        "max_output_tokens": {
           "anyOf": [
             {
               "type": "integer"
@@ -4243,7 +4232,7 @@
           ],
           "default": null
         },
-        "min_prompt_length": {
+        "max_prompt_length": {
           "anyOf": [
             {
               "type": "integer"
@@ -4254,7 +4243,18 @@
           ],
           "default": null
         },
-        "min_tokens": {
+        "min_output_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "min_prompt_length": {
           "anyOf": [
             {
               "type": "integer"

@@ -57,7 +57,7 @@ evalperf perf \
   --dataset random \
   --tokenizer-path /path/to/model \
   --min-prompt-length 1024 --max-prompt-length 1024 \
-  --max-tokens 512 \
+  --max-output-tokens 512 \
   --parallel 1 4 16 --number 20 80 320 \
   --stream \
   --alias "qwen3-32b-sweep" \
@@ -77,13 +77,13 @@ evalperf perf \
   --multi-turn \
   --parallel 2 --number 4 \
   --min-turns 1 --max-turns 10 \
-  --max-tokens 8192 \
+  --max-output-tokens 8192 \
   --stream \
   --alias "agentic-fp8-p2" \
   --description "vLLM TP=8, thinking enabled"
 ```
 
-> **Thinking-model tip**: When reasoning/thinking mode is enabled, set `--max-tokens` large enough (e.g., `4096`–`8192`) so thinking tokens do not exhaust the budget before the model emits its final answer or tool call.
+> **Thinking-model tip**: When reasoning/thinking mode is enabled, set `--max-output-tokens` large enough (e.g., `4096`–`8192`) so thinking tokens do not exhaust the budget before the model emits its final answer or tool call.
 
 **3. Launch the Web Dashboard**:
 
@@ -163,4 +163,4 @@ Present findings in this structure:
 1. **Summary Verdict**: 2–3 sentences answering the user's question directly (explicitly noting sample confidence and any config differences).
 2. **Key Evidence**: Concrete metrics with exact report/run/trace/turn/`row_id` anchors.
 3. **Root-Cause Hypotheses (Ranked)**: Distinguish engine bottlenecks (prefill, KV eviction, decode bandwidth, scheduling) from workload/measurement artifacts (tail drain, worker imbalance, special-token SSE swallowing, Raw IoU vs. Semantic equivalence).
-4. **Recommended Next Verification**: Minimal concrete experiment (specific server flag change, `--max-tokens` adjustment, targeted `--conversation-indices` rerun, or `--repro` replay).
+4. **Recommended Next Verification**: Minimal concrete experiment (specific server flag change, `--max-output-tokens` adjustment, targeted `--conversation-indices` rerun, or `--repro` replay).

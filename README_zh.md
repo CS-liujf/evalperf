@@ -180,7 +180,7 @@ evalperf perf \
   --multi-turn \
   --parallel 1 2 \
   --number 3 3 \
-  --max-tokens 8192 \
+  --max-output-tokens 8192 \
   --max-turns 10 \
   --stream \
   --alias "qwen3.8-fp8-baseline" \

@@ -362,7 +362,7 @@ def _summarize_request_body(body: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(body, dict):
         return None
     summary: Dict[str, Any] = {}
-    for k in ('model', 'max_tokens', 'max_completion_tokens', 'temperature', 'top_p', 'stream', 'ignore_eos'):
+    for k in ('model', 'max_tokens', 'max_output_tokens', 'max_completion_tokens', 'temperature', 'top_p', 'stream', 'ignore_eos'):
         if k in body:
             summary[k] = body[k]
     if isinstance(body.get('messages'), list):

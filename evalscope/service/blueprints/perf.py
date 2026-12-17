@@ -128,13 +128,13 @@ def _validate_performance_config(args: PerfArguments) -> None:
         raise ValueError('Rate must be -1 (unlimited) or positive')
     if any(number <= 0 for number in args.number):
         raise ValueError('Request counts must be positive integers')
-    if args.min_tokens is not None and args.min_tokens < 0:
-        raise ValueError('Min Tokens cannot be negative')
-    if isinstance(args.max_tokens, int):
-        if args.max_tokens <= 0:
-            raise ValueError('Max Tokens must be positive')
-        if args.min_tokens is not None and args.min_tokens > args.max_tokens:
-            raise ValueError('Min Tokens cannot exceed Max Tokens')
+    if args.min_output_tokens is not None and args.min_output_tokens < 0:
+        raise ValueError('Min Output Tokens cannot be negative')
+    if isinstance(args.max_output_tokens, int):
+        if args.max_output_tokens <= 0:
+            raise ValueError('Max Output Tokens must be positive')
+        if args.min_output_tokens is not None and args.min_output_tokens > args.max_output_tokens:
+            raise ValueError('Min Output Tokens cannot exceed Max Output Tokens')
     if args.min_prompt_length < 0 or args.max_prompt_length < args.min_prompt_length:
         raise ValueError('Invalid prompt length range')
     if args.dataset == 'random' and not args.tokenizer_path:

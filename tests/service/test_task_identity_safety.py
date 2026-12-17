@@ -60,7 +60,7 @@ def test_summary_is_whitelisted_and_lifecycle_is_authoritative(client, tmp_path:
     info = log.build_task_info('eval_safe', 'eval', config, 'server-A')
     manifest = log.read_task_manifest(str(tmp_path / 'eval_safe'))
     assert 'SECRET' not in json.dumps(manifest)
-    assert manifest['config']['max_tokens'] == 8
+    assert manifest['config']['max_output_tokens'] == 8
     register_process('eval_safe', Mock(), info)
     progress = tmp_path / 'eval_safe' / 'progress.json'
     progress.write_text('{"percent":100,"status":"completed"}')

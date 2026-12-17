@@ -294,7 +294,7 @@ def format_diagnosis_md(data: Dict[str, Any]) -> str:
             lines.append(
                 f'- **OSL**: mean={_fmt(osl.get("mean_completion_tokens"), " tok")} (expected={_fmt(osl.get("mean_expected_completion_tokens"), " tok")}), '
                 f'Output/GT ratio={_fmt(osl.get("token_length_ratio") or osl.get("char_length_ratio"), "x")}, '
-                f'near max_tokens={osl.get("near_max_tokens_count", 0)}'
+                f'near max_output_tokens={osl.get("near_max_output_tokens_count", 0)}'
             )
             if ia.get('lowest_score_turns'):
                 lines.append('Lowest-scoring turns:')

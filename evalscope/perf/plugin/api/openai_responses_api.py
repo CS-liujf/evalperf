@@ -218,8 +218,8 @@ class OpenAIResponsesPlugin(DefaultApiPlugin):
     def _compose_query_from_parameter(self, payload: Dict, param: Arguments) -> Dict:
         if param.model is not None:
             payload['model'] = param.model
-        if param.max_tokens is not None:
-            payload['max_output_tokens'] = _sample_int_or_range(param.max_tokens)
+        if param.max_output_tokens is not None:
+            payload['max_output_tokens'] = _sample_int_or_range(param.max_output_tokens)
         if param.stream is not None:
             payload['stream'] = param.stream
         if param.temperature is not None:

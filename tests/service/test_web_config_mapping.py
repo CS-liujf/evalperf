@@ -59,7 +59,7 @@ def test_all_perf_fields_survive_actual_config_parsing(client, monkeypatch: pyte
     monkeypatch.setattr('evalscope.service.blueprints.perf.run_in_subprocess', execute)
     payload = {
         'model': 'same-model', 'api': 'openai', 'url': 'http://localhost:18101/v1', 'api_key': 'fake-key', 'alias': 'server-A',
-        'parallel': [1, 2], 'number': [10, 20], 'rate': .5, 'max_tokens': 32, 'min_tokens': 0, 'dataset': 'openqa',
+        'parallel': [1, 2], 'number': [10, 20], 'rate': .5, 'max_output_tokens': 32, 'min_output_tokens': 0, 'dataset': 'openqa',
         'max_prompt_length': 100, 'min_prompt_length': 0, 'tokenizer_path': '/tmp/tokenizer',
     }
     response = client.post('/api/v1/perf/invoke', json=payload, headers={'EvalScope-Task-Id': 'perf_config'})
@@ -92,7 +92,7 @@ def test_every_perf_ui_option_has_http_and_request_implementation(api: str) -> N
 
 @pytest.mark.parametrize('overrides', [
     {'api': 'dashscope'}, {'api': 'unknown'}, {'dataset': 'unknown'}, {'rate': 0}, {'rate': -2},
-    {'parallel': [1, 2], 'number': [1]}, {'max_tokens': 1.5}, {'min_tokens': 9, 'max_tokens': 8},
+    {'parallel': [1, 2], 'number': [1]}, {'max_output_tokens': 1.5}, {'min_output_tokens': 9, 'max_output_tokens': 8},
     {'min_prompt_length': 20, 'max_prompt_length': 10}, {'dataset': 'random'}, {'number': [0]},
 ])
 def test_invalid_perf_values_fail_before_execution(client, monkeypatch: pytest.MonkeyPatch, overrides: dict) -> None:
@@ -195,7 +195,7 @@ def test_sweep_configuration_shows_all_executed_values() -> None:
 def test_backend_defaults_used_by_optional_ui_fields() -> None:
     args = Arguments(model='same-model')
     config = _build_task_config({'model': 'same-model', 'api_url': 'http://localhost/v1'})
-    assert args.max_tokens == 2048
+    assert args.max_output_tokens == 2048
     assert args.max_prompt_length == 131072
     assert args.rate == [-1]
     assert config.eval_batch_size == 8
@@ -211,9 +211,9 @@ def test_perf_token_range_survives_task_identity(client, monkeypatch: pytest.Mon
     execute = Mock(return_value={})
     monkeypatch.setattr('evalscope.service.blueprints.perf.run_in_subprocess', execute)
     response = client.post('/api/v1/perf/invoke', json={
-        'model': 'same-model', 'url': 'http://localhost/v1', 'max_tokens': [16, 32],
+        'model': 'same-model', 'url': 'http://localhost/v1', 'max_output_tokens': [16, 32],
     }, headers={'EvalScope-Task-Id': 'perf_range'})
     assert response.status_code == 200
-    assert execute.call_args.args[1].max_tokens == [16, 32]
+    assert execute.call_args.args[1].max_output_tokens == [16, 32]
     manifest = log.read_task_manifest(str(tmp_path / 'perf_range'))
-    assert manifest['config']['max_tokens'] == [16, 32]
+    assert manifest['config']['max_output_tokens'] == [16, 32]

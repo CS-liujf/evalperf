@@ -84,8 +84,8 @@ class CustomPlugin(ApiPluginBase):
             payload['model'] = param.model
 
         # Add various parameters if they are provided
-        if param.max_tokens is not None:
-            payload['max_tokens'] = _sample_int_or_range(param.max_tokens)
+        if param.max_output_tokens is not None:
+            payload['max_tokens'] = _sample_int_or_range(param.max_output_tokens)
         if param.temperature is not None:
             payload['temperature'] = param.temperature
         if param.top_p is not None:
@@ -203,7 +203,7 @@ if __name__ == '__main__':
         api='custom',  # Use the custom API plugin registered above
         dataset='openqa',
         number=1,
-        max_tokens=10,
+        max_output_tokens=10,
     )
 
     run_perf_benchmark(args)

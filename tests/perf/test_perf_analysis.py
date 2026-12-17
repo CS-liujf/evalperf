@@ -122,7 +122,7 @@ def _build_synthetic_report(
             'description': description,
             'parallel': 2,
             'number': 2,
-            'max_tokens': 512,
+            'max_output_tokens': 512,
         },
     )
     _write_json(

@@ -35,7 +35,7 @@ class TestPerfMultiTurn(PerfTestBase):
             max_turns=4,
             min_prompt_length=64,
             max_prompt_length=256,
-            max_tokens=128,
+            max_output_tokens=128,
             tokenizer_path='Qwen/Qwen2.5-0.5B-Instruct',
         )
         result = run_perf_benchmark(task_cfg)
@@ -60,7 +60,7 @@ class TestPerfMultiTurn(PerfTestBase):
             api='openai',
             dataset='share_gpt_zh_multi_turn',
             multi_turn=True,
-            max_tokens=128,
+            max_output_tokens=128,
             max_turns=4,
         )
         result = run_perf_benchmark(task_cfg)
@@ -86,8 +86,8 @@ class TestPerfMultiTurn(PerfTestBase):
             dataset='swe_smith',
             tokenizer_path='moonshotai/Kimi-K2.5',
             multi_turn=True,
-            max_tokens=128,
-            min_tokens=128,
+            max_output_tokens=128,
+            min_output_tokens=128,
             min_turns=12,
             max_turns=12,
             multi_turn_args=MultiTurnArgs(

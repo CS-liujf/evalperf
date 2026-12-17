@@ -55,8 +55,8 @@ const CONFIG_LABELS: Record<string, string> = {
   parallel: 'Parallel',
   number: 'Number',
   rate: 'Request Rate',
-  max_tokens: 'Max Tokens',
-  min_tokens: 'Min Tokens',
+  max_output_tokens: 'Max Output Tokens',
+  min_output_tokens: 'Min Output Tokens',
   max_prompt_length: 'Max Prompt Length',
   min_prompt_length: 'Min Prompt Length',
 }

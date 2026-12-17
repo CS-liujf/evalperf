@@ -204,8 +204,8 @@ def build_task_info(
             'parallel',
             'number',
             'rate',
-            'max_tokens',
-            'min_tokens',
+            'max_output_tokens',
+            'min_output_tokens',
             'max_prompt_length',
             'min_prompt_length',
         )
@@ -219,13 +219,18 @@ def build_task_info(
 
     if kind == 'eval':
         generation = getattr(config, 'generation_config', None)
-        for key in ('temperature', 'top_p', 'top_k', 'max_tokens'):
+        for key, target_key in (
+            ('temperature', 'temperature'),
+            ('top_p', 'top_p'),
+            ('top_k', 'top_k'),
+            ('max_tokens', 'max_output_tokens'),
+        ):
             if isinstance(generation, dict):
                 value = generation.get(key)
             else:
                 value = getattr(generation, key, None)
             if value is not None:
-                summary[key] = value
+                summary[target_key] = value
     info = ActiveTaskInfo(
         task_id=task_id,
         kind=kind,
