@@ -707,6 +707,78 @@ class TestPerfAnalysis(unittest.TestCase):
             round(_assistant_payload_chars(model_msg) / _assistant_payload_chars(gt_msg), 4),
         )
 
+    def test_load_trace_percentiles_filters_by_trace_and_handles_missing(self) -> None:
+        import sqlite3
+        from evalscope.perf.utils.db_util import get_percentile_results
+        from evalscope.service.api_models import PerfTracePercentilesResponse
+        from evalscope.service.perf_archive import load_trace_percentiles
+
+        with tempfile.TemporaryDirectory() as root:
+            sub_dir = os.path.join(root, '20261218_000000_perf', 'demo-model', 'parallel_2_number_2')
+            os.makedirs(sub_dir, exist_ok=True)
+            with open(os.path.join(sub_dir, 'benchmark_args.json'), 'w', encoding='utf-8') as f:
+                json.dump({'api': 'openai', 'enable_pd_metrics': False}, f)
+            db_path = os.path.join(sub_dir, 'benchmark_data.db')
+            con = sqlite3.connect(db_path)
+            try:
+                con.execute(
+                    """CREATE TABLE result (
+                        start_time REAL, inter_token_latencies TEXT, success INTEGER,
+                        completed_time REAL, latency REAL, first_chunk_latency REAL,
+                        prompt_tokens INTEGER, completion_tokens INTEGER,
+                        time_per_output_token REAL, is_stream INTEGER, trace_id TEXT
+                    )"""
+                )
+                rows = [
+                    (1.0, json.dumps([0.01, 0.02]), 1, 2.0, 1.0, 0.2, 100, 10, 0.05, 1, 'trace-a'),
+                    (2.0, json.dumps([0.03, 0.04]), 1, 5.0, 3.0, 0.6, 200, 20, 0.09, 1, 'trace-a'),
+                    (3.0, json.dumps([0.99]), 0, 9.0, 99.0, 9.0, 300, 0, 0.0, 1, 'trace-a'),
+                    (1.5, json.dumps([0.5]), 1, 11.5, 10.0, 2.0, 400, 50, 0.2, 1, 'trace-b'),
+                ]
+                con.executemany('INSERT INTO result VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', rows)
+                con.commit()
+            finally:
+                con.close()
+
+            res_a = PerfTracePercentilesResponse.model_validate(
+                load_trace_percentiles(root, '20261218_000000_perf/demo-model', 'parallel_2_number_2', 'trace-a')
+            )
+            by_pct = {r[0]: dict(zip(res_a.percentile_columns, r)) for r in res_a.percentile_rows}
+            self.assertEqual(by_pct['min']['Latency (s)'], 1.0)
+            self.assertEqual(by_pct['max']['Latency (s)'], 3.0)
+            self.assertEqual(by_pct['min']['TTFT (ms)'], 200.0)
+            self.assertEqual(by_pct['max']['TTFT (ms)'], 600.0)
+            self.assertEqual(by_pct['min']['TPOT (ms)'], 50.0)
+            self.assertEqual(by_pct['max']['TPOT (ms)'], 90.0)
+            # Token-level ITL pooled across the 2 successful trace-a rows only (10, 20, 30, 40 ms)
+            self.assertEqual(by_pct['min']['ITL (ms)'], 10.0)
+            self.assertEqual(by_pct['50%']['ITL (ms)'], 20.0)
+            self.assertEqual(by_pct['max']['ITL (ms)'], 40.0)
+
+            res_missing = load_trace_percentiles(
+                root, '20261218_000000_perf/demo-model', 'parallel_2_number_2', 'trace-none'
+            )
+            self.assertEqual(res_missing['percentile_columns'], [])
+            self.assertEqual(res_missing['percentile_rows'], [])
+            self.assertEqual(get_percentile_results(db_path, api_type='openai', trace_id='trace-none').rows, [])
+
+            # Legacy DB without trace_id column returns empty safely
+            legacy_db = os.path.join(root, 'legacy.db')
+            lcon = sqlite3.connect(legacy_db)
+            try:
+                lcon.execute(
+                    """CREATE TABLE result (
+                        start_time REAL, inter_token_latencies TEXT, success INTEGER,
+                        completed_time REAL, latency REAL, first_chunk_latency REAL,
+                        prompt_tokens INTEGER, completion_tokens INTEGER,
+                        time_per_output_token REAL, is_stream INTEGER
+                    )"""
+                )
+                lcon.commit()
+            finally:
+                lcon.close()
+            self.assertEqual(get_percentile_results(legacy_db, trace_id='trace-a').rows, [])
+
 
 if __name__ == '__main__':
     unittest.main()

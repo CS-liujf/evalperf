@@ -31,6 +31,7 @@ from evalscope.service.api_models import (
     PerfRequestReproResponse,
     PerfRequestsResponse,
     PerfRunsListResponse,
+    PerfTracePercentilesResponse,
     ProgressResponse,
     TaskStatusResponse,
 )
@@ -531,6 +532,31 @@ def get_perf_request_metrics():
         return jsonify({'error': e.message}), e.status
     except Exception as e:
         logger.error(f'Failed to load the request metrics for {rel_path}/{run_name}: {e}')
+        return jsonify({'error': str(e)}), 500
+
+
+@bp_perf.route('/trace-percentiles', methods=['GET'])
+def get_perf_trace_percentiles():
+    """Return exact percentile rows (including token-level ITL) for a single trace.
+
+    Query params:
+        root_path (str): output root directory
+        path      (str): run directory path relative to root
+        run       (str): the run sub-dir name (parallel_*/rate_*)
+        trace_id  (str): trace_id to compute percentiles for
+    """
+    rel_path = request.args.get('path')
+    run_name = request.args.get('run')
+    trace_id = request.args.get('trace_id')
+    if not rel_path or not run_name or not trace_id:
+        return jsonify({'error': 'path, run and trace_id are required'}), 400
+    try:
+        result = perf_archive.load_trace_percentiles(_root_path(), rel_path, run_name, trace_id)
+        return json_response(PerfTracePercentilesResponse, result)
+    except PerfArchiveError as e:
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        logger.error(f'Failed to compute trace percentiles for {rel_path}/{run_name} ({trace_id}): {e}')
         return jsonify({'error': str(e)}), 500
 
 

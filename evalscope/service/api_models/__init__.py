@@ -40,6 +40,7 @@ from .perf import (
     PerfRunsListResponse,
     PerfRunSummary,
     PerfTraceItem,
+    PerfTracePercentilesResponse,
     PerfTraceSummaryRow,
 )
 from .reports import (
@@ -109,6 +110,7 @@ class WebApiContracts(BaseModel):
     perf_trace_item: PerfTraceItem
     perf_trace_summary_row: PerfTraceSummaryRow
     perf_request_metrics_response: PerfRequestMetricsResponse
+    perf_trace_percentiles_response: PerfTracePercentilesResponse
     perf_inline_accuracy_turns: PerfInlineAccuracyTurns
     perf_inline_accuracy_domain: PerfInlineAccuracyDomain
     perf_inline_accuracy_osl: PerfInlineAccuracyOsl
@@ -166,6 +168,7 @@ __all__ = [
     'PerfRequestsResponse',
     'PerfRunsListResponse',
     'PerfTraceItem',
+    'PerfTracePercentilesResponse',
     'PerfTraceSummaryRow',
     'PredictionsResponse',
     'ProgressResponse',

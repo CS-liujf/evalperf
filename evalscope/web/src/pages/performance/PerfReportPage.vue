@@ -26,9 +26,11 @@ import type {
   PerfRequestsResponse,
   PerfRunItem,
   PerfRunsListResponse,
+  PerfTracePercentilesResponse,
 } from '../../api/generated/contracts'
 import { buildQueryKey, useCachedQuery } from '../../api/useCachedQuery'
 import ChartCard from '../../charts/ChartCard.vue'
+import type { ChartDef } from '../../charts/spec'
 import DataGrid from '../../components/DataGrid.vue'
 import FloatingToc, { type TocSection, type TocSubItem } from '../../components/FloatingToc.vue'
 import RequestConversation from '../../components/RequestConversation.vue'
@@ -156,6 +158,30 @@ const inlineAccuracyQuery = useCachedQuery<PerfInlineAccuracyResponse>(
   { keepPreviousData: true },
 )
 const { data: inlineAccuracy, error: inlineAccuracyError, loading: loadingInlineAccuracy } = inlineAccuracyQuery
+
+const tracePercentilesQuery = useCachedQuery<PerfTracePercentilesResponse>(
+  () =>
+    selected.value && selectedTraceId.value && run.value?.has_requests
+      ? buildQueryKey('/api/v1/perf/trace-percentiles', {
+          root_path: root.value,
+          path: path.value,
+          run: selected.value,
+          trace_id: selectedTraceId.value,
+        })
+      : null,
+  (signal) =>
+    api<PerfTracePercentilesResponse>(
+      '/api/v1/perf/trace-percentiles',
+      {
+        root_path: root.value,
+        path: path.value,
+        run: selected.value,
+        trace_id: selectedTraceId.value!,
+      },
+      signal,
+    ),
+)
+const { data: tracePercentiles, error: tracePercentilesError, loading: loadingTracePercentiles } = tracePercentilesQuery
 // Fields already shown in the top report header card (or page title).
 const HEADER_BASIC_KEYS = new Set([
   'Alias',
@@ -341,6 +367,33 @@ const requestCharts = computed(() =>
   }),
 )
 const percentileCharts = computed(() => describePercentileCharts(percentileRows.value, inputOnly.value))
+const TRACE_PERCENTILE_CHART_IDS = new Set(['percentile_latency', 'percentile_token'])
+const activeTracePercentiles = computed(() =>
+  selectedTraceId.value && tracePercentiles.value?.trace_id === selectedTraceId.value
+    ? tracePercentiles.value
+    : undefined,
+)
+const tracePercentileColumns = computed(() =>
+  (activeTracePercentiles.value?.percentile_columns || []).filter((c) => !inputOnly.value || !/TTFT|TPOT|ITL/i.test(c)),
+)
+const tracePercentileRows = computed(() => {
+  const cols = activeTracePercentiles.value?.percentile_columns || []
+  return (activeTracePercentiles.value?.percentile_rows || []).map((row) =>
+    Object.fromEntries(cols.map((c, i) => [c, row[i]])),
+  )
+})
+const tracePercentileCharts = computed<ChartDef[]>(() => {
+  if (!selectedTraceId.value || !run.value?.has_requests) return []
+  if (tracePercentilesError.value || (loadingTracePercentiles.value && !activeTracePercentiles.value)) {
+    return [
+      { id: 'percentile_latency', title: 'Latency percentiles' },
+      ...(!inputOnly.value ? [{ id: 'percentile_token', title: 'TTFT / TPOT / ITL percentiles' }] : []),
+    ]
+  }
+  return describePercentileCharts(tracePercentileRows.value, inputOnly.value).filter((c) =>
+    TRACE_PERCENTILE_CHART_IDS.has(c.id),
+  )
+})
 const sweepCharts = computed(() => describeSweepCharts(detail.value?.summary_rows ?? [], inputOnly.value))
 
 const activeTraceIdentity = computed(() =>
@@ -485,7 +538,7 @@ const tocSections = computed<TocSection[]>(() => {
 
   const reqChildren: TocSubItem[] = []
   if (run.value.has_requests) {
-    if (requestCharts.value.length) {
+    if (requestCharts.value.length || tracePercentileCharts.value.length) {
       reqChildren.push({
         id: 'toc-req-charts',
         label: 'Charts',
@@ -512,6 +565,7 @@ async function load() {
   requestsQuery.reset()
   metricsQuery.reset()
   inlineAccuracyQuery.reset()
+  tracePercentilesQuery.reset()
   const current = new AbortController()
   detailController = current
   loading.value = true
@@ -715,12 +769,15 @@ onBeforeUnmount(() => {
               </template>
               <template v-if="run.has_requests">
                 <n-collapse v-model:expanded-names="requestsExpanded">
-                  <n-collapse-item v-if="requestCharts.length" id="toc-req-charts" name="request_charts" title="Charts" class="toc-anchor">
+                  <n-collapse-item v-if="requestCharts.length || tracePercentileCharts.length" id="toc-req-charts" name="request_charts" title="Charts" class="toc-anchor">
                     <div class="charts-grid"><chart-card v-for="chart in requestCharts" :key="`${selectedTraceId ?? 'all'}-${chart.id}`" :title="chart.title"
                         :class="{ 'wide-chart': chart.wide }" :spec="chart.spec" :note="chart.note" :uid="`${selectedTraceId ?? 'all'}-${chart.id}`"
                         :loading="loadingMetrics" :error="metricsError" :columns="requestColumns" :rows="requestRows"
                         :help-markdown="chart.helpMarkdown"
-                        @retry="metricsQuery.refresh()" /></div>
+                        @retry="metricsQuery.refresh()" /><chart-card v-for="chart in tracePercentileCharts" :key="`${selectedTraceId}-pct-${chart.id}`"
+                        :title="chart.title" :spec="chart.spec" :note="chart.note" :uid="`${selected}-${selectedTraceId}-${chart.id}`"
+                        :loading="loadingTracePercentiles" :error="tracePercentilesError" :columns="tracePercentileColumns"
+                        :rows="tracePercentileRows" @retry="tracePercentilesQuery.refresh()" /></div>
                   </n-collapse-item>
                   <n-collapse-item id="toc-req-table" name="requests_table" title="Table" class="toc-anchor">
                     <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="section"><n-select :value="status" @update:value="changeStatus" style="width:180px"

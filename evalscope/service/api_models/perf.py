@@ -221,6 +221,15 @@ class PerfRequestMetricsResponse(ApiResponseModel):
     trace_summary: Optional[List[PerfTraceSummaryRow]] = None
 
 
+class PerfTracePercentilesResponse(ApiResponseModel):
+    """Percentile table recomputed from successful requests of a single trace."""
+
+    run: str
+    trace_id: str
+    percentile_columns: List[str]
+    percentile_rows: List[List[TableCell]]
+
+
 class PerfInlineAccuracyTurns(ApiResponseModel):
     issued: int
     expected: int

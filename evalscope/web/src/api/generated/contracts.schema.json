@@ -3282,6 +3282,50 @@
       ],
       "type": "object"
     },
+    "PerfTracePercentilesResponse": {
+      "additionalProperties": false,
+      "description": "Percentile table recomputed from successful requests of a single trace.",
+      "properties": {
+        "percentile_columns": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "percentile_rows": {
+          "items": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "run": {
+          "type": "string"
+        },
+        "trace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run",
+        "trace_id",
+        "percentile_columns",
+        "percentile_rows"
+      ],
+      "type": "object"
+    },
     "PerfTraceSummaryRow": {
       "additionalProperties": false,
       "description": "One row of ``trace_summary.json`` (trace-level distribution statistics).",
@@ -4653,6 +4697,9 @@
     "perf_trace_item": {
       "$ref": "#/$defs/PerfTraceItem"
     },
+    "perf_trace_percentiles_response": {
+      "$ref": "#/$defs/PerfTracePercentilesResponse"
+    },
     "perf_trace_summary_row": {
       "$ref": "#/$defs/PerfTraceSummaryRow"
     },
@@ -4730,6 +4777,7 @@
     "perf_trace_item",
     "perf_trace_summary_row",
     "perf_request_metrics_response",
+    "perf_trace_percentiles_response",
     "perf_inline_accuracy_turns",
     "perf_inline_accuracy_domain",
     "perf_inline_accuracy_osl",

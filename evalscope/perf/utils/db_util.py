@@ -5,6 +5,7 @@ import os
 import pickle
 import re
 import sqlite3
+from contextlib import closing
 from statistics import median
 from typing import Dict, List, Literal, Optional, Tuple
 
@@ -219,28 +220,43 @@ def get_percentile_results(
     result_db_path: str,
     api_type: str = None,
     enable_pd_metrics: bool = False,
+    trace_id: Optional[str] = None,
 ) -> PercentileResult:
     """
     Compute and return quantiles for various metrics from the database results.
 
     :param result_db_path: Path to the SQLite database file.
     :param api_type: The API type (e.g., 'openai', 'openai_embedding', 'openai_rerank').
+    :param trace_id: Optional ``trace_id`` to restrict quantiles to a single trace.
     :return: :class:`~evalscope.perf.utils.perf_models.PercentileResult` instance.
     """
+    where_clause = f'{DatabaseColumns.SUCCESS}=1'
+    params: List[object] = []
+    if trace_id is not None:
+        where_clause += f' AND {DatabaseColumns.TRACE_ID}=?'
+        params.append(trace_id)
+
     query_sql = f"""SELECT {DatabaseColumns.START_TIME}, {DatabaseColumns.INTER_TOKEN_LATENCIES}, {DatabaseColumns.SUCCESS},
                     {DatabaseColumns.COMPLETED_TIME}, {DatabaseColumns.LATENCY}, {DatabaseColumns.FIRST_CHUNK_LATENCY},
                     {DatabaseColumns.PROMPT_TOKENS},
                     {DatabaseColumns.COMPLETION_TOKENS}, {DatabaseColumns.TIME_PER_OUTPUT_TOKEN},
                     {DatabaseColumns.IS_STREAM}
-                    FROM result WHERE {DatabaseColumns.SUCCESS}=1"""  # noqa: E501
+                    FROM result WHERE {where_clause}"""  # noqa: E501
 
     percentiles = [1, 5, 10, 25, 50, 75, 90, 95, 99]
 
-    with sqlite3.connect(result_db_path) as con:
+    with closing(sqlite3.connect(result_db_path)) as con:
         cursor = con.cursor()
-        cursor.execute(query_sql)
+        if trace_id is not None:
+            table_cols = {row[1] for row in cursor.execute('PRAGMA table_info(result)')}
+            if DatabaseColumns.TRACE_ID not in table_cols:
+                return PercentileResult(rows=[])
+        cursor.execute(query_sql, params)
         columns = [description[0] for description in cursor.description]
         rows = cursor.fetchall()
+
+    if trace_id is not None and not rows:
+        return PercentileResult(rows=[])
 
     # Create column index mapping
     col_indices = {col: idx for idx, col in enumerate(columns)}

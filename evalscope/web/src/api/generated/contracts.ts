@@ -87,6 +87,7 @@ export interface WebApiContracts {
   perf_run_summary: PerfRunSummary;
   perf_runs_list_response: PerfRunsListResponse;
   perf_trace_item: PerfTraceItem;
+  perf_trace_percentiles_response: PerfTracePercentilesResponse;
   perf_trace_summary_row: PerfTraceSummaryRow;
   prediction_row: PredictionRow;
   prediction_score: PredictionScore;
@@ -816,6 +817,15 @@ export interface PerfRunItem {
 export interface PerfRunsListResponse {
   runs: PerfRunItem[];
   total: number;
+}
+/**
+ * Percentile table recomputed from successful requests of a single trace.
+ */
+export interface PerfTracePercentilesResponse {
+  percentile_columns: string[];
+  percentile_rows: (string | number | null)[][];
+  run: string;
+  trace_id: string;
 }
 export interface PredictionRow {
   AgentTrace?: AgentTrace | null;

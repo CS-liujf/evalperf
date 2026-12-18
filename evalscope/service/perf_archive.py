@@ -747,6 +747,51 @@ def list_request_metrics(root: str, rel_path: str, run_name: str) -> dict:
     return result
 
 
+def load_trace_percentiles(root: str, rel_path: str, run_name: str, trace_id: str) -> dict:
+    """Recompute exact percentile rows (including token-level ITL) for a single trace."""
+    from evalscope.perf.utils.db_util import get_percentile_results
+    from evalscope.perf.utils.report.perf_data import RunLoader
+
+    run_dir = resolve_run_dir(root, rel_path)
+    if run_dir is None:
+        raise PerfArchiveError('Invalid path', 400)
+    if not (_PARALLEL_RE.match(run_name) or _RATE_RE.match(run_name)):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+    sub_dir = os.path.join(run_dir, run_name)
+    if not os.path.isdir(sub_dir):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+    trace_id = trace_id.strip() if isinstance(trace_id, str) else ''
+    if not trace_id:
+        raise PerfArchiveError('trace_id is required', 400)
+
+    db_path = os.path.join(sub_dir, 'benchmark_data.db')
+    if not os.path.isfile(db_path):
+        return {
+            'run': run_name,
+            'trace_id': trace_id,
+            'percentile_columns': [],
+            'percentile_rows': [],
+        }
+
+    args_data = RunLoader._load_json(os.path.join(sub_dir, 'benchmark_args.json')) or {}
+    api_type = args_data.get('api') if isinstance(args_data, dict) else None
+    enable_pd_metrics = bool(args_data.get('enable_pd_metrics')) if isinstance(args_data, dict) else False
+    pct = get_percentile_results(
+        db_path,
+        api_type=api_type,
+        enable_pd_metrics=enable_pd_metrics,
+        trace_id=trace_id,
+    ).to_list()
+    columns = list(pct[0].keys()) if pct else []
+    rows = [[p.get(col) for col in columns] for p in pct]
+    return {
+        'run': run_name,
+        'trace_id': trace_id,
+        'percentile_columns': columns,
+        'percentile_rows': rows,
+    }
+
+
 def load_inline_accuracy(root: str, rel_path: str, run_name: str) -> dict:
     """Load ``inline_accuracy.json`` for a single perf run sub-directory."""
     run_dir = resolve_run_dir(root, rel_path)
