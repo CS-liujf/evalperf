@@ -488,36 +488,6 @@ Also outputs `trace_summary.json` to the results directory.
 When using the `/v1/chat/completions` endpoint, the chat template adds 10-50 extra tokens per turn (role markers, special tokens, etc.), causing Cache Hit Rate to be 2-3pp lower than raw completions. This is expected behaviour.
 ```
 
-### Workload Throughput
-
-Time-based token throughput rates, output in all modes (single-turn and multi-turn):
-
-```
-┌──────┬──────┬─────────────────────┬─────────┬──────────┬──────────────────┐
-│Conc. │ Rate │ Metric (tok/s)      │ Overall │ Last 30s │ Steady (drop 20%)│
-├──────┼──────┼─────────────────────┼─────────┼──────────┼──────────────────┤
-│   10 │    - │ Total Prompt tok/s  │  ...    │   ...    │           ...    │
-│      │      │ New Prompt tok/s    │  ...    │   ...    │           ...    │
-│      │      │ Cached Prompt tok/s │  ...    │   ...    │           ...    │
-│      │      │ Completion tok/s    │  ...    │   ...    │           ...    │
-└──────┴──────┴─────────────────────┴─────────┴──────────┴──────────────────┘
-```
-
-| Column | Meaning |
-|---|---|
-| **Overall** | total tokens / wall_time over the whole run |
-| **Last 30s** | 30-second tail-window tok/s; falls back to Overall when the run is shorter than 30s |
-| **Steady (drop 20%)** | tok/s after dropping the first 20% of wall_time; removes the cold-start phase |
-
-| Row | Meaning |
-|---|---|
-| Total Prompt | New Prompt + Cached Prompt |
-| New Prompt | `prompt_tokens - cached_tokens`; the part the server actually runs attention on |
-| Cached Prompt | the part the server skipped via prefix cache hit |
-| Completion | output-token rate |
-
-Steady-state is the fairest number for "how fast can this endpoint sustainably run"; Last 30s is good for tail jitter. Also outputs `workload_throughput.json` and `workload_timeline.json` (raw cumulative-token timeline, pandas-friendly) to the results directory.
-
 ### First-Turn vs Subsequent-Turn TTFT
 
 The `TTFT (ms)` in the Per-Request Metrics table averages every turn. In multi-turn scenarios, the first turn is a cold prefill while subsequent turns benefit heavily from prefix cache, so the two TTFT types can differ by 2-10x. The Per-Request Metrics table therefore shows two extra rows, which appear only in multi-turn runs:

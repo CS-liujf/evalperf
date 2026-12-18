@@ -1,19 +1,16 @@
 <script lang="ts" setup>
-import type { DataTableColumns } from 'naive-ui'
 import {
   NAlert,
   NButton,
   NCard,
   NCollapse,
   NCollapseItem,
-  NDataTable,
   NDescriptions,
   NDescriptionsItem,
   NEmpty,
   NFlex,
   NPagination,
   NSelect,
-  NSkeleton,
   NSpin,
   NStatistic,
   NTabPane,
@@ -29,7 +26,6 @@ import type {
   PerfRequestsResponse,
   PerfRunItem,
   PerfRunsListResponse,
-  PerfWorkloadThroughputRow,
 } from '../../api/generated/contracts'
 import { buildQueryKey, useCachedQuery } from '../../api/useCachedQuery'
 import ChartCard from '../../charts/ChartCard.vue'
@@ -66,13 +62,7 @@ const page = ref(1)
 const pageSize = ref(50)
 const selectedTraceId = ref<string | null>(null)
 const summaryExpanded = ref<string[]>(['summary_table'])
-const runMetricsExpanded = ref<string[]>([
-  'workload_throughput',
-  'run_timeline',
-  'turn_profile',
-  'percentile_charts',
-  'percentile_table',
-])
+const runMetricsExpanded = ref<string[]>(['run_timeline', 'turn_profile', 'percentile_charts', 'percentile_table'])
 const requestsExpanded = ref<string[]>(['request_charts', 'requests_table'])
 const tracesCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
 const inlineAccuracyCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
@@ -90,13 +80,7 @@ watch(selected, () => {
   page.value = 1
   status.value = 'all'
   selectedTraceId.value = null
-  runMetricsExpanded.value = [
-    'workload_throughput',
-    'run_timeline',
-    'turn_profile',
-    'percentile_charts',
-    'percentile_table',
-  ]
+  runMetricsExpanded.value = ['run_timeline', 'turn_profile', 'percentile_charts', 'percentile_table']
   requestsExpanded.value = ['request_charts', 'requests_table']
 })
 watch(selectedTraceId, () => {
@@ -275,13 +259,33 @@ const summaryRows = computed(
 const traces = computed(() => metrics.value?.traces ?? [])
 const hasMultipleTraces = computed(() => traces.value.length > 1)
 const traceIdentityMap = computed(() => buildTraceIdentityMap(traces.value))
-const workloadThroughput = computed(() => metrics.value?.workload_throughput ?? [])
-const workloadColumns: DataTableColumns<PerfWorkloadThroughputRow> = [
-  { title: 'Throughput Metric', key: 'metric', minWidth: 180 },
-  { title: 'Overall', key: 'overall', align: 'right', render: (r) => format(r.overall, 2) },
-  { title: 'Steady State', key: 'steady_state', align: 'right', render: (r) => format(r.steady_state, 2) },
-  { title: 'Last Window', key: 'last_window', align: 'right', render: (r) => format(r.last_window, 2) },
-]
+interface RunStatItem {
+  key: string
+  label: string
+  value: string
+}
+const runThroughputStats = computed<RunStatItem[]>(() => {
+  const idx = runs.value.findIndex((r) => r.dir_name === selected.value)
+  const vals = idx >= 0 ? detail.value?.summary_rows[idx]?.values : undefined
+  if (!vals) return []
+  const items: RunStatItem[] = []
+  if (inputOnly.value) {
+    if (vals.input_token_throughput !== null && vals.input_token_throughput !== undefined) {
+      items.push({ key: 'input_tps', label: 'Avg Inp.TPS', value: format(vals.input_token_throughput, 2) })
+    }
+    return items
+  }
+  if (vals.output_token_throughput !== null && vals.output_token_throughput !== undefined) {
+    items.push({ key: 'gen_tps', label: 'Gen. tok/s', value: format(vals.output_token_throughput, 2) })
+  }
+  if (vals.input_token_throughput !== null && vals.input_token_throughput !== undefined) {
+    items.push({ key: 'prompt_tps', label: 'Prompt tok/s', value: format(vals.input_token_throughput, 2) })
+  }
+  if (vals.avg_cached_percent !== null && vals.avg_cached_percent !== undefined) {
+    items.push({ key: 'cache_hit', label: 'KV Cache Hit', value: `${format(vals.avg_cached_percent, 2)}%` })
+  }
+  return items
+})
 const effectiveParallel = computed(() => metrics.value?.parallel ?? run.value?.parallel ?? 1)
 const runTimelineSpec = computed(() => {
   if (!metrics.value?.requests?.length) return undefined
@@ -391,13 +395,6 @@ const tocSections = computed<TocSection[]>(() => {
   if (!run.value) return sections
 
   const runMetricChildren: TocSubItem[] = []
-  if (workloadThroughput.value.length) {
-    runMetricChildren.push({
-      id: 'toc-rm-workload',
-      label: 'Workload Throughput',
-      ensureExpanded: () => ensureExpanded(runMetricsExpanded, 'workload_throughput'),
-    })
-  }
   if (runTimelineSpec.value) {
     runMetricChildren.push({
       id: 'toc-rm-timeline',
@@ -622,42 +619,24 @@ onBeforeUnmount(() => {
         </n-tab-pane>
         <n-tab-pane name="runs" tab="Runs" display-directive="if">
           <n-card id="toc-run-selector" :bordered="false" class="section toc-anchor">
-            <n-flex justify="space-between" align="center" :size="32" :wrap="true"><n-select v-model:value="selected"
+            <n-flex justify="space-between" align="center" :size="[24, 16]" :wrap="true"><n-select v-model:value="selected"
                 :options="runs.map(r => ({ label: r.name, value: r.dir_name }))"
-                style="min-width: 220px; max-width: 440px" /><n-flex v-if="run" align="center" :size="100" :wrap="true"
+                style="min-width: 220px; max-width: 340px" /><n-flex v-if="run" align="center" :size="[40, 16]" :wrap="true"
                 class="run-stats"><n-statistic label="Parallel">{{ run.parallel === -1 ? 'INF' : run.parallel
                 }}</n-statistic><n-statistic label="Number of requests" :value="run.total_requests" /><n-statistic
                 label="Request rate">{{ run.rate === null || run.rate === -1 ? 'Closed loop' : `${run.rate} req/s`
-                }}</n-statistic></n-flex></n-flex>
+                }}</n-statistic><n-statistic v-for="item in runThroughputStats" :key="item.key" :label="item.label">{{
+                item.value }}</n-statistic></n-flex></n-flex>
           </n-card>
           <template v-if="run">
             <n-card
-              v-if="workloadThroughput.length || runTimelineSpec || runTurnProfileCharts.length || percentileRows.length"
+              v-if="runTimelineSpec || runTurnProfileCharts.length || percentileRows.length"
               id="toc-run-metrics"
               title="Run Metrics"
               :bordered="false"
               class="section toc-anchor"
             >
               <n-collapse v-model:expanded-names="runMetricsExpanded">
-                <n-collapse-item
-                  v-if="workloadThroughput.length"
-                  id="toc-rm-workload"
-                  name="workload_throughput"
-                  title="Workload Throughput"
-                  class="toc-anchor"
-                >
-                  <div v-if="loadingMetrics" class="table-skeleton">
-                    <n-skeleton text :repeat="4" />
-                  </div>
-                  <n-data-table
-                    v-else
-                    size="small"
-                    :columns="workloadColumns"
-                    :data="workloadThroughput"
-                    :row-key="(r: PerfWorkloadThroughputRow) => r.metric"
-                    :bordered="false"
-                  />
-                </n-collapse-item>
                 <n-collapse-item v-if="runTimelineSpec" id="toc-rm-timeline" name="run_timeline" title="Timeline" class="toc-anchor">
                   <chart-card
                     :title="runTimelineTitle"
@@ -855,12 +834,6 @@ p {
 
 .loading-placeholder {
   min-height: 250px;
-}
-.table-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 8px 4px;
 }
 
 @media (max-width: 1000px) {

@@ -744,9 +744,6 @@ def list_request_metrics(root: str, rel_path: str, run_name: str) -> dict:
     trace_summary = _load_json_rows(sub_dir, 'trace_summary.json')
     if trace_summary:
         result['trace_summary'] = trace_summary
-    workload_throughput = _load_json_rows(sub_dir, 'workload_throughput.json')
-    if workload_throughput:
-        result['workload_throughput'] = workload_throughput
     return result
 
 
@@ -886,12 +883,14 @@ def load_inline_accuracy_turn(root: str, rel_path: str, run_name: str, turn_inde
     entry = per_turn[turn_index]
     conv_id = str(entry.get('conversation_id', ''))
     turn_num = int(entry.get('turn', 0))
+    raw_dataset_turn = entry.get('dataset_turn')
+    dataset_turn = int(raw_dataset_turn) if raw_dataset_turn is not None else None
     domain = str(entry.get('domain', 'coding'))
     missing = bool(entry.get('missing', False))
 
     expected = entry.get('expected_message')
     if expected is None:
-        expected = _fallback_expected_from_dataset(sub_dir, conv_id, turn_num)
+        expected = _fallback_expected_from_dataset(sub_dir, conv_id, dataset_turn if dataset_turn is not None else turn_num)
 
     model = None if missing else entry.get('model_message')
     if not missing and model is None:
@@ -904,6 +903,7 @@ def load_inline_accuracy_turn(root: str, rel_path: str, run_name: str, turn_inde
         'index': turn_index,
         'conversation_id': conv_id,
         'turn': turn_num,
+        'dataset_turn': dataset_turn,
         'domain': domain,
         'missing': missing,
         'expected': expected,

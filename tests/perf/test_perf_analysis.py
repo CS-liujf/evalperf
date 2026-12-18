@@ -178,14 +178,6 @@ def _build_synthetic_report(
         ],
     )
     _write_json(
-        os.path.join(sub_dir, 'workload_throughput.json'),
-        {
-            'rows': [
-                {'metric': 'Completion tok/s', 'overall': 20.0 / tpot_scale, 'steady_state': 24.0 / tpot_scale},
-            ]
-        },
-    )
-    _write_json(
         os.path.join(sub_dir, 'inline_accuracy.json'),
         {
             'score': raw_score,
@@ -600,6 +592,45 @@ class TestPerfAnalysis(unittest.TestCase):
             with mock.patch.dict(os.environ, {'TERM': 'dumb'}, clear=False):
                 os.environ.pop('NO_COLOR', None)
                 self.assertEqual(_resolve_output_format('auto', lambda: True), 'md')
+
+
+    def test_inline_scorer_uses_inference_turn_and_preserves_dataset_turn(self) -> None:
+        from evalscope.perf.utils.agentic_inline_scorer import score_agentic_replay
+
+        bash_msg = lambda cmd: {
+            'role': 'assistant',
+            'tool_calls': [{'id': '1', 'type': 'function', 'function': {'name': 'bash', 'arguments': json.dumps({'command': cmd})}}],
+        }
+        records = [
+            {
+                'conversation_id': 'repo__issue-9',
+                'repeat': 1,
+                'turn': 1,
+                'client_turn': 1,
+                'expected_assistant': {**bash_msg('ls -la'), '_assistant_turn': 2},
+                'model_message': bash_msg('ls'),
+            },
+            {
+                'conversation_id': 'repo__issue-9',
+                'repeat': 1,
+                'turn': 2,
+                'client_turn': 3,
+                # No tool calls -> excluded turn must NOT shift turn 3 down to 2
+                'expected_assistant': {'role': 'assistant', 'content': 'thinking only', '_assistant_turn': 4},
+                'model_message': {'role': 'assistant', 'content': 'done'},
+            },
+            {
+                'conversation_id': 'repo__issue-9',
+                'repeat': 1,
+                'turn': 3,
+                'client_turn': 5,
+                'expected_assistant': {**bash_msg('pytest'), '_assistant_turn': 6},
+                'model_message': bash_msg('pytest'),
+            },
+        ]
+        res = score_agentic_replay(records)
+        self.assertEqual([(t['turn'], t['dataset_turn'], t['client_turn']) for t in res['per_turn']], [(1, 2, 1), (3, 6, 5)])
+        self.assertEqual([(t['turn'], t['dataset_turn']) for t in res['excluded_turns']], [(2, 4)])
 
 
 if __name__ == '__main__':

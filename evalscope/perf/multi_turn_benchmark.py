@@ -56,7 +56,6 @@ from evalscope.perf.utils.handler import exception_handler
 if TYPE_CHECKING:
     from evalscope.perf.utils.perf_models import BenchmarkSummary, PercentileResult
     from evalscope.perf.utils.trace_metrics import TraceLevelSummary
-    from evalscope.perf.utils.workload_timeline import WorkloadThroughput
 
 from evalscope.utils.logger import get_logger
 from evalscope.utils.tqdm_utils import TqdmLogging as tqdm
@@ -77,7 +76,7 @@ def _resolve_active_selection(args: Arguments) -> Optional[Union[List[int], List
 @exception_handler
 async def run_multi_turn_benchmark(
     args: Arguments,
-) -> Tuple['BenchmarkSummary', 'PercentileResult', Optional['TraceLevelSummary'], Optional['WorkloadThroughput']]:
+) -> Tuple['BenchmarkSummary', 'PercentileResult', Optional['TraceLevelSummary']]:
     """Run a multi-turn conversation benchmark.
 
     Args:
@@ -86,7 +85,7 @@ async def run_multi_turn_benchmark(
               (number of simultaneously active conversations).
 
     Returns:
-        4-tuple of ``(summary, percentiles, trace_summary, workload_throughput)``.
+        3-tuple of ``(summary, percentiles, trace_summary)``.
     """
     api_plugin_class = ApiRegistry.get_class(args.api)
     api_plugin = api_plugin_class(args)
@@ -174,7 +173,7 @@ async def run_multi_turn_benchmark(
             worker_conversations=worker_conversations,
             warmup_conversations=warmup_conversations,
         )
-        metrics, trace_summary, workload_timeline, result_db_path = await run_benchmark_pipeline(
+        metrics, trace_summary, result_db_path = await run_benchmark_pipeline(
             strategy.run(), queue, args, api_plugin
         )
 
@@ -189,6 +188,5 @@ async def run_multi_turn_benchmark(
         metrics,
         result_db_path,
         trace_summary=trace_summary,
-        workload_timeline=workload_timeline,
         inline_accuracy=inline_accuracy,
     )

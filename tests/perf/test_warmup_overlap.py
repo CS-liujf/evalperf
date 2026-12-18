@@ -18,7 +18,6 @@ from evalscope.perf.benchmark import get_requests
 from evalscope.perf.core.pipeline import run_benchmark_pipeline
 from evalscope.perf.core.strategies.closed_loop import ClosedLoopStrategy
 from evalscope.perf.utils.benchmark_util import BenchmarkData, BenchmarkMetrics
-from evalscope.perf.utils.workload_timeline import WorkloadTimeline
 from tests.perf.closed_loop_helpers import _make_args, _run, _stream
 
 
@@ -38,7 +37,7 @@ def test_overlap_result_partition_and_replenishment(
     starts: dict[int, float] = {}
     ends: dict[int, float] = {}
 
-    async def run() -> tuple[BenchmarkMetrics, WorkloadTimeline]:
+    async def run() -> tuple[BenchmarkMetrics, str]:
         release_warmup = asyncio.Event()
         # Hold one slot through five transitions. The initial stream alone is
         # too short to release it when replenishment is enabled.
@@ -70,14 +69,16 @@ def test_overlap_result_partition_and_replenishment(
         api = SimpleNamespace(build_request=lambda prompt: {'prompt': prompt})
         queue: asyncio.Queue = asyncio.Queue(maxsize=2)
         strategy = ClosedLoopStrategy(args, api, Client(), queue, get_requests(args, api))
-        metrics, _, timeline, _ = await asyncio.wait_for(
+        metrics, _, db_path = await asyncio.wait_for(
             run_benchmark_pipeline(strategy.run(), queue, args, api), timeout=5
         )
-        return metrics, timeline
+        return metrics, db_path
 
-    metrics, timeline = asyncio.run(run())
+    metrics, db_path = asyncio.run(run())
     assert metrics.total_requests == expected
-    assert timeline.n_points == metrics.succeed_requests
+    with sqlite3.connect(db_path) as con:
+        succeed_rows = con.execute('SELECT COUNT(*) FROM result WHERE success = 1').fetchone()[0]
+    assert succeed_rows == metrics.succeed_requests
     with sqlite3.connect(tmp_path / 'benchmark_data.db') as con:
         result = con.execute('SELECT request_id, start_time FROM result ORDER BY start_time').fetchall()
         assert len(result) == expected

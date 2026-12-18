@@ -523,12 +523,13 @@ const chartTableRows = computed(() =>
   }),
 )
 
-const excludedColumns = ['Conversation', 'Repeat', 'Turn', 'Domain', 'Reason']
+const excludedColumns = ['Conversation', 'Repeat', 'Turn', 'Dataset Msg', 'Domain', 'Reason']
 const excludedRows = computed(() =>
   scopedExcluded.value.map((item) => ({
     Conversation: item.conversation_id,
     Repeat: item.repeat ?? 1,
     Turn: item.turn,
+    'Dataset Msg': item.dataset_turn ?? '—',
     Domain: item.domain,
     Reason: item.exclude_reason,
   })),
@@ -741,9 +742,18 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
     {
       key: 'turn',
       title: 'Turn',
-      width: 84,
+      width: 92,
       sorter: (a, b) => a.turn - b.turn,
-      render: (row) => ((row.repeat ?? 1) > 1 ? `r${row.repeat} · #${row.turn}` : `#${row.turn}`),
+      render: (row) => {
+        const primary = (row.repeat ?? 1) > 1 ? `r${row.repeat} · #${row.turn}` : `#${row.turn}`
+        if (row.dataset_turn != null && row.dataset_turn !== row.turn) {
+          return h('div', { class: 'osl-cell' }, [
+            h('span', { class: 'osl-main' }, primary),
+            h('span', { class: 'osl-sub' }, `msg #${row.dataset_turn}`),
+          ])
+        }
+        return primary
+      },
     },
     {
       key: 'domain',
@@ -857,6 +867,7 @@ function exportCsv() {
     'Repeat',
     'Client Turn',
     'Turn',
+    'Dataset Msg',
     'Domain',
     'Expected Raw',
     'Model Raw',
@@ -882,6 +893,7 @@ function exportCsv() {
         row.repeat ?? 1,
         row.client_turn ?? '',
         row.turn,
+        row.dataset_turn ?? '',
         row.domain,
         row.rawExpectedList.join(' '),
         row.rawModelList.join(' '),

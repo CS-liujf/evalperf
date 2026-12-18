@@ -369,31 +369,6 @@ def render_diagnosis_rich(data: Dict[str, Any], console: Any = None, force_termi
                 )
             con.print(t)
 
-        # Workload Throughput
-        wt = run.get('workload_throughput') or []
-        if wt:
-            t = _make_table(r, title='Workload Throughput (Overall vs Steady State)')
-            t.add_column('Metric', style='bold', min_width=20, ratio=2, overflow='fold')
-            t.add_column('Overall', justify='right', no_wrap=True)
-            t.add_column('Steady State', justify='right', no_wrap=True)
-            t.add_column('Steady / Overall', justify='right', no_wrap=True)
-            for w in wt:
-                ov_v = w.get('overall')
-                st_v = w.get('steady_state')
-                ratio_txt = '—'
-                ratio_style = 'dim'
-                if isinstance(ov_v, (int, float)) and isinstance(st_v, (int, float)) and ov_v > 0:
-                    ratio = round(st_v / ov_v, 2)
-                    ratio_txt = f'{ratio}x'
-                    ratio_style = 'yellow' if ratio >= 1.25 else 'green'
-                t.add_row(
-                    _text(r, w.get('metric', '—')),
-                    _fmt(ov_v),
-                    _fmt(st_v),
-                    _text(r, ratio_txt, ratio_style),
-                )
-            con.print(t)
-
         # Prefill & KV Cache
         pc = run.get('prefill_and_cache')
         if pc:
@@ -819,8 +794,6 @@ def render_comparison_rich(data: Dict[str, Any], console: Any = None, force_term
 
         if mr.get('core_deltas'):
             con.print(_build_delta_table(r, 'Core Performance Delta', mr['core_deltas']))
-        if mr.get('workload_deltas'):
-            con.print(_build_delta_table(r, 'Workload Throughput Delta', mr['workload_deltas']))
         if mr.get('inline_accuracy_deltas'):
             con.print(_build_delta_table(r, 'Inline Accuracy Delta', mr['inline_accuracy_deltas']))
         if mr.get('percentile_deltas'):
@@ -924,7 +897,7 @@ def render_trace_rich(data: Dict[str, Any], console: Any = None, force_terminal:
     if data.get('inline_accuracy_turns'):
         at = _make_table(r, title='Per-Turn Inline Accuracy', expand=True)
         at.add_column('Idx', justify='right', style='cyan')
-        at.add_column('Msg', justify='right')
+        at.add_column('T', justify='right')
         at.add_column('Domain')
         at.add_column('Sem%', justify='right')
         at.add_column('IoU%', justify='right')
@@ -1022,12 +995,14 @@ def render_turn_rich(data: Dict[str, Any], console: Any = None, force_terminal: 
     tc = sc.get('tool_call_valid')
     score_line.append('Yes' if tc is True else ('No' if tc is False else '—'), style='green' if tc is True else ('red' if tc is False else 'dim'))
 
+    ds_turn = data.get('dataset_turn')
+    turn_label = f'{data["turn"]} (msg #{ds_turn})' if ds_turn is not None and ds_turn != data['turn'] else f'{data["turn"]}'
     pairs: List[tuple] = [
         ('Report / Run', f'{data["report_path"]}  ·  {data["run"]}'),
         (
             'Conversation',
             f'{data["conversation_id"]} (repeat={_fmt(data.get("repeat"), fallback="1")})   |   '
-            f'Turn: {data["turn"]}   |   Domain: {data["domain"]}   |   Missing: {data["missing"]}',
+            f'Turn: {turn_label}   |   Domain: {data["domain"]}   |   Missing: {data["missing"]}',
         ),
         ('Scores', score_line),
         ('Tokens', f'completion={_fmt(sc.get("completion_tokens"))} (expected={_fmt(sc.get("expected_completion_tokens"))})'),

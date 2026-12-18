@@ -67,13 +67,11 @@ def run_one_benchmark(args: Arguments, output_path: str = None):
     try:
         with args.output_context(output_path):
             if args.multi_turn:
-                metrics_result, percentile_result, trace_summary, workload_throughput = loop.run_until_complete(
+                metrics_result, percentile_result, trace_summary = loop.run_until_complete(
                     run_multi_turn_benchmark(args)
                 )
             else:
-                metrics_result, percentile_result, trace_summary, workload_throughput = loop.run_until_complete(
-                    run_benchmark(args)
-                )
+                metrics_result, percentile_result, trace_summary = loop.run_until_complete(run_benchmark(args))
     except asyncio.CancelledError:
         if signal_state is None or signal_state.signal_name is None:
             raise
@@ -82,9 +80,8 @@ def run_one_benchmark(args: Arguments, output_path: str = None):
         shutdown_event_loop(loop)
 
     # Return unified format; key reflects the sweep dimension.  trace_summary
-    # is None for single-turn runs; workload_throughput is None for runs with
-    # no successful requests.  Downstream rendering (rich_display) checks for
-    # None before drawing the extra tables.
+    # is None for single-turn runs.  Downstream rendering (rich_display) checks
+    # for None before drawing the extra table.
     if args.open_loop:
         key = f'rate_{args.rate}_number_{args.number}'
     else:
@@ -94,7 +91,6 @@ def run_one_benchmark(args: Arguments, output_path: str = None):
             'metrics': metrics_result,
             'percentiles': percentile_result,
             'trace_summary': trace_summary,
-            'workload_throughput': workload_throughput,
         }
     }
 

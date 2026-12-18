@@ -210,15 +210,6 @@ class PerfTraceSummaryRow(ApiResponseModel):
     max: MetricValue = None
 
 
-class PerfWorkloadThroughputRow(ApiResponseModel):
-    """One row of ``workload_throughput.json`` (overall vs steady-state throughput)."""
-
-    metric: str
-    overall: MetricValue = None
-    last_window: MetricValue = None
-    steady_state: MetricValue = None
-
-
 class PerfRequestMetricsResponse(ApiResponseModel):
     """Every request of one run, in the order they were sent."""
 
@@ -228,7 +219,6 @@ class PerfRequestMetricsResponse(ApiResponseModel):
     parallel: Optional[int] = None
     traces: Optional[List[PerfTraceItem]] = None
     trace_summary: Optional[List[PerfTraceSummaryRow]] = None
-    workload_throughput: Optional[List[PerfWorkloadThroughputRow]] = None
 
 
 class PerfInlineAccuracyTurns(ApiResponseModel):
@@ -261,6 +251,9 @@ class PerfInlineAccuracyTurn(ApiResponseModel):
     conversation_id: str
     repeat: int = 1
     turn: int
+    """1-based inference turn within the trace (matches ``benchmark_data.db.turn_index``)."""
+    dataset_turn: Optional[int] = None
+    """Original reference assistant message row number from the source dataset JSONL."""
     client_turn: Optional[int] = None
     domain: str
     score: float
@@ -285,6 +278,7 @@ class PerfInlineAccuracyExcludedTurn(ApiResponseModel):
     conversation_id: str
     repeat: int = 1
     turn: int
+    dataset_turn: Optional[int] = None
     domain: str
     exclude_reason: str
 
@@ -319,6 +313,7 @@ class PerfInlineAccuracyTurnDetailResponse(ApiResponseModel):
     index: int
     conversation_id: str
     turn: int
+    dataset_turn: Optional[int] = None
     domain: str
     missing: bool = False
     expected: Optional[PerfInlineAccuracyMessage] = None

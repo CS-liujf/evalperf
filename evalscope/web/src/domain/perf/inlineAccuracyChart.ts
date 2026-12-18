@@ -42,6 +42,7 @@ export function inlineAccuracyChartSpec(
 
     const details: TooltipDetail[] = [
       `Conversation: ${convLabel}`,
+      ...(turn.dataset_turn != null && turn.dataset_turn !== turn.turn ? [`Dataset Msg: #${turn.dataset_turn}`] : []),
       { label: 'Domain:', code: turn.domain },
       `Expected: ${expected}`,
       `Model: ${actual}`,

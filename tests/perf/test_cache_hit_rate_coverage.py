@@ -250,7 +250,7 @@ def test_trace_cache_rates_use_only_server_reported_turns(tmp_path, report_every
         finally:
             await server.close()
 
-    summary, _, trace_summary, _ = asyncio.run(run())
+    summary, _, trace_summary = asyncio.run(run())
 
     rows = {row.metric: row for row in trace_summary.rows}
     assert trace_summary.n_traces == 2 and 'Latency (s)' in rows

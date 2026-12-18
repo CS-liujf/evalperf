@@ -16,7 +16,6 @@ from evalscope.perf.utils.rich_display import (
     LLMSummaryRenderer,
 )
 from evalscope.perf.utils.trace_metrics import TraceLevelSummary, TraceMetricStats
-from evalscope.perf.utils.workload_timeline import WorkloadThroughput, WorkloadThroughputRow
 
 
 def _make_summary(**overrides) -> BenchmarkSummary:
@@ -62,17 +61,10 @@ def _make_trace_summary() -> TraceLevelSummary:
     ])
 
 
-def _make_workload() -> WorkloadThroughput:
-    return WorkloadThroughput(n_samples=29, wall_time_s=87.0, last_window_s=30.0, warmup_frac=0.2, rows=[
-        WorkloadThroughputRow(metric='Total Prompt tok/s', overall=3118.7, last_window=3028.2, steady_state=3035.0),
-        WorkloadThroughputRow(metric='Completion tok/s', overall=46.2, last_window=48.2, steady_state=45.2),
-    ])
-
-
 def _build_all_results(configs):
     """Build all_results dict from a list of config dicts.
 
-    Each config dict may contain: summary, percentiles, trace_summary, workload_throughput.
+    Each config dict may contain: summary, percentiles, trace_summary.
     Keys are auto-generated as parallel_N_number_M.
     """
     results = {}
@@ -85,8 +77,6 @@ def _build_all_results(configs):
         }
         if 'trace_summary' in cfg:
             entry['trace_summary'] = cfg['trace_summary']
-        if 'workload_throughput' in cfg:
-            entry['workload_throughput'] = cfg['workload_throughput']
         results[key] = entry
     return results
 
@@ -104,7 +94,6 @@ def _capture(all_results) -> str:
     renderer._render_overview_table(entries, dc)
     renderer._render_per_request_metrics(entries, dc)
     renderer._render_per_trace_metrics(entries, dc)
-    renderer._render_workload_throughput(entries, dc)
     return buf.getvalue()
 
 
@@ -273,36 +262,6 @@ class TestPerTraceMetrics(unittest.TestCase):
         text = _capture(results)
         count = text.count('Per-Trace Metrics')
         self.assertEqual(count, 1)
-
-
-class TestWorkloadThroughput(unittest.TestCase):
-
-    def test_single_run(self):
-        results = _build_all_results([{
-            'summary': _make_summary(),
-            'workload_throughput': _make_workload(),
-        }])
-        text = _capture(results)
-        self.assertIn('Workload Throughput', text)
-        self.assertIn('Total Prompt tok/s', text)
-        self.assertIn('Completion tok/s', text)
-        self.assertIn('3118.7', text)
-        self.assertIn('Last 30s', text)
-
-    def test_sweep_merged(self):
-        results = _build_all_results([
-            {'summary': _make_summary(concurrency=2), 'workload_throughput': _make_workload()},
-            {'summary': _make_summary(concurrency=4, total_requests=40, succeed_requests=40),
-             'workload_throughput': _make_workload()},
-        ])
-        text = _capture(results)
-        count = text.count('Workload Throughput')
-        self.assertEqual(count, 1)
-
-    def test_not_shown_when_absent(self):
-        results = _build_all_results([{'summary': _make_summary()}])
-        text = _capture(results)
-        self.assertNotIn('Workload Throughput', text)
 
 
 class TestCollectEntries(unittest.TestCase):

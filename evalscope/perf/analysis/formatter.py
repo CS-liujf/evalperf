@@ -154,29 +154,6 @@ def format_diagnosis_md(data: Dict[str, Any]) -> str:
                 )
             )
 
-        # Workload throughput
-        wt = run.get('workload_throughput') or []
-        if wt:
-            lines.extend(['', '### Workload Throughput (Overall vs Steady State)'])
-            lines.append(
-                _md_table(
-                    ['Metric', 'Overall', 'Steady State', 'Steady / Overall'],
-                    [
-                        [
-                            w.get('metric', '—'),
-                            _fmt(w.get('overall')),
-                            _fmt(w.get('steady_state')),
-                            f'{round(w["steady_state"] / w["overall"], 2)}x'
-                            if isinstance(w.get('overall'), (int, float))
-                            and isinstance(w.get('steady_state'), (int, float))
-                            and w['overall'] > 0
-                            else '—',
-                        ]
-                        for w in wt
-                    ],
-                )
-            )
-
         # Prefill & KV Cache
         pc = run.get('prefill_and_cache')
         if pc:
@@ -446,8 +423,6 @@ def format_comparison_md(data: Dict[str, Any]) -> str:
         )
         if mr.get('core_deltas'):
             lines.extend(['', '### Core Performance Delta', _format_delta_table(mr['core_deltas'])])
-        if mr.get('workload_deltas'):
-            lines.extend(['', '### Workload Throughput Delta', _format_delta_table(mr['workload_deltas'])])
         if mr.get('inline_accuracy_deltas'):
             lines.extend(['', '### Inline Accuracy Delta', _format_delta_table(mr['inline_accuracy_deltas'])])
         if mr.get('percentile_deltas'):
@@ -518,7 +493,7 @@ def format_trace_md(data: Dict[str, Any]) -> str:
                 '',
                 '## Per-Turn Inline Accuracy',
                 _md_table(
-                    ['Index', 'Msg Turn', 'Domain', 'Semantic', 'Raw IoU', 'TC Valid', 'Comp Tok', 'Exp Tok', 'GT -> Model Actions', 'GT -> Model Targets'],
+                    ['Index', 'Turn', 'Domain', 'Semantic', 'Raw IoU', 'TC Valid', 'Comp Tok', 'Exp Tok', 'GT -> Model Actions', 'GT -> Model Targets'],
                     [
                         [
                             t['inline_index'],
@@ -560,9 +535,11 @@ def _format_message_block(title: str, msg: Optional[Dict[str, Any]]) -> List[str
 
 def format_turn_md(data: Dict[str, Any]) -> str:
     sc = data.get('scoring') or {}
+    ds_turn = data.get('dataset_turn')
+    turn_label = f'{data["turn"]} (msg #{ds_turn})' if ds_turn is not None and ds_turn != data['turn'] else f'{data["turn"]}'
     lines = [
         f'# Inline Accuracy Turn #{data["index"]} (`{data["report_path"]}` · `{data["run"]}`)',
-        f'- **Conversation**: `{data["conversation_id"]}` (repeat={_fmt(data.get("repeat"), fallback="1")}) | **Turn**: {data["turn"]} | **Domain**: `{data["domain"]}` | **Missing**: {data["missing"]}',
+        f'- **Conversation**: `{data["conversation_id"]}` (repeat={_fmt(data.get("repeat"), fallback="1")}) | **Turn**: {turn_label} | **Domain**: `{data["domain"]}` | **Missing**: {data["missing"]}',
         f'- **Semantic Score**: {_fmt(sc.get("semantic_score_pct"), "%")} | **Raw IoU**: {_fmt(sc.get("raw_iou_pct"), "%")} | **Tool-Call Valid**: {_fmt(sc.get("tool_call_valid"))}',
         f'- **Completion Tokens**: {_fmt(sc.get("completion_tokens"))} (expected: {_fmt(sc.get("expected_completion_tokens"))})',
     ]

@@ -21,7 +21,6 @@ if TYPE_CHECKING:
     from evalscope.perf.plugin import ApiPluginBase
     from evalscope.perf.utils.perf_models import BenchmarkSummary, PercentileResult
     from evalscope.perf.utils.trace_metrics import TraceLevelSummary
-    from evalscope.perf.utils.workload_timeline import WorkloadThroughput
 
 logger = get_logger()
 
@@ -183,7 +182,7 @@ def _log_warmup_handoff(args: Arguments) -> None:
 @exception_handler
 async def run_benchmark(
     args: Arguments,
-) -> Tuple['BenchmarkSummary', 'PercentileResult', Optional['TraceLevelSummary'], Optional['WorkloadThroughput']]:
+) -> Tuple['BenchmarkSummary', 'PercentileResult', Optional['TraceLevelSummary']]:
     """Run a single-turn benchmark.
 
     Dispatches requests using either :class:`~evalscope.perf.core.strategies.OpenLoopStrategy`
@@ -194,7 +193,7 @@ async def run_benchmark(
         args: Benchmark configuration.
 
     Returns:
-        4-tuple of ``(summary, percentiles, trace_summary, workload_throughput)``.
+        3-tuple of ``(summary, percentiles, trace_summary)``.
     """
     api_plugin_class = ApiRegistry.get_class(args.api)
     api_plugin = api_plugin_class(args)
@@ -217,7 +216,7 @@ async def run_benchmark(
         else:
             strategy = ClosedLoopStrategy(args, api_plugin, client, queue, request_gen)
 
-        metrics, trace_summary, workload_timeline, result_db_path = await run_benchmark_pipeline(
+        metrics, trace_summary, result_db_path = await run_benchmark_pipeline(
             strategy.run(), queue, args, api_plugin
         )
 
@@ -226,5 +225,4 @@ async def run_benchmark(
         metrics,
         result_db_path,
         trace_summary=trace_summary,
-        workload_timeline=workload_timeline,
     )

@@ -14,7 +14,6 @@ import {
   NRadioButton,
   NRadioGroup,
   NSelect,
-  NSkeleton,
   NSpin,
   NStatistic,
   NSwitch,
@@ -43,7 +42,6 @@ import {
   buildCrossRunSummaryTable,
   buildInlineAccuracyDeltas,
   buildSummaryDeltas,
-  buildWorkloadThroughputDeltas,
   type ConfigDiffRow,
   type CrossRunSummaryRow,
   type DeltaVerdict,
@@ -87,7 +85,7 @@ const baselinePath = ref('')
 const compareTab = ref<'overview' | 'runs'>('overview')
 const selectedPairKey = ref('')
 const showDiffOnly = ref(true)
-const deltaExpanded = ref<string[]>(['delta_core', 'delta_workload', 'delta_inline'])
+const deltaExpanded = ref<string[]>(['delta_core', 'delta_inline'])
 const scalingExpanded = ref<string[]>(['charts_sweep_latency', 'charts_sweep_throughput'])
 const matchedTracesCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
 
@@ -230,7 +228,7 @@ function swapSides(): void {
   })
 }
 
-// Optional run-level enrichments (workload throughput + inline accuracy), cached via useCachedQuery.
+// Optional run-level enrichments (request metrics/traces + inline accuracy), cached via useCachedQuery.
 const baselineMetricsQuery = useCachedQuery<PerfRequestMetricsResponse>(
   () =>
     baselineReport.value && baselineRun.value?.has_requests
@@ -303,14 +301,6 @@ const candidateInlineQuery = useCachedQuery<PerfInlineAccuracyResponse>(
   { keepPreviousData: true },
 )
 
-const loadingEnrichment = computed(
-  () =>
-    baselineMetricsQuery.loading.value ||
-    candidateMetricsQuery.loading.value ||
-    baselineInlineQuery.loading.value ||
-    candidateInlineQuery.loading.value,
-)
-
 const BASELINE_SERIES_NAME = 'Baseline'
 const CANDIDATE_SERIES_NAME = 'Candidate'
 
@@ -338,13 +328,6 @@ const coreDeltas = computed<MetricDeltaRow[]>(() => {
   )
   return hasInlineAccuracyReport.value ? rows.filter((r) => r.key !== 'core:inline_accuracy') : rows
 })
-
-const workloadDeltas = computed<MetricDeltaRow[]>(() =>
-  buildWorkloadThroughputDeltas(
-    baselineMetricsQuery.data.value?.workload_throughput,
-    candidateMetricsQuery.data.value?.workload_throughput,
-  ),
-)
 
 const inlineDeltas = computed<MetricDeltaRow[]>(() =>
   buildInlineAccuracyDeltas(baselineInlineQuery.data.value, candidateInlineQuery.data.value),
@@ -565,7 +548,7 @@ function csvCell(value: unknown): string {
 }
 
 function exportDeltasCsv(): void {
-  const allRows = [...coreDeltas.value, ...workloadDeltas.value, ...inlineDeltas.value]
+  const allRows = [...coreDeltas.value, ...inlineDeltas.value]
   if (!allRows.length) return
   const header = ['Group', 'Metric', 'Baseline', 'Candidate', 'Delta (Abs)', 'Delta (%)', 'Verdict']
   const lines = [
@@ -648,13 +631,6 @@ const tocSections = computed<TocSection[]>(() => {
         ensureExpanded: () => ensureExpanded(deltaExpanded, 'delta_core'),
       },
     ]
-    if (workloadDeltas.value.length) {
-      deltaChildren.push({
-        id: 'toc-delta-workload',
-        label: 'Workload Throughput',
-        ensureExpanded: () => ensureExpanded(deltaExpanded, 'delta_workload'),
-      })
-    }
     if (inlineDeltas.value.length) {
       deltaChildren.push({
         id: 'toc-delta-inline',
@@ -1007,27 +983,6 @@ onBeforeUnmount(() => {
               </n-collapse-item>
 
               <n-collapse-item
-                v-if="workloadDeltas.length || loadingEnrichment"
-                id="toc-delta-workload"
-                name="delta_workload"
-                title="Workload Throughput"
-                class="toc-anchor"
-              >
-                <div v-if="loadingEnrichment && !workloadDeltas.length" class="table-skeleton">
-                  <n-skeleton text :repeat="3" />
-                </div>
-                <n-data-table
-                  v-else-if="workloadDeltas.length"
-                  size="small"
-                  :columns="deltaColumns"
-                  :data="workloadDeltas"
-                  :row-key="(r: MetricDeltaRow) => r.key"
-                  :bordered="false"
-                  :scroll-x="780"
-                />
-              </n-collapse-item>
-
-              <n-collapse-item
                 v-if="inlineDeltas.length"
                 id="toc-delta-inline"
                 name="delta_inline"
@@ -1119,27 +1074,6 @@ onBeforeUnmount(() => {
                 :scroll-x="780"
               />
               <n-empty v-else description="No comparable summary metrics found" />
-            </n-collapse-item>
-
-            <n-collapse-item
-              v-if="workloadDeltas.length || loadingEnrichment"
-              id="toc-delta-workload"
-              name="delta_workload"
-              title="Workload Throughput"
-              class="toc-anchor"
-            >
-              <div v-if="loadingEnrichment && !workloadDeltas.length" class="table-skeleton">
-                <n-skeleton text :repeat="3" />
-              </div>
-              <n-data-table
-                v-else-if="workloadDeltas.length"
-                size="small"
-                :columns="deltaColumns"
-                :data="workloadDeltas"
-                :row-key="(r: MetricDeltaRow) => r.key"
-                :bordered="false"
-                :scroll-x="780"
-              />
             </n-collapse-item>
 
             <n-collapse-item
@@ -1383,10 +1317,6 @@ onBeforeUnmount(() => {
 
 .config-empty {
   padding: 20px 0;
-}
-
-.table-skeleton {
-  padding: 8px 4px;
 }
 
 :deep(.config-diff-row td) {

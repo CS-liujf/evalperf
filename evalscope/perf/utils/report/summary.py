@@ -40,7 +40,9 @@ _GENERATION_METRIC_COLUMNS = [
     ('p99_pd_handoff_overhead', 'P99 PD Overhead(ms)', PercentileMetrics.PD_HANDOFF_OVERHEAD),
     ('avg_input_tokens', 'Avg Inp.Tok', Metrics.AVERAGE_INPUT_TOKENS_PER_REQUEST),
     ('avg_output_tokens', 'Avg Out.Tok', Metrics.AVERAGE_OUTPUT_TOKENS_PER_REQUEST),
+    ('input_token_throughput', 'Prompt tok/s', Metrics.INPUT_TOKEN_THROUGHPUT),
     ('output_token_throughput', 'Gen. tok/s', Metrics.OUTPUT_TOKEN_THROUGHPUT),
+    ('avg_cached_percent', 'KV Cache Hit(%)', Metrics.AVERAGE_CACHED_PERCENT),
     ('inline_accuracy', 'Inline Acc.(%)', Metrics.INLINE_ACCURACY),
 ]
 _SUCCESS_COLUMN = ('success_rate', 'Success Rate', 'success_rate')
@@ -50,6 +52,7 @@ _OPTIONAL_SUMMARY_COLUMNS = {
     'avg_pd_handoff_latency': ('avg_pd_handoff_latency', 'p99_pd_handoff_latency'),
     'avg_pd_handoff_overhead': ('avg_pd_handoff_overhead', 'p99_pd_handoff_overhead'),
     'avg_steady_itl': ('avg_steady_itl', 'p99_steady_itl'),
+    'avg_cached_percent': ('avg_cached_percent',),
     'inline_accuracy': ('inline_accuracy',),
 }
 
@@ -162,7 +165,9 @@ def _summary_values(run: Any, is_embedding_flag: bool) -> Dict[str, float]:
                 'p99_pd_handoff_overhead': run.get_p99('pd_handoff_overhead'),
                 'avg_input_tokens': summary.avg_input_tokens,
                 'avg_output_tokens': summary.avg_output_tokens,
+                'input_token_throughput': summary.input_token_throughput,
                 'output_token_throughput': summary.output_token_throughput,
+                'avg_cached_percent': summary.avg_cached_percent,
                 'inline_accuracy': summary.inline_accuracy,
             }
         )
@@ -199,6 +204,7 @@ def _summary_sample_counts(run: Any, request_counts: Optional[Dict[str, int]] = 
         'p99_pd_handoff_overhead': generation_successful,
         'avg_output_tokens': successful,
         'output_token_throughput': successful,
+        'avg_cached_percent': successful if summary.avg_cached_percent is not None else 0,
         'inline_accuracy': summary.inline_scored_turns or 0,
         'success_rate': total,
     }

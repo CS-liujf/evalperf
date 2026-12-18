@@ -22,13 +22,12 @@ Read this reference when you need to understand **how EvalPerf schedules request
    - Two multi-turn dataset styles:
      - **Fixed-history replay (`agentic_replay_verified`)**: Every turn sends the exact recorded conversation history + `tools` declaration + `X-Session-ID` header (so errors in turn `k` do not derail turn `k+1`), while pairing each model response against the recorded reference assistant row for post-run **Inline Accuracy** scoring (`evalscope/perf/utils/agentic_inline_scorer.py`).
      - **Live-append / length-replay (`random_multi_turn`, `trie_*`, `share_gpt_*_multi_turn`)**: Appends live replies or synthesizes token-length-matched prompts + `tool_call_latency` sleeps between turns.
-   - **Why Tail Drain happens**: Because each worker finishes its assigned conversations sequentially, if one worker receives significantly longer traces (more turns or longer generations), all other workers go idle while the last worker drains — lowering `Overall` throughput relative to `Steady State`.
+   - **Why Tail Drain happens**: Because each worker finishes its assigned conversations sequentially, if one worker receives significantly longer traces (more turns or longer generations), all other workers go idle while the last worker drains — lowering overall run throughput.
 
 ### How Metrics Are Measured
 
 - **HTTP / SSE client** (`evalscope/perf/core/http_client.py`): Records wall-clock `start_time`, `first_chunk_latency` (TTFT, seconds), per-SSE-chunk gaps `inter_chunk_latency` (list of seconds), `completed_time`, `latency` (seconds), and `response_messages`.
-- **Token counts & KV cache** (`evalscope/perf/utils/benchmark_util.py`): Extracts `prompt_tokens`, `completion_tokens`, and `cached_tokens` (from `usage.prompt_tokens_details.cached_tokens`), computes `time_per_output_token` (`TPOT = (latency - ttft) / (completion_tokens - 1)` in seconds), and detects `first_output_type` (`text`, `reasoning`, `tool_call`).
-- **Workload throughput windows** (`evalscope/perf/utils/workload_timeline.py`): Computes `Overall`, `Last 30s`, and `Steady-state` (drops the initial `warmup_frac = 20%` of wall-clock duration) for Total Prompt, New Prompt (`prompt - cached`), Cached Prompt, and Completion tokens/s.
+- **Token counts & KV cache** (`evalscope/perf/utils/benchmark_util.py`): Extracts `prompt_tokens`, `completion_tokens`, and `cached_tokens` (from `usage.prompt_tokens_details.cached_tokens`), computes `Input Throughput (tok/s)` (`Prompt tok/s`), `Output Throughput (tok/s)` (`Gen. tok/s`), `KV Cache Hit Rate (%)` (when reported), and `time_per_output_token` (`TPOT = (latency - ttft) / (completion_tokens - 1)` in seconds), and detects `first_output_type` (`text`, `reasoning`, `tool_call`).
 - **Multi-run sweeps** (`evalscope/perf/main.py`): Loops over paired `(--parallel, --number)` or `--rate` points, writing one subdirectory per run point under a single timestamped report folder.
 
 ---
@@ -43,7 +42,7 @@ Read this reference when you need to understand **how EvalPerf schedules request
 | Async execution strategies & HTTP SSE client | `evalscope/perf/core/pipeline.py`, `evalscope/perf/core/http_client.py`, `evalscope/perf/core/strategies/{closed_loop,open_loop,multi_turn}.py` |
 | Agentic & Trie replay datasets | `evalscope/perf/plugin/datasets/agentic_replay_verified.py`, `evalscope/perf/plugin/datasets/trie.py`, `evalscope/perf/plugin/datasets/multi_turn.py` |
 | Inline Accuracy (MLPerf Raw IoU + Semantic/Path + OSL) | `evalscope/perf/utils/agentic_inline_scorer.py` |
-| SQLite writer, summaries, traces, timelines | `evalscope/perf/utils/db_util.py`, `evalscope/perf/utils/trace_metrics.py`, `evalscope/perf/utils/workload_timeline.py` |
+| SQLite writer, summaries, traces | `evalscope/perf/utils/db_util.py`, `evalscope/perf/utils/trace_metrics.py` |
 | Report & SQLite reader (reusable Python loader!) | `evalscope/perf/utils/report/perf_data.py`, `evalscope/perf/utils/report/summary.py`, `evalscope/service/perf_archive.py` |
 | Flask-free analysis kernel & formatters | `evalscope/perf/analysis/{diagnostics,compare,drilldown,formatter,rich_formatter}.py` |
 | Web UI domain logic & chart guides | `evalscope/web/src/domain/perf/{compareModel,multiTraceCharts,requestCharts,semanticGuide,traceMatch}.ts` |
@@ -65,9 +64,7 @@ outputs/<YYYYMMDD_HHMMSS>_perf/<model_id>/
     ├── benchmark_summary.json     # Run-level aggregate metrics
     ├── benchmark_percentile.json  # Percentile rows (10%..99%)
     ├── trace_summary.json         # Per-trace rollups (multi-turn runs)
-    ├── workload_throughput.json   # Overall / Last 30s / Steady-state tok/s
-    ├── workload_timeline.json     # Cumulative token timeline points
-    └── inline_accuracy.json       # Per-turn Semantic + Path & Raw IoU verification (agentic_replay_verified)
+    └── inline_accuracy.json       # Per-turn Semantic + Path & Raw IoU verification (`turn` = 1-based inference turn, `dataset_turn` = raw JSONL row number)
 ```
 
 *(Older historical reports may use `<task_id>/perf/` instead of `<YYYYMMDD_HHMMSS>_perf/<model_id>/`; `evalperf analyze` supports both.)*

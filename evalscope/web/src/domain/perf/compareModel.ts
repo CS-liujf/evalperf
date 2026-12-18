@@ -12,7 +12,6 @@ import type {
   PerfSummaryColumn,
   PerfSummaryRow,
   PerfTraceItem,
-  PerfWorkloadThroughputRow,
 } from '../../api/generated/contracts'
 import { formatScore, MISSING, roundHalfUp } from '../report/metricFormat'
 import { resolveProvider } from './providerResolution'
@@ -25,7 +24,7 @@ export type SampleTier = 'critical' | 'warn' | 'ok'
 export interface MetricDeltaRow {
   key: string
   label: string
-  group: 'core' | 'workload' | 'inline_accuracy'
+  group: 'core' | 'inline_accuracy'
   baselineValue: number | null
   candidateValue: number | null
   baselineText: string
@@ -674,51 +673,6 @@ export function buildSummaryDeltas(
     })
   }
   return rows
-}
-
-/**
- * Build Workload Throughput delta rows (Overall & Steady State) when both runs supply
- * `workload_throughput` from `/api/v1/perf/request-metrics`.
- */
-export function buildWorkloadThroughputDeltas(
-  baselineRows?: PerfWorkloadThroughputRow[] | null,
-  candidateRows?: PerfWorkloadThroughputRow[] | null,
-): MetricDeltaRow[] {
-  if (!baselineRows?.length && !candidateRows?.length) return []
-  const bMap = new Map((baselineRows ?? []).map((r) => [r.metric, r]))
-  const cMap = new Map((candidateRows ?? []).map((r) => [r.metric, r]))
-  const metrics = [...new Set([...bMap.keys(), ...cMap.keys()])]
-  const out: MetricDeltaRow[] = []
-
-  for (const metric of metrics) {
-    const b = bMap.get(metric)
-    const c = cMap.get(metric)
-    for (const [field, suffix] of [
-      ['overall', 'Overall'],
-      ['steady_state', 'Steady State'],
-    ] as const) {
-      const bVal = toFiniteNumber(b?.[field])
-      const cVal = toFiniteNumber(c?.[field])
-      if (bVal === null && cVal === null) continue
-      const direction: DeltaDirection = 'higher_is_better'
-      out.push({
-        key: `workload:${metric}:${field}`,
-        label: `${metric} (${suffix})`,
-        group: 'workload',
-        baselineValue: bVal,
-        candidateValue: cVal,
-        baselineText: formatPlainNumber(bVal, 2),
-        candidateText: formatPlainNumber(cVal, 2),
-        absDeltaText: bVal !== null && cVal !== null ? formatSignedNumber(cVal - bVal, 2) : MISSING,
-        pctDeltaText: formatPercentChange(bVal, cVal),
-        direction,
-        verdict: computeVerdict(bVal, cVal, direction),
-        sampleCounts: { baseline: null, candidate: null },
-        deEmphasized: false,
-      })
-    }
-  }
-  return out
 }
 
 /**

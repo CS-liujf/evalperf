@@ -468,36 +468,6 @@ trie trace 重放依赖 `ignore_eos` 让模型严格生成到录制长度。vLLM
 多轮走 `/v1/chat/completions` 端点时，chat template 每轮会额外增加 10-50 个 token（role marker、special token 等），导致 Cache Hit Rate 比 raw completions 接口低 2-3pp，这是正常现象。
 ```
 
-### Workload Throughput
-
-按时间维度汇总的 token 吞吐率，所有模式（单轮 / 多轮）均输出：
-
-```
-┌──────┬──────┬─────────────────────┬─────────┬──────────┬──────────────────┐
-│Conc. │ Rate │ Metric (tok/s)      │ Overall │ Last 30s │ Steady (drop 20%)│
-├──────┼──────┼─────────────────────┼─────────┼──────────┼──────────────────┤
-│   10 │    - │ Total Prompt tok/s  │  ...    │   ...    │           ...    │
-│      │      │ New Prompt tok/s    │  ...    │   ...    │           ...    │
-│      │      │ Cached Prompt tok/s │  ...    │   ...    │           ...    │
-│      │      │ Completion tok/s    │  ...    │   ...    │           ...    │
-└──────┴──────┴─────────────────────┴─────────┴──────────┴──────────────────┘
-```
-
-| 列 | 含义 |
-|---|---|
-| **Overall** | 总 tokens / wall_time，覆盖整段运行 |
-| **Last 30s** | 末 30 秒滑窗 tok/s；运行短于 30 秒时回落到 Overall |
-| **Steady (drop 20%)** | 丢前 20% wall_time 后剩余区间的 tok/s；剔除服务端冷启动阶段的影响 |
-
-| 行 | 含义 |
-|---|---|
-| Total Prompt | New Prompt + Cached Prompt |
-| New Prompt | `prompt_tokens - cached_tokens`，服务端实际算 attention 的部分 |
-| Cached Prompt | 服务端从 prefix cache 命中跳过 prefill 的部分 |
-| Completion | 输出 token 速率 |
-
-Steady-state 是评估“这个 endpoint 稳定状态下能跑多快”的最公平数字；Last 30s 适合看尾部抖动。同时输出 `workload_throughput.json` 和 `workload_timeline.json`（raw cumulative-token 时间序列，pandas 友好）到结果目录。
-
 ### 首轮与后续轮 TTFT
 
 Per-Request Metrics 表里的 `TTFT (ms)` 是所有 turn 的均值。在多轮场景下，第一 turn 是冷 prefill，后续 turn 大量命中 prefix cache，两类 TTFT 量级可能差 2-10 倍。因此 Per-Request Metrics 表会额外出现两行，只在多轮路径下显示：

@@ -12,7 +12,6 @@ from evalscope.metrics.semantics import format_perf_value
 from evalscope.perf.arguments import Arguments
 from evalscope.perf.utils.perf_models import BenchmarkSummary, PercentileResult
 from evalscope.perf.utils.trace_metrics import TraceLevelSummary
-from evalscope.perf.utils.workload_timeline import WorkloadThroughput
 from evalscope.utils.logger import get_logger
 from evalscope.utils.uri_utils import sanitize_endpoint
 
@@ -329,7 +328,6 @@ class LLMSummaryRenderer(BaseSummaryRenderer):
             self._render_overview_table(entries, dc)
             self._render_per_request_metrics(entries, dc)
             self._render_per_trace_metrics(entries, dc)
-            self._render_workload_throughput(entries, dc)
 
     # ------------------------------------------------------------------
     # Data collection
@@ -338,13 +336,11 @@ class LLMSummaryRenderer(BaseSummaryRenderer):
     @staticmethod
     def _collect_entries(
         all_results,
-    ) -> List[Tuple[BenchmarkSummary, PercentileResult, Optional[TraceLevelSummary], Optional[WorkloadThroughput]]]:
+    ) -> List[Tuple[BenchmarkSummary, PercentileResult, Optional[TraceLevelSummary]]]:
         """Collect per-config data tuples sorted by (concurrency, rate)."""
         if not isinstance(all_results, dict):
             return []
-        entries: List[
-            Tuple[BenchmarkSummary, PercentileResult, Optional[TraceLevelSummary], Optional[WorkloadThroughput]]
-        ] = []
+        entries: List[Tuple[BenchmarkSummary, PercentileResult, Optional[TraceLevelSummary]]] = []
         for entry in all_results.values():
             if not isinstance(entry, dict):
                 continue
@@ -355,10 +351,7 @@ class LLMSummaryRenderer(BaseSummaryRenderer):
             trace_summary = entry.get('trace_summary')
             if not isinstance(trace_summary, TraceLevelSummary):
                 trace_summary = None
-            workload = entry.get('workload_throughput')
-            if not isinstance(workload, WorkloadThroughput):
-                workload = None
-            entries.append((summary, percentiles, trace_summary, workload))
+            entries.append((summary, percentiles, trace_summary))
         entries.sort(
             key=lambda x: (
                 x[0].concurrency if x[0].concurrency != -1 else float('inf'),
@@ -382,7 +375,7 @@ class LLMSummaryRenderer(BaseSummaryRenderer):
         if not entries:
             return
 
-        has_traces = any(ts is not None and not ts.is_empty() for _, _, ts, _ in entries)
+        has_traces = any(ts is not None and not ts.is_empty() for _, _, ts in entries)
 
         table = Table(
             title='Performance Overview',
@@ -401,7 +394,7 @@ class LLMSummaryRenderer(BaseSummaryRenderer):
         if has_traces:
             table.add_column('Traces', justify='right')
 
-        for summary, _, trace_summary, _ in entries:
+        for summary, _, trace_summary in entries:
             conc, rate = self._conc_rate(summary)
             row = [
                 conc,
@@ -429,19 +422,19 @@ class LLMSummaryRenderer(BaseSummaryRenderer):
         if not entries:
             return
 
-        has_ttft = any(s.avg_ttft for s, _, _, _ in entries)
-        has_tpot = any(s.avg_tpot for s, _, _, _ in entries)
-        has_steady_itl = any(s.avg_steady_itl is not None for s, _, _, _ in entries)
-        has_pd_handoff_latency = any(s.avg_pd_handoff_latency is not None for s, _, _, _ in entries)
-        has_pd_handoff_overhead = any(s.avg_pd_handoff_overhead is not None for s, _, _, _ in entries)
-        has_output = any(s.avg_output_tokens for s, _, _, _ in entries)
-        has_turns = any(s.avg_turns is not None and s.avg_turns > 0 for s, _, _, _ in entries)
-        has_cache = any(s.avg_cached_percent is not None and s.avg_cached_percent >= 0 for s, _, _, _ in entries)
-        has_first_ttft = any(s.avg_first_turn_ttft is not None for s, _, _, _ in entries)
-        has_subseq_ttft = any(s.avg_subsequent_turn_ttft is not None for s, _, _, _ in entries)
+        has_ttft = any(s.avg_ttft for s, _, _ in entries)
+        has_tpot = any(s.avg_tpot for s, _, _ in entries)
+        has_steady_itl = any(s.avg_steady_itl is not None for s, _, _ in entries)
+        has_pd_handoff_latency = any(s.avg_pd_handoff_latency is not None for s, _, _ in entries)
+        has_pd_handoff_overhead = any(s.avg_pd_handoff_overhead is not None for s, _, _ in entries)
+        has_output = any(s.avg_output_tokens for s, _, _ in entries)
+        has_turns = any(s.avg_turns is not None and s.avg_turns > 0 for s, _, _ in entries)
+        has_cache = any(s.avg_cached_percent is not None and s.avg_cached_percent >= 0 for s, _, _ in entries)
+        has_first_ttft = any(s.avg_first_turn_ttft is not None for s, _, _ in entries)
+        has_subseq_ttft = any(s.avg_subsequent_turn_ttft is not None for s, _, _ in entries)
         has_decode = has_tpot
         has_spec = any(
-            s.avg_decoded_tokens_per_iter is not None and s.avg_decoded_tokens_per_iter > 0 for s, _, _, _ in entries
+            s.avg_decoded_tokens_per_iter is not None and s.avg_decoded_tokens_per_iter > 0 for s, _, _ in entries
         )
 
         table = Table(
@@ -460,7 +453,7 @@ class LLMSummaryRenderer(BaseSummaryRenderer):
         table.add_column('p99', justify='right')
         table.add_column('max', justify='right')
 
-        for i, (summary, percentiles, _, _) in enumerate(entries):
+        for i, (summary, percentiles, _) in enumerate(entries):
             if i > 0:
                 table.add_section()
 
@@ -567,7 +560,7 @@ class LLMSummaryRenderer(BaseSummaryRenderer):
     # ------------------------------------------------------------------
 
     def _render_per_trace_metrics(self, entries: list, dc: DualConsole) -> None:
-        trace_entries = [(summary, ts) for summary, _, ts, _ in entries if ts is not None and not ts.is_empty()]
+        trace_entries = [(summary, ts) for summary, _, ts in entries if ts is not None and not ts.is_empty()]
         if not trace_entries:
             return
 
@@ -602,55 +595,6 @@ class LLMSummaryRenderer(BaseSummaryRenderer):
                     _cell(row.metric, row.p90),
                     _cell(row.metric, row.p99),
                     _cell(row.metric, row.max),
-                )
-
-        dc.print('\n')
-        dc.print(table)
-
-    # ------------------------------------------------------------------
-    # Table 4: Workload Throughput
-    # ------------------------------------------------------------------
-
-    def _render_workload_throughput(self, entries: list, dc: DualConsole) -> None:
-        wl_entries = [(summary, wl) for summary, _, _, wl in entries if wl is not None and not wl.is_empty()]
-        if not wl_entries:
-            return
-
-        # Assumes last_window_s and warmup_frac are identical across all sweep configs
-        first_wl = wl_entries[0][1]
-        last_label = f'Last {int(first_wl.last_window_s)}s'
-        steady_label = f'Steady (drop {int(first_wl.warmup_frac * 100)}%)'
-
-        table = Table(
-            title='Workload Throughput',
-            show_header=True,
-            header_style='bold cyan',
-            border_style='blue',
-            pad_edge=False,
-            expand=False,
-        )
-        table.add_column('Conc.', justify='right', style='cyan')
-        table.add_column('Rate', justify='right')
-        table.add_column('Metric (tok/s)', justify='left', style='cyan')
-        table.add_column('Overall', justify='right')
-        table.add_column(last_label, justify='right')
-        table.add_column(steady_label, justify='right', style='green')
-
-        for i, (summary, workload) in enumerate(wl_entries):
-            if i > 0:
-                table.add_section()
-            conc, rate = self._conc_rate(summary)
-            first_row = True
-            for row in workload.rows:
-                c, r = (conc, rate) if first_row else ('', '')
-                first_row = False
-                table.add_row(
-                    c,
-                    r,
-                    row.metric,
-                    _cell(Metrics.OUTPUT_TOKEN_THROUGHPUT, row.overall),
-                    _cell(Metrics.OUTPUT_TOKEN_THROUGHPUT, row.last_window),
-                    _cell(Metrics.OUTPUT_TOKEN_THROUGHPUT, row.steady_state),
                 )
 
         dc.print('\n')

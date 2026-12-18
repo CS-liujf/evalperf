@@ -149,6 +149,7 @@ def inspect_trace(
                     {
                         'inline_index': idx,
                         'turn': t.get('turn'),
+                        'dataset_turn': t.get('dataset_turn'),
                         'domain': t.get('domain'),
                         'semantic_score_pct': round(sem_v * 100.0, 1) if sem_v is not None else None,
                         'raw_iou_pct': round(raw_v * 100.0, 1) if raw_v is not None else None,
@@ -244,6 +245,7 @@ def inspect_turn(
         'conversation_id': detail.get('conversation_id'),
         'repeat': meta.get('repeat'),
         'turn': detail.get('turn'),
+        'dataset_turn': detail.get('dataset_turn'),
         'domain': detail.get('domain'),
         'missing': bool(detail.get('missing', False)),
         'scoring': {

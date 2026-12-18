@@ -508,10 +508,6 @@ class TestPerfArchive(unittest.TestCase):
             os.path.join(sub_dir, 'trace_summary.json'),
             {'n_traces': 2, 'rows': [{'metric': 'Latency (s)', 'mean': 12.5, 'p50': 12.5, 'p90': 15.0, 'max': 15.0}]},
         )
-        _write_json(
-            os.path.join(sub_dir, 'workload_throughput.json'),
-            {'rows': [{'metric': 'Completion tok/s', 'overall': 42.0, 'steady_state': 48.0, 'last_window': 40.0}]},
-        )
 
         def make_bd(
             trace_id: str,
@@ -567,7 +563,7 @@ class TestPerfArchive(unittest.TestCase):
         self.assertEqual(body['parallel'], 2)
         self.assertEqual(len(body['traces']), 2)
         self.assertEqual(len(body['trace_summary']), 1)
-        self.assertEqual(len(body['workload_throughput']), 1)
+        self.assertNotIn('workload_throughput', body)
 
         t1, t2 = body['traces']
         self.assertEqual((t1['trace_id'], t1['conversation_id'], t1['worker_id'], t1['turn_count']), ('trace-1', 'repo__issue-1', 0, 2))

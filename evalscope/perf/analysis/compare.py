@@ -336,38 +336,6 @@ def _build_core_deltas(
     return out
 
 
-def _build_workload_deltas(
-    b_rows: Optional[Sequence[Dict[str, Any]]],
-    c_rows: Optional[Sequence[Dict[str, Any]]],
-) -> List[Dict[str, Any]]:
-    if not b_rows and not c_rows:
-        return []
-    b_map = {r['metric']: r for r in (b_rows or []) if isinstance(r, dict) and 'metric' in r}
-    c_map = {r['metric']: r for r in (c_rows or []) if isinstance(r, dict) and 'metric' in r}
-    metrics = list(dict.fromkeys([*b_map.keys(), *c_map.keys()]))
-    out: List[Dict[str, Any]] = []
-    for metric in metrics:
-        b = b_map.get(metric) or {}
-        c = c_map.get(metric) or {}
-        for field, suffix in (('overall', 'Overall'), ('steady_state', 'Steady State')):
-            bv = _to_float(b.get(field))
-            cv = _to_float(c.get(field))
-            if bv is None and cv is None:
-                continue
-            out.append(
-                _make_delta_row(
-                    f'workload:{metric}:{field}',
-                    f'{metric} ({suffix})',
-                    'workload',
-                    bv,
-                    cv,
-                    'higher_is_better',
-                    precision=2,
-                )
-            )
-    return out
-
-
 def _build_inline_deltas(
     b_inline: Optional[Dict[str, Any]],
     c_inline: Optional[Dict[str, Any]],
@@ -673,9 +641,6 @@ def compare_reports(
         sample_tier = worst_sample_tier([int(b_item['total_requests']), int(c_item['total_requests'])])
         has_inline = bool(b_inline or c_inline)
         core_deltas = _build_core_deltas(b_detail, c_detail, bi, ci, exclude_inline_accuracy=has_inline)
-        workload_deltas = _build_workload_deltas(
-            b_metrics.get('workload_throughput'), c_metrics.get('workload_throughput')
-        )
         inline_deltas = _build_inline_deltas(b_inline, c_inline)
         pct_deltas = (
             []
@@ -696,7 +661,7 @@ def compare_reports(
         )
 
         # Surface notable improvements / regressions (>= 3% change and not de-emphasized)
-        for row in [*core_deltas, *workload_deltas, *inline_deltas]:
+        for row in [*core_deltas, *inline_deltas]:
             pct = row.get('pct_delta')
             if row.get('de_emphasized') or pct is None or row['verdict'] not in ('improvement', 'regression'):
                 continue
@@ -723,7 +688,6 @@ def compare_reports(
                 'candidate_requests': c_item['total_requests'],
                 'sample_tier': sample_tier,
                 'core_deltas': core_deltas,
-                'workload_deltas': workload_deltas,
                 'inline_accuracy_deltas': inline_deltas,
                 'percentile_deltas': pct_deltas,
                 'matched_traces': matched_traces,

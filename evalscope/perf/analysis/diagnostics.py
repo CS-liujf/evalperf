@@ -767,6 +767,7 @@ def _analyze_inline_accuracy(
                 'conversation_id': t.get('conversation_id'),
                 'repeat': t.get('repeat'),
                 'turn': t.get('turn'),
+                'dataset_turn': t.get('dataset_turn'),
                 'domain': t.get('domain'),
                 'semantic_score_pct': round(sem_v * 100.0, 1) if sem_v is not None else None,
                 'raw_iou_pct': round(raw_v * 100.0, 1) if raw_v is not None else None,
@@ -992,7 +993,7 @@ def _detect_run_findings(run_diag: Dict[str, Any], max_output_tokens: Optional[i
             _add(
                 'warn',
                 'concurrency',
-                f'Tail drain accounts for {drain_pct}% ({tl.get("tail_drain_s")}s / {tl.get("wall_duration_s")}s) of wall time, reducing overall throughput vs steady state.',
+                f'Tail drain accounts for {drain_pct}% ({tl.get("tail_drain_s")}s / {tl.get("wall_duration_s")}s) of wall time, reducing overall throughput.',
                 {'tail_drain_pct': drain_pct, 'avg_inflight': tl.get('avg_inflight'), 'target_parallel': tl.get('target_parallel')},
             )
         imb = tl.get('worker_imbalance_ratio')
@@ -1132,15 +1133,6 @@ def diagnose_report(
                 1 for r in requests if r.get('success') and int(r.get('completion_tokens') or 0) >= thresh
             )
 
-        workload_rows = [
-            {
-                **w,
-                'overall': _round_opt(_to_float(w.get('overall')), 2),
-                'steady_state': _round_opt(_to_float(w.get('steady_state')), 2),
-            }
-            for w in (req_metrics.get('workload_throughput') or [])
-            if isinstance(w, dict)
-        ]
         run_diag: Dict[str, Any] = {
             'dir_name': dname,
             'name': item['name'],
@@ -1155,7 +1147,6 @@ def diagnose_report(
             'near_max_output_tokens_requests': near_max_reqs,
             'summary': summary_vals,
             'percentiles': _extract_key_percentiles(loaded_by_dir.get(dname)),
-            'workload_throughput': workload_rows,
             'prefill_and_cache': None if is_input_only else _analyze_prefill_and_cache(requests, has_cached),
             'decode_and_tpot': None if is_input_only else _analyze_decode_and_tpot(requests, inflight),
             'concurrency_and_timeline': _analyze_timeline_and_concurrency(

@@ -78,7 +78,7 @@
 - **对比对象卡片与无刷新切换**：使用不同语义色区分 Baseline 与 Candidate，展示模型、数据集、Endpoint、路径与精确到秒的创建时间（`YYYY-MM-DD HH:MM:SS`），支持内存中一键 Swap 互换基准而不重新请求后端。
 - **Configuration Diff**：常驻展示两份报告的配置差异（过滤掉 Alias、Total Test Time 等非配置项），支持“仅看差异”开关与无差异时的清晰空状态提示。
 - **Overview 标签页（多 Run 报告）**：**Cross-Run Summary** 全并发点变化矩阵与 **Concurrency Scaling** 叠加对比曲线。
-- **Runs 标签页**：按 `(Parallel, Request Rate)` 自动对齐匹配 Run，统一展示 **Key Metrics Delta**（Core Performance、Workload Throughput Overall/Steady State、Inline Accuracy 细分指标）、**Percentile Distributions**，以及 **Matched Traces**（Per-Trace Delta 同时对比 Semantic Score 与 Raw IoU；下钻单条 Trace 时展示 TTFT/TPOT/Cache Hit 轮次曲线以及 Semantic Score / Raw IoU 逐轮分组柱状图）。
+- **Runs 标签页**：按 `(Parallel, Request Rate)` 自动对齐匹配 Run，统一展示 **Key Metrics Delta**（Core Performance，含 `Prompt tok/s`、`Gen. tok/s` 及有上报时的 `KV Cache Hit(%)`，外加 Inline Accuracy 细分指标）、**Percentile Distributions**，以及 **Matched Traces**（Per-Trace Delta 同时对比 Semantic Score 与 Raw IoU；下钻单条 Trace 时展示 TTFT/TPOT/Cache Hit 轮次曲线以及 Semantic Score / Raw IoU 逐轮分组柱状图）。
 
 ### 5. 工程与日常使用体验
 

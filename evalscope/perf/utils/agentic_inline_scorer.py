@@ -626,9 +626,14 @@ def score_agentic_replay(records: List[Dict[str, Any]], *, tokenizer: Any = None
     Each item in *records* must contain:
     - ``conversation_id`` (str)
     - ``repeat`` (int, 1-indexed)
-    - ``client_turn`` (int)
+    - ``client_turn`` (int, original dataset message row number for the user/tool turn)
     - ``expected_assistant`` (dict)
     - ``model_message`` (dict | None)
+
+    Optional:
+    - ``turn`` (int, 1-based inference turn within the conversation, matching
+      ``benchmark_data.db.turn_index``). When omitted, turns are numbered
+      sequentially (1, 2, ...) per ``(conversation_id, repeat)``.
     """
     total_score = 0.0
     total_semantic_score = 0.0
@@ -648,13 +653,17 @@ def score_agentic_replay(records: List[Dict[str, Any]], *, tokenizer: Any = None
     domain_counts: Dict[str, int] = {'coding': 0, 'workflow': 0}
     per_turn: List[Dict[str, Any]] = []
     excluded_turns: List[Dict[str, Any]] = []
+    seen_turn_counts: Dict[Tuple[str, int], int] = {}
 
     for rec in records:
         conversation_id = str(rec['conversation_id'])
         repeat_id = int(rec.get('repeat', 1))
         client_turn = int(rec.get('client_turn', 0))
         ground_truth = rec.get('expected_assistant') or {}
-        assistant_turn = int(ground_truth.get('_assistant_turn') or (client_turn + 1))
+        dataset_turn = int(ground_truth.get('_assistant_turn') or (client_turn + 1))
+        trace_key = (conversation_id, repeat_id)
+        seen_turn_counts[trace_key] = seen_turn_counts.get(trace_key, 0) + 1
+        turn_num = int(rec['turn']) if rec.get('turn') is not None else seen_turn_counts[trace_key]
         domain = _domain_for(conversation_id)
 
         if domain == 'workflow':
@@ -674,7 +683,8 @@ def score_agentic_replay(records: List[Dict[str, Any]], *, tokenizer: Any = None
                 {
                     'conversation_id': conversation_id,
                     'repeat': repeat_id,
-                    'turn': assistant_turn,
+                    'turn': turn_num,
+                    'dataset_turn': dataset_turn,
                     'domain': domain,
                     'exclude_reason': 'no ground truth',
                 }
@@ -685,7 +695,8 @@ def score_agentic_replay(records: List[Dict[str, Any]], *, tokenizer: Any = None
         row: Dict[str, Any] = {
             'conversation_id': conversation_id,
             'repeat': repeat_id,
-            'turn': assistant_turn,
+            'turn': turn_num,
+            'dataset_turn': dataset_turn,
             'client_turn': client_turn,
             'domain': domain,
         }

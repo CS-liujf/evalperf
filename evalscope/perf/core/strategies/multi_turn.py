@@ -210,6 +210,7 @@ class MultiTurnStrategy(BenchmarkStrategy):
                     {
                         'conversation_id': turn.conversation_id or conv_id,
                         'repeat': repeat_id,
+                        'turn': turn_idx + 1,
                         'client_turn': turn.turn_number if turn.turn_number is not None else (turn_idx + 1),
                         'expected_assistant': turn.expected_assistant,
                         'model_message': model_message,

@@ -78,7 +78,7 @@ Select any two reports from the Performance table to open a dedicated comparison
 - **Header & Instant Swap**: Baseline (blue) vs. Candidate (amber) segmented cards showing model, dataset, endpoint, report path, and creation timestamp (`YYYY-MM-DD HH:MM:SS`), with instant in-memory swapping without re-fetching.
 - **Configuration Diff**: Always-visible diff table comparing workload, sampling, endpoint, and dataset parameters, with a *Differences only* switch and clean empty state when identical.
 - **Multi-Run Overview Tab**: **Cross-Run Summary** matrix across all matched `(Parallel, Request Rate)` points plus overlaid **Concurrency Scaling** charts.
-- **Runs Tab**: Unified matched-run selector driving **Key Metrics Delta** (Core Performance, Workload Throughput Overall & Steady State, Inline Accuracy breakdown), **Percentile Distributions**, and **Matched Traces** (per-trace delta table with both Semantic Score and Raw IoU, plus single-trace **Turn Profile** featuring TTFT/TPOT/Cache Hit curves and grouped bar charts for Semantic Score & Raw IoU by Turn).
+- **Runs Tab**: Unified matched-run selector driving **Key Metrics Delta** (Core Performance, including `Prompt tok/s`, `Gen. tok/s`, and `KV Cache Hit(%)` when reported, plus Inline Accuracy breakdown), **Percentile Distributions**, and **Matched Traces** (per-trace delta table with both Semantic Score and Raw IoU, plus single-trace **Turn Profile** featuring TTFT/TPOT/Cache Hit curves and grouped bar charts for Semantic Score & Raw IoU by Turn).
 
 ### 5. Unified Output Layout & Task Management
 

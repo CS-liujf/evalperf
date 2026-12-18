@@ -15,7 +15,6 @@ from evalscope.perf.utils.benchmark_util import BenchmarkData, BenchmarkMetrics
 from evalscope.perf.utils.perf_constants import Metrics, PercentileMetrics
 from evalscope.perf.utils.perf_models import BenchmarkSummary, PercentileResult
 from evalscope.perf.utils.trace_metrics import TraceLevelSummary
-from evalscope.perf.utils.workload_timeline import WorkloadThroughput, WorkloadTimeline
 from evalscope.utils.io_utils import current_time
 from evalscope.utils.logger import get_logger
 
@@ -359,9 +358,8 @@ def summary_result(
     metrics: BenchmarkMetrics,
     result_db_path: str,
     trace_summary: 'TraceLevelSummary' = None,
-    workload_timeline: 'WorkloadTimeline' = None,
     inline_accuracy: Optional[Dict] = None,
-) -> Tuple['BenchmarkSummary', 'PercentileResult', Optional['TraceLevelSummary'], Optional['WorkloadThroughput']]:
+) -> Tuple['BenchmarkSummary', 'PercentileResult', Optional['TraceLevelSummary']]:
     result_path = os.path.dirname(result_db_path)
     write_json_file(args.to_dict(), os.path.join(result_path, 'benchmark_args.json'))
 
@@ -397,18 +395,6 @@ def summary_result(
         write_json_file(trace_summary.to_dict(), os.path.join(result_path, 'trace_summary.json'))
         logger.info(f'\nPer-trace summary ({trace_summary.n_traces} traces):\n' + trace_summary.to_table())
 
-    # Workload-level throughput (Overall / Last-window / Steady-state) plus the
-    # raw cumulative-token timeline.  Surfaced for all runs - single-turn
-    # benchmarks also benefit from steady-state throughput numbers.
-    throughput: Optional[WorkloadThroughput] = None
-    if workload_timeline is not None and workload_timeline.n_points > 0:
-        candidate = workload_timeline.to_summary()
-        if not candidate.is_empty():
-            throughput = candidate
-            write_json_file(throughput.to_dict(), os.path.join(result_path, 'workload_throughput.json'))
-            write_json_file(workload_timeline.to_raw_points_dict(), os.path.join(result_path, 'workload_timeline.json'))
-            logger.info(f'\nWorkload throughput ({throughput.n_samples} samples):\n' + throughput.to_table())
-
     if inline_accuracy is not None:
         from evalscope.perf.utils.agentic_inline_scorer import format_inline_accuracy_table
 
@@ -420,10 +406,9 @@ def summary_result(
 
     logger.info(f'Save the summary to: {result_path}')
 
-    # Return trace_summary / throughput so the rich-display layer can render
-    # them next to the per-concurrency tables.  None whenever the data was
-    # unavailable (single-turn for trace_summary, all-failed run for throughput).
-    return summary, percentile_result, trace_summary, throughput
+    # Return trace_summary so the rich-display layer can render it next to the
+    # per-concurrency tables (None for single-turn runs).
+    return summary, percentile_result, trace_summary
 
 
 def speed_benchmark_result(result_db_path: str):

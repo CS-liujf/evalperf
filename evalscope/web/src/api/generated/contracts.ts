@@ -88,7 +88,6 @@ export interface WebApiContracts {
   perf_runs_list_response: PerfRunsListResponse;
   perf_trace_item: PerfTraceItem;
   perf_trace_summary_row: PerfTraceSummaryRow;
-  perf_workload_throughput_row: PerfWorkloadThroughputRow;
   prediction_row: PredictionRow;
   prediction_score: PredictionScore;
   predictions_response: PredictionsResponse;
@@ -592,6 +591,7 @@ export interface PerfInlineAccuracyDomain {
 }
 export interface PerfInlineAccuracyExcludedTurn {
   conversation_id: string;
+  dataset_turn?: number | null;
   domain: string;
   exclude_reason: string;
   repeat?: number;
@@ -640,6 +640,7 @@ export interface PerfInlineAccuracyTurn {
   client_turn?: number | null;
   completion_tokens?: number | null;
   conversation_id: string;
+  dataset_turn?: number | null;
   domain: string;
   expected_completion_tokens?: number | null;
   gt_actions?: string[] | null;
@@ -672,6 +673,7 @@ export interface PerfInlineAccuracyTurns {
  */
 export interface PerfInlineAccuracyTurnDetailResponse {
   conversation_id: string;
+  dataset_turn?: number | null;
   domain: string;
   expected?: PerfInlineAccuracyMessage | null;
   index: number;
@@ -734,7 +736,6 @@ export interface PerfRequestMetricsResponse {
   run: string;
   trace_summary?: PerfTraceSummaryRow[] | null;
   traces?: PerfTraceItem[] | null;
-  workload_throughput?: PerfWorkloadThroughputRow[] | null;
 }
 /**
  * One row of ``trace_summary.json`` (trace-level distribution statistics).
@@ -771,15 +772,6 @@ export interface PerfTraceItem {
   trace_latency_s: number;
   turn_count: number;
   worker_id?: number | null;
-}
-/**
- * One row of ``workload_throughput.json`` (overall vs steady-state throughput).
- */
-export interface PerfWorkloadThroughputRow {
-  last_window?: number | null;
-  metric: string;
-  overall?: number | null;
-  steady_state?: number | null;
 }
 /**
  * On-demand 2-step KV-cache reproduction payload (warmup + target) for one request.

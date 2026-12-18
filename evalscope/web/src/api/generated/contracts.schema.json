@@ -1673,6 +1673,17 @@
         "conversation_id": {
           "type": "string"
         },
+        "dataset_turn": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "domain": {
           "type": "string"
         },
@@ -1956,6 +1967,17 @@
         "conversation_id": {
           "type": "string"
         },
+        "dataset_turn": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "domain": {
           "type": "string"
         },
@@ -2152,6 +2174,17 @@
       "properties": {
         "conversation_id": {
           "type": "string"
+        },
+        "dataset_turn": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "domain": {
           "type": "string"
@@ -2706,20 +2739,6 @@
             {
               "items": {
                 "$ref": "#/$defs/PerfTraceItem"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "workload_throughput": {
-          "anyOf": [
-            {
-              "items": {
-                "$ref": "#/$defs/PerfWorkloadThroughputRow"
               },
               "type": "array"
             },
@@ -3337,52 +3356,6 @@
           "default": null
         },
         "p99": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "metric"
-      ],
-      "type": "object"
-    },
-    "PerfWorkloadThroughputRow": {
-      "additionalProperties": false,
-      "description": "One row of ``workload_throughput.json`` (overall vs steady-state throughput).",
-      "properties": {
-        "last_window": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "metric": {
-          "type": "string"
-        },
-        "overall": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "steady_state": {
           "anyOf": [
             {
               "type": "number"
@@ -4683,9 +4656,6 @@
     "perf_trace_summary_row": {
       "$ref": "#/$defs/PerfTraceSummaryRow"
     },
-    "perf_workload_throughput_row": {
-      "$ref": "#/$defs/PerfWorkloadThroughputRow"
-    },
     "prediction_row": {
       "$ref": "#/$defs/PredictionRow"
     },
@@ -4759,7 +4729,6 @@
     "perf_request_metrics",
     "perf_trace_item",
     "perf_trace_summary_row",
-    "perf_workload_throughput_row",
     "perf_request_metrics_response",
     "perf_inline_accuracy_turns",
     "perf_inline_accuracy_domain",
