@@ -531,9 +531,21 @@ def _compact_assistant_snapshot(message: Optional[Dict[str, Any]]) -> Optional[D
     return snapshot or None
 
 
+def _extract_reasoning_text(message: Dict[str, Any]) -> str:
+    """Return reasoning text from ``reasoning_content`` with ``reasoning`` fallback."""
+    for key in ('reasoning_content', 'reasoning'):
+        val = message.get(key)
+        if isinstance(val, str) and val:
+            return val
+    return ''
+
+
 def _assistant_payload_text(message: Dict[str, Any]) -> str:
-    """Concatenate surface output text (content + tool_call payloads) for length checks."""
+    """Concatenate assistant output text (reasoning + content + tool_call payloads) for length checks."""
     parts: List[str] = []
+    reasoning = _extract_reasoning_text(message)
+    if reasoning:
+        parts.append(reasoning)
     content = message.get('content')
     if isinstance(content, str) and content:
         parts.append(content)
@@ -555,8 +567,8 @@ def _assistant_payload_text(message: Dict[str, Any]) -> str:
 
 
 def _assistant_payload_chars(message: Dict[str, Any]) -> int:
-    """Count surface output characters (content + tool_call payloads) for tokenizer-free OSL ratios."""
-    total = 0
+    """Count assistant output characters (reasoning + content + tool_call payloads) for tokenizer-free OSL ratios."""
+    total = len(_extract_reasoning_text(message))
     content = message.get('content')
     if isinstance(content, str):
         total += len(content)
@@ -578,7 +590,7 @@ def _assistant_payload_chars(message: Dict[str, Any]) -> int:
 
 
 def _assistant_token_count(message: Dict[str, Any], tokenizer: Any) -> Optional[int]:
-    """Estimate reference assistant token count when a local HF tokenizer is available."""
+    """Estimate reference assistant token count (including reasoning) when a local HF tokenizer is available."""
     if tokenizer is None:
         return None
     text = _assistant_payload_text(message)

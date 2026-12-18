@@ -632,6 +632,81 @@ class TestPerfAnalysis(unittest.TestCase):
         self.assertEqual([(t['turn'], t['dataset_turn'], t['client_turn']) for t in res['per_turn']], [(1, 2, 1), (3, 6, 5)])
         self.assertEqual([(t['turn'], t['dataset_turn']) for t in res['excluded_turns']], [(2, 4)])
 
+    def test_inline_scorer_includes_reasoning_in_osl_counts(self) -> None:
+        from evalscope.perf.utils.agentic_inline_scorer import (
+            _assistant_payload_chars,
+            _assistant_payload_text,
+            score_agentic_replay,
+        )
+
+        class _CharTokenizer:
+            def encode(self, text: str, add_special_tokens: bool = False) -> list[int]:
+                assert add_special_tokens is False
+                return list(range(len(text)))
+
+        gt_args = json.dumps({'command': 'ls'})
+        model_args = json.dumps({'command': 'ls -la'})
+        gt_msg = {
+            'role': 'assistant',
+            'reasoning_content': 'step 1\nstep 2',
+            'reasoning': 'ignored fallback',
+            'tool_calls': [{'id': '1', 'type': 'function', 'function': {'name': 'bash', 'arguments': gt_args}}],
+        }
+        model_msg = {
+            'role': 'assistant',
+            'reasoning': 'short',
+            'content': 'ok',
+            'tool_calls': [{'id': '2', 'type': 'function', 'function': {'name': 'bash', 'arguments': model_args}}],
+        }
+        no_reasoning_msg = {
+            'role': 'assistant',
+            'reasoning_content': '',
+            'content': 'hi',
+            'tool_calls': [{'id': '3', 'type': 'function', 'function': {'name': 'bash', 'arguments': gt_args}}],
+        }
+
+        self.assertEqual(_assistant_payload_text(gt_msg), f'step 1\nstep 2\nbash\n{gt_args}')
+        self.assertEqual(_assistant_payload_chars(gt_msg), len('step 1\nstep 2') + len('bash') + len(gt_args))
+        self.assertEqual(_assistant_payload_text(model_msg), f'short\nok\nbash\n{model_args}')
+        self.assertEqual(_assistant_payload_chars(model_msg), len('short') + len('ok') + len('bash') + len(model_args))
+        self.assertEqual(_assistant_payload_text(no_reasoning_msg), f'hi\nbash\n{gt_args}')
+
+        expected_gt_tok = len(_assistant_payload_text(gt_msg))
+        expected_nr_tok = len(_assistant_payload_text(no_reasoning_msg))
+        records = [
+            {
+                'conversation_id': 'repo__issue-1',
+                'repeat': 1,
+                'turn': 1,
+                'client_turn': 1,
+                'expected_assistant': gt_msg,
+                'model_message': model_msg,
+                'completion_tokens': 50,
+            },
+            {
+                'conversation_id': 'repo__issue-1',
+                'repeat': 1,
+                'turn': 2,
+                'client_turn': 3,
+                'expected_assistant': no_reasoning_msg,
+                'model_message': None,
+                'completion_tokens': None,
+            },
+        ]
+        res = score_agentic_replay(records, tokenizer=_CharTokenizer())
+        t1, t2 = res['per_turn']
+        self.assertEqual(t1['expected_completion_tokens'], expected_gt_tok)
+        self.assertEqual(t1['gt_chars'], _assistant_payload_chars(gt_msg))
+        self.assertEqual(t1['model_chars'], _assistant_payload_chars(model_msg))
+        self.assertEqual(t2['expected_completion_tokens'], expected_nr_tok)
+        self.assertEqual(t2['model_chars'], 0)
+        self.assertEqual(res['osl']['mean_expected_completion_tokens'], round((expected_gt_tok + expected_nr_tok) / 2, 2))
+        self.assertEqual(res['osl']['token_length_ratio'], round(50 / expected_gt_tok, 4))
+        self.assertEqual(
+            res['osl']['char_length_ratio'],
+            round(_assistant_payload_chars(model_msg) / _assistant_payload_chars(gt_msg), 4),
+        )
+
 
 if __name__ == '__main__':
     unittest.main()
