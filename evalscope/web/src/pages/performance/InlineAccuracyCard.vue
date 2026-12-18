@@ -728,18 +728,6 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
         }),
     },
     {
-      key: 'index',
-      title: '#',
-      width: 54,
-      sorter: (a, b) => a.index - b.index,
-    },
-    {
-      key: 'conversation_id',
-      title: 'Conversation',
-      minWidth: 165,
-      ellipsis: { tooltip: true },
-    },
-    {
       key: 'turn',
       title: 'Turn',
       width: 92,
@@ -754,6 +742,12 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
         }
         return primary
       },
+    },
+    {
+      key: 'conversation_id',
+      title: 'Conversation',
+      minWidth: 165,
+      ellipsis: { tooltip: true },
     },
     {
       key: 'domain',
