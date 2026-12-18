@@ -405,6 +405,7 @@ function buildTurnOverlayChart(
   format: Partial<Series>,
   range?: [number, number],
   kind: 'line' | 'bar' = 'line',
+  wide?: boolean,
 ): ChartDef | undefined {
   const ticks = turns.map(String)
   const bPoints = turns.map((t, i): [string, number | null] => [ticks[i], agg(bMap.get(t) ?? [])])
@@ -438,6 +439,7 @@ function buildTurnOverlayChart(
   return {
     id,
     title,
+    ...(wide ? { wide: true } : {}),
     spec: {
       x: { label: 'Turn', ticks },
       panels: [
@@ -600,6 +602,7 @@ export function buildTurnProfileCompareCharts(
         PCT_FMT,
         [0, 100],
         'bar',
+        true,
       ),
     )
   }
@@ -619,6 +622,7 @@ export function buildTurnProfileCompareCharts(
         PCT_FMT,
         [0, 100],
         'bar',
+        true,
       ),
     )
   }

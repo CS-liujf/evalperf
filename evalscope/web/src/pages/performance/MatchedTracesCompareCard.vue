@@ -263,6 +263,7 @@ const unmatchedTotal = computed(() => props.matched.unmatchedBaseline + props.ma
           <chart-card
             v-for="chart in turnCharts"
             :key="`${selectedTraceKey ?? 'all'}-${chart.id}`"
+            :class="{ 'wide-chart': chart.wide }"
             :title="chart.title"
             :spec="chart.spec"
             :uid="`${uidPrefix}-${selectedTraceKey ?? 'all'}-${chart.id}`"
@@ -325,6 +326,10 @@ const unmatchedTotal = computed(() => props.matched.unmatchedBaseline + props.ma
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
   align-items: start;
+}
+
+.charts-grid > .wide-chart {
+  grid-column: 1 / -1;
 }
 
 :deep(.mt-trace-label) {
