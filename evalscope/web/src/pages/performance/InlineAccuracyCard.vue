@@ -965,7 +965,11 @@ function exportCsv() {
           <n-statistic label="Scored / Issued" class="tabular">
             {{ summaryStats.scored }} / {{ summaryStats.issued }}
           </n-statistic>
-          <n-statistic v-if="summaryStats.meanCompletionTokens != null" label="Mean OSL" class="tabular">
+          <n-statistic
+            v-if="summaryStats.meanCompletionTokens != null"
+            :label="summaryStats.meanExpectedCompletionTokens != null ? 'Mean OSL (Actual / GT)' : 'Mean OSL'"
+            class="tabular"
+          >
             <template v-if="summaryStats.meanExpectedCompletionTokens != null">
               {{ summaryStats.meanCompletionTokens.toFixed(1) }} / {{ summaryStats.meanExpectedCompletionTokens.toFixed(1) }} tok
             </template>
