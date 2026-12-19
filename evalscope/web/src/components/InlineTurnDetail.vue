@@ -1,14 +1,35 @@
 <script lang="ts" setup>
-import { NAlert, NButton, NCard, NSkeleton } from 'naive-ui'
+import { NAlert, NButton, NCard, NFlex, NSkeleton, NTag } from 'naive-ui'
 import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../api/client'
-import type { PerfInlineAccuracyTurnDetailResponse } from '../api/generated/contracts'
+import type { PerfAiJudgeTurn, PerfInlineAccuracyTurnDetailResponse } from '../api/generated/contracts'
 import { buildQueryKey, useCachedQuery } from '../api/useCachedQuery'
 import { renderMarkdown } from '../domain/markdown/vditorWarmup'
 import { formatAssistantMessageMarkdown } from '../domain/perf/messageMarkdown'
 import { dark } from '../state'
 
-const props = defineProps<{ root: string; path: string; run: string; index: number }>()
+const props = defineProps<{
+  root: string
+  path: string
+  run: string
+  index: number
+  aiJudge?: PerfAiJudgeTurn | null
+}>()
+
+const aiGradeMeta = computed(() => {
+  const item = props.aiJudge
+  if (!item) return null
+  if (item.source === 'error' || item.grade == null) {
+    return { label: 'Error', type: 'error' as const }
+  }
+  const labels: Record<number, { label: string; type: 'success' | 'warning' | 'error' }> = {
+    3: { label: '3/3 · 合理直接', type: 'success' },
+    2: { label: '2/3 · 小瑕疵', type: 'warning' },
+    1: { label: '1/3 · 偏离/停滞', type: 'warning' },
+    0: { label: '0/3 · 错误/无效', type: 'error' },
+  }
+  return labels[item.grade] ?? { label: `${item.grade}/3`, type: 'warning' as const }
+})
 
 const {
   data: detail,
@@ -73,30 +94,96 @@ watch(
     {{ error }}
     <n-button size="tiny" quaternary @click="refresh()">Retry</n-button>
   </n-alert>
-  <div v-else class="turn-detail-grid">
-    <n-card size="small" title="Expected (Reference)" :bordered="true" :segmented="{ content: true }" class="turn-card">
-      <div v-if="loading" class="skeleton-body">
-        <n-skeleton text :repeat="3" />
-        <n-skeleton text style="width: 60%" />
-      </div>
-      <div v-show="!loading && !!detail" class="pane-body"><div ref="expectedEl" /></div>
+  <div v-else class="turn-detail-wrap">
+    <n-card v-if="aiJudge" size="small" :bordered="true" class="ai-judge-card">
+      <n-flex align="center" :size="8" :wrap="true" class="ai-judge-head">
+        <span class="ai-judge-title">AI Judge</span>
+        <n-tag v-if="aiGradeMeta" size="small" :type="aiGradeMeta.type">{{ aiGradeMeta.label }}</n-tag>
+        <n-tag v-if="aiJudge.source === 'rule'" size="small" :bordered="false">Rule</n-tag>
+        <n-tag v-else-if="aiJudge.judge_model" size="small" :bordered="false">{{ aiJudge.judge_model }}</n-tag>
+        <n-tag
+          v-if="aiJudge.intent_aligned != null"
+          size="small"
+          round
+          :type="aiJudge.intent_aligned ? 'success' : 'error'"
+          :bordered="false"
+        >
+          {{ aiJudge.intent_aligned ? 'Intent aligned' : 'Intent off-track' }}
+        </n-tag>
+        <n-tag
+          v-if="aiJudge.executable != null"
+          size="small"
+          round
+          :type="aiJudge.executable ? 'success' : 'error'"
+          :bordered="false"
+        >
+          {{ aiJudge.executable ? 'Executable' : 'Not executable' }}
+        </n-tag>
+        <n-tag
+          v-if="aiJudge.hallucinated_or_redundant != null"
+          size="small"
+          round
+          :type="aiJudge.hallucinated_or_redundant ? 'warning' : 'success'"
+          :bordered="false"
+        >
+          {{ aiJudge.hallucinated_or_redundant ? 'Hallucinated / redundant' : 'No hallucination' }}
+        </n-tag>
+      </n-flex>
+      <p v-if="aiJudge.reason" class="ai-judge-reason">{{ aiJudge.reason }}</p>
+      <p v-else-if="aiJudge.error" class="ai-judge-error">{{ aiJudge.error }}</p>
     </n-card>
-    <n-card size="small" title="Model Output" :bordered="true" :segmented="{ content: true }" class="turn-card">
-      <div v-if="loading" class="skeleton-body">
-        <n-skeleton text :repeat="3" />
-        <n-skeleton text style="width: 60%" />
-      </div>
-      <div v-show="!loading && !!detail" class="pane-body"><div ref="modelEl" /></div>
-    </n-card>
+    <div class="turn-detail-grid">
+      <n-card size="small" title="Expected (Reference)" :bordered="true" :segmented="{ content: true }" class="turn-card">
+        <div v-if="loading" class="skeleton-body">
+          <n-skeleton text :repeat="3" />
+          <n-skeleton text style="width: 60%" />
+        </div>
+        <div v-show="!loading && !!detail" class="pane-body"><div ref="expectedEl" /></div>
+      </n-card>
+      <n-card size="small" title="Model Output" :bordered="true" :segmented="{ content: true }" class="turn-card">
+        <div v-if="loading" class="skeleton-body">
+          <n-skeleton text :repeat="3" />
+          <n-skeleton text style="width: 60%" />
+        </div>
+        <div v-show="!loading && !!detail" class="pane-body"><div ref="modelEl" /></div>
+      </n-card>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.turn-detail-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 4px;
+}
+.ai-judge-card {
+  min-width: 0;
+}
+.ai-judge-head {
+  margin-bottom: 4px;
+}
+.ai-judge-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.ai-judge-reason {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.ai-judge-error {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #dc2626;
+  white-space: pre-wrap;
+}
 .turn-detail-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
-  padding: 6px 4px;
 }
 .turn-card {
   min-width: 0;

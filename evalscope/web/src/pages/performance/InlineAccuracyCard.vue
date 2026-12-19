@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { HelpCircleOutline } from '@vicons/ionicons-v5'
+import { ColorWandOutline, HelpCircleOutline } from '@vicons/ionicons-v5'
 import type { DataTableColumns } from 'naive-ui'
 import {
   NAlert,
@@ -13,28 +13,33 @@ import {
   NIcon,
   NInput,
   NPopover,
+  NProgress,
   NRadioButton,
   NRadioGroup,
   NSelect,
   NSkeleton,
   NStatistic,
   NTag,
+  useMessage,
 } from 'naive-ui'
-import { computed, h, nextTick, ref, watch } from 'vue'
-import { format } from '../../api/client'
+import { computed, h, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { api, format } from '../../api/client'
 import type {
+  PerfAiJudgeResponse,
+  PerfAiJudgeTurn,
   PerfInlineAccuracyDomain,
   PerfInlineAccuracyResponse,
   PerfInlineAccuracyTurn,
   PerfTraceItem,
 } from '../../api/generated/contracts'
 import ChartCard from '../../charts/ChartCard.vue'
+import AiJudgeModal, { type AiJudgeStartPayload, type AiJudgeTraceOption } from '../../components/AiJudgeModal.vue'
 import DataGrid from '../../components/DataGrid.vue'
 import InlineTurnDetail from '../../components/InlineTurnDetail.vue'
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
 import { type InlineScoreMode, inlineAccuracyChartSpec } from '../../domain/perf/inlineAccuracyChart'
 import { SEMANTIC_PATH_GUIDE_MD } from '../../domain/perf/semanticGuide'
-import { buildTraceIdentityMap } from '../../domain/perf/traceMatch'
+import { buildTraceIdentityMap, traceIdentityKey } from '../../domain/perf/traceMatch'
 import { dark } from '../../state'
 
 const props = defineProps<{
@@ -50,7 +55,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ retry: []; 'update:selectedTraceId': [value: string | null] }>()
 
-type OutcomeFilter = 'all' | 'perfect' | 'partial' | 'zero' | 'missing'
+type OutcomeFilter = 'all' | 'perfect' | 'partial' | 'zero' | 'unjudged' | 'missing'
 
 interface TurnRow extends PerfInlineAccuracyTurn {
   index: number
@@ -60,9 +65,20 @@ interface TurnRow extends PerfInlineAccuracyTurn {
   semModelList: string[]
   gtTargetsList: string[]
   modelTargetsList: string[]
+  aiJudge: PerfAiJudgeTurn | null
+  ai_grade: number | null
+  ai_score: number | null
+  ai_reason: string | null
+  ai_error: string | null
 }
 
+function aiTurnKey(conversationId: string, repeat: number | null | undefined, turn: number): string {
+  return `${conversationId}::${repeat ?? 1}::${turn}`
+}
+
+const message = useMessage()
 const hasSemantic = computed(() => props.report?.semantic_score != null)
+const totalCodingCount = computed(() => (props.report?.per_turn ?? []).filter((t) => t.domain === 'coding').length)
 const hasOslColumn = computed(() =>
   (props.report?.per_turn ?? []).some(
     (t) => t.completion_tokens != null || (t.model_chars != null && t.gt_chars != null),
@@ -76,6 +92,158 @@ const inlineExpanded = ref<string[]>(['inline_chart', 'inline_turns'])
 const selectedTurnKey = ref<string | null>(null)
 const TURN_PAGE_SIZE = 20
 const turnsTableEl = ref<HTMLElement>()
+
+const aiJudgeState = ref<PerfAiJudgeResponse | null>(null)
+const aiModalOpen = ref(false)
+const aiSubmitting = ref(false)
+const aiSubmitError = ref('')
+const aiCancelling = ref(false)
+let aiPollTimer: number | null = null
+let aiAbort: AbortController | null = null
+let lastAiStatus: string | null = null
+
+const aiJudgeRunning = computed(() => aiJudgeState.value?.status === 'running')
+const aiTurnMap = computed(() => {
+  const map = new Map<string, PerfAiJudgeTurn>()
+  for (const item of aiJudgeState.value?.per_turn ?? []) {
+    map.set(aiTurnKey(item.conversation_id, item.repeat, item.turn), item)
+  }
+  return map
+})
+const hasAiJudgeResults = computed(
+  () => (aiJudgeState.value?.judged_count ?? 0) > 0 || (aiJudgeState.value?.error_count ?? 0) > 0,
+)
+
+function stopAiPolling(): void {
+  if (aiPollTimer !== null) {
+    window.clearInterval(aiPollTimer)
+    aiPollTimer = null
+  }
+}
+
+function ensureAiPolling(): void {
+  if (aiPollTimer !== null) return
+  aiPollTimer = window.setInterval(() => {
+    void fetchAiJudge()
+  }, 1500)
+}
+
+async function fetchAiJudge(): Promise<void> {
+  if (!props.path || !props.run) return
+  aiAbort?.abort()
+  const controller = new AbortController()
+  aiAbort = controller
+  try {
+    const res = await api<PerfAiJudgeResponse>(
+      '/api/v1/perf/ai-judge',
+      { root_path: props.root, path: props.path, run: props.run },
+      controller.signal,
+    )
+    if (controller.signal.aborted) return
+    const prev = lastAiStatus
+    lastAiStatus = res.status
+    aiJudgeState.value = res
+    if (res.status === 'running') {
+      ensureAiPolling()
+    } else {
+      stopAiPolling()
+      const judged = res.judged_count ?? 0
+      if (prev === 'running' && res.status === 'completed' && judged > 0) {
+        scoreMode.value = 'ai'
+        message.success(`AI Judge completed (${judged} turn${judged > 1 ? 's' : ''} saved)`)
+      } else if (prev === 'running' && res.status === 'cancelled') {
+        message.info('AI Judge cancelled; completed turns were saved.')
+      }
+    }
+  } catch (err) {
+    if (controller.signal.aborted) return
+    stopAiPolling()
+    console.warn('[ai-judge] status fetch failed:', err)
+  }
+}
+
+async function handleStartAiJudge(payload: AiJudgeStartPayload): Promise<void> {
+  aiSubmitting.value = true
+  aiSubmitError.value = ''
+  try {
+    const body: Record<string, unknown> = {
+      root_path: props.root,
+      path: props.path,
+      run: props.run,
+      base_url: payload.baseUrl,
+      api_format: payload.apiFormat,
+      model: payload.model,
+      api_key: payload.apiKey || undefined,
+      concurrency: payload.concurrency,
+      include_reasoning: payload.includeReasoning,
+    }
+    if (payload.conversationId) {
+      body.conversation_id = payload.conversationId
+      body.repeat = payload.repeat
+    }
+    const response = await fetch('/api/v1/perf/ai-judge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const data = await response.json().catch(() => ({ error: `HTTP ${response.status}` }))
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`)
+    const next = data as PerfAiJudgeResponse
+    lastAiStatus = next.status
+    aiJudgeState.value = next
+    aiModalOpen.value = false
+    if (next.status === 'running') {
+      ensureAiPolling()
+    } else {
+      stopAiPolling()
+      if ((next.judged_count ?? 0) > 0) scoreMode.value = 'ai'
+    }
+  } catch (err) {
+    aiSubmitError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    aiSubmitting.value = false
+  }
+}
+
+async function handleCancelAiJudge(): Promise<void> {
+  aiCancelling.value = true
+  try {
+    const response = await fetch('/api/v1/perf/ai-judge/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ root_path: props.root, path: props.path, run: props.run }),
+    })
+    const data = await response.json().catch(() => ({ error: `HTTP ${response.status}` }))
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`)
+    const next = data as PerfAiJudgeResponse
+    lastAiStatus = next.status
+    aiJudgeState.value = next
+    stopAiPolling()
+    message.info('AI Judge cancelled; completed turns were saved.')
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : String(err))
+  } finally {
+    aiCancelling.value = false
+  }
+}
+
+watch(
+  () => [props.root, props.path, props.run] as const,
+  () => {
+    stopAiPolling()
+    aiAbort?.abort()
+    aiJudgeState.value = null
+    lastAiStatus = null
+    aiSubmitError.value = ''
+    void fetchAiJudge()
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  stopAiPolling()
+  aiAbort?.abort()
+})
 
 function turnRowKey(row: TurnRow): string {
   return `${row.index}-${row.conversation_id}-${row.turn}`
@@ -126,9 +294,14 @@ watch(
   },
 )
 
-const activeMode = computed<InlineScoreMode>(() => (hasSemantic.value ? scoreMode.value : 'iou'))
+const activeMode = computed<InlineScoreMode>(() => {
+  if (scoreMode.value === 'ai' && hasAiJudgeResults.value) return 'ai'
+  if (scoreMode.value === 'iou') return 'iou'
+  return hasSemantic.value ? 'semantic' : 'iou'
+})
 
-function activeScoreOf(turn: PerfInlineAccuracyTurn): number {
+function activeScoreOf(turn: TurnRow): number | null {
+  if (activeMode.value === 'ai') return turn.ai_score ?? null
   return activeMode.value === 'semantic' && turn.semantic_score != null ? turn.semantic_score : turn.score
 }
 
@@ -164,17 +337,29 @@ function changeTrace(value: string) {
 }
 
 const fullRows = computed<TurnRow[]>(() =>
-  (props.report?.per_turn ?? []).map((turn, idx) => ({
-    ...turn,
-    index: idx + 1,
-    rawExpectedList: rawExpectedOf(turn),
-    rawModelList: rawModelOf(turn),
-    semExpectedList: turn.domain === 'workflow' ? (turn.gt_intents ?? []) : (turn.gt_semantic_actions ?? []),
-    semModelList:
-      turn.domain === 'workflow' ? (turn.model_intent ? [turn.model_intent] : []) : (turn.model_semantic_actions ?? []),
-    gtTargetsList: turn.gt_targets ?? [],
-    modelTargetsList: turn.model_targets ?? [],
-  })),
+  (props.report?.per_turn ?? []).map((turn, idx) => {
+    const ai = aiTurnMap.value.get(aiTurnKey(turn.conversation_id, turn.repeat, turn.turn)) ?? null
+    return {
+      ...turn,
+      index: idx + 1,
+      rawExpectedList: rawExpectedOf(turn),
+      rawModelList: rawModelOf(turn),
+      semExpectedList: turn.domain === 'workflow' ? (turn.gt_intents ?? []) : (turn.gt_semantic_actions ?? []),
+      semModelList:
+        turn.domain === 'workflow'
+          ? turn.model_intent
+            ? [turn.model_intent]
+            : []
+          : (turn.model_semantic_actions ?? []),
+      gtTargetsList: turn.gt_targets ?? [],
+      modelTargetsList: turn.model_targets ?? [],
+      aiJudge: ai,
+      ai_grade: ai?.grade ?? null,
+      ai_score: ai?.score ?? null,
+      ai_reason: ai?.reason ?? null,
+      ai_error: ai?.error ?? null,
+    }
+  }),
 )
 
 const allRows = computed<TurnRow[]>(() => {
@@ -202,15 +387,81 @@ const counts = computed(() => {
   let perfect = 0
   let partial = 0
   let zero = 0
+  let unjudged = 0
   let missing = 0
   for (const row of allRows.value) {
     if (row.missing) missing += 1
     const s = activeScoreOf(row)
-    if (s >= 1) perfect += 1
+    if (s == null) unjudged += 1
+    else if (s >= 1) perfect += 1
     else if (s > 0) partial += 1
     else zero += 1
   }
-  return { perfect, partial, zero, missing }
+  return { perfect, partial, zero, unjudged, missing }
+})
+
+const scopedAiStats = computed(() => {
+  const coding = allRows.value.filter((r) => r.domain === 'coding')
+  const scores = coding.map((r) => r.ai_score).filter((v): v is number => v != null)
+  return {
+    mean: meanOf(scores),
+    judged: scores.length,
+    eligible: coding.length,
+  }
+})
+
+const aiJudgeTraceOptions = computed<AiJudgeTraceOption[]>(() => {
+  if (traceList.value.length > 0) {
+    return traceList.value.map((trace, idx) => {
+      const id = traceIdentityMap.value.get(trace.trace_id)
+      const convId = id?.conversationId ?? trace.conversation_id ?? trace.trace_id
+      const repeat = id?.repeat ?? 1
+      const rep = repeat > 1 ? ` #${repeat}` : ''
+      const exactRows = fullRows.value.filter((r) => r.conversation_id === convId && (r.repeat ?? 1) === repeat)
+      const rows = exactRows.length > 0 ? exactRows : fullRows.value.filter((r) => r.conversation_id === convId)
+      return {
+        id: trace.trace_id,
+        label: `#${idx + 1} ${convId}${rep}`,
+        conversationId: convId,
+        repeat,
+        codingCount: rows.filter((r) => r.domain === 'coding').length,
+      }
+    })
+  }
+  const byKey = new Map<string, { conversationId: string; repeat: number; codingCount: number }>()
+  for (const row of fullRows.value) {
+    const convId = row.conversation_id
+    const repeat = row.repeat ?? 1
+    const key = traceIdentityKey(convId, repeat)
+    let entry = byKey.get(key)
+    if (!entry) {
+      entry = { conversationId: convId, repeat, codingCount: 0 }
+      byKey.set(key, entry)
+    }
+    if (row.domain === 'coding') entry.codingCount += 1
+  }
+  return [...byKey.entries()].map(([key, entry], idx) => {
+    const rep = entry.repeat > 1 ? ` #${entry.repeat}` : ''
+    return {
+      id: key,
+      label: `#${idx + 1} ${entry.conversationId}${rep}`,
+      conversationId: entry.conversationId,
+      repeat: entry.repeat,
+      codingCount: entry.codingCount,
+    }
+  })
+})
+
+const aiStatLabel = computed(() => {
+  const s = scopedAiStats.value
+  if (s.eligible > 0 && s.judged < s.eligible) return `AI Judge (${s.judged}/${s.eligible})`
+  return 'AI Judge'
+})
+
+const aiProgressPct = computed(() => {
+  const st = aiJudgeState.value
+  if (!st?.total) return 0
+  return Math.min(100, Math.round(((st.done ?? 0) / st.total) * 100))
 })
 
 const summaryStats = computed(() => {
@@ -285,6 +536,9 @@ interface TraceAccuracyRow {
   repeat: number
   semanticScore: number | null
   rawScore: number | null
+  aiScore: number | null
+  aiJudged: number
+  aiEligible: number
   toolCallValidityRate: number | null
   scored: number
   issued: number
@@ -316,6 +570,9 @@ const perTraceAccuracyRows = computed<TraceAccuracyRow[]>(() => {
 
     const rawScore = meanOf(rows.map((r) => r.score))
     const semanticScore = meanOf(rows.map((r) => r.semantic_score).filter((v): v is number => v != null))
+    const codingRows = rows.filter((r) => r.domain === 'coding')
+    const aiScores = codingRows.map((r) => r.ai_score).filter((v): v is number => v != null)
+    const aiScore = meanOf(aiScores)
     const validFlags = rows.map((r) => r.tool_call_valid).filter((v): v is boolean => v != null)
     const toolCallValidityRate = validFlags.length ? validFlags.filter(Boolean).length / validFlags.length : null
     const meanComp = meanOf(rows.map((r) => r.completion_tokens).filter((v): v is number => v != null))
@@ -333,6 +590,9 @@ const perTraceAccuracyRows = computed<TraceAccuracyRow[]>(() => {
       repeat,
       semanticScore,
       rawScore,
+      aiScore,
+      aiJudged: aiScores.length,
+      aiEligible: codingRows.length,
       toolCallValidityRate,
       scored: rows.length,
       issued: rows.length + excludedCount,
@@ -364,6 +624,22 @@ const perTraceColumns = computed<DataTableColumns<TraceAccuracyRow>>(() => {
       render: (row) => h('span', { class: 'trace-link' }, row.label),
     },
   ]
+  if (hasAiJudgeResults.value) {
+    cols.push({
+      key: 'aiScore',
+      title: 'AI Judge',
+      minWidth: 135,
+      align: 'right',
+      sorter: (a, b) => (a.aiScore ?? -1) - (b.aiScore ?? -1),
+      render: (row) => {
+        if (row.aiScore == null) return '—'
+        if (row.aiEligible > 0 && row.aiJudged < row.aiEligible) {
+          return `${formatPct(row.aiScore)} (${row.aiJudged}/${row.aiEligible})`
+        }
+        return formatPct(row.aiScore)
+      },
+    })
+  }
   if (hasSemantic.value) {
     cols.push({
       key: 'semanticScore',
@@ -443,12 +719,16 @@ const perTraceRowProps = (row: TraceAccuracyRow) => ({
 const domainEntries = computed(() => summaryStats.value.domains)
 
 const outcomeOptions = computed(() => {
+  const isAi = activeMode.value === 'ai'
   const opts: Array<{ label: string; value: OutcomeFilter }> = [
     { label: `All turns (${allRows.value.length})`, value: 'all' },
-    { label: `Exact 100% (${counts.value.perfect})`, value: 'perfect' },
-    { label: `Partial (${counts.value.partial})`, value: 'partial' },
-    { label: `Zero 0% (${counts.value.zero})`, value: 'zero' },
+    { label: `${isAi ? 'Grade 3/3' : 'Exact 100%'} (${counts.value.perfect})`, value: 'perfect' },
+    { label: `${isAi ? 'Grade 1–2/3' : 'Partial'} (${counts.value.partial})`, value: 'partial' },
+    { label: `${isAi ? 'Grade 0/3' : 'Zero 0%'} (${counts.value.zero})`, value: 'zero' },
   ]
+  if (isAi && counts.value.unjudged > 0) {
+    opts.push({ label: `Unjudged (${counts.value.unjudged})`, value: 'unjudged' })
+  }
   if (counts.value.missing > 0) {
     opts.push({ label: `Missing (${counts.value.missing})`, value: 'missing' })
   }
@@ -467,8 +747,9 @@ const filteredRows = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
   return allRows.value.filter((row) => {
     const s = activeScoreOf(row)
-    if (outcomeFilter.value === 'perfect' && s < 1) return false
-    if (outcomeFilter.value === 'partial' && !(s > 0 && s < 1)) return false
+    if (outcomeFilter.value === 'unjudged' && s != null) return false
+    if (outcomeFilter.value === 'perfect' && (s == null || s < 1)) return false
+    if (outcomeFilter.value === 'partial' && (s == null || !(s > 0 && s < 1))) return false
     if (outcomeFilter.value === 'zero' && s !== 0) return false
     if (outcomeFilter.value === 'missing' && !row.missing) return false
     if (domainFilter.value !== 'all' && row.domain !== domainFilter.value) return false
@@ -502,14 +783,17 @@ const chartTableColumns = computed(() => [
   'Domain',
   'Expected',
   'Model',
+  ...(activeMode.value === 'ai' ? ['AI Grade'] : []),
   'Score (%)',
   ...(hasOslColumn.value ? ['OSL (tok)'] : []),
 ])
 
 const chartTableRows = computed(() =>
   allRows.value.map((row) => {
-    const expected = activeMode.value === 'semantic' ? row.semExpectedList : row.rawExpectedList
-    const actual = activeMode.value === 'semantic' ? row.semModelList : row.rawModelList
+    const useSem = activeMode.value === 'semantic' || (activeMode.value === 'ai' && hasSemantic.value)
+    const expected = useSem ? row.semExpectedList : row.rawExpectedList
+    const actual = useSem ? row.semModelList : row.rawModelList
+    const s = activeScoreOf(row)
     return {
       '#': row.index,
       Conversation: row.conversation_id,
@@ -517,7 +801,8 @@ const chartTableRows = computed(() =>
       Domain: row.domain,
       Expected: expected.join(', ') || '—',
       Model: row.missing ? 'MISSING' : actual.join(', ') || '—',
-      'Score (%)': Number((activeScoreOf(row) * 100).toFixed(2)),
+      ...(activeMode.value === 'ai' ? { 'AI Grade': row.ai_grade != null ? `${row.ai_grade}/3` : '—' } : {}),
+      'Score (%)': s != null ? Number((s * 100).toFixed(2)) : null,
       ...(hasOslColumn.value ? { 'OSL (tok)': row.completion_tokens ?? null } : {}),
     }
   }),
@@ -555,7 +840,8 @@ function renderActionCell(role: 'expected' | 'model', row: TurnRow, mode: Inline
     return h(NTag, { size: 'small', type: 'error' }, () => 'INVALID TOOL CALL')
   }
 
-  const useSemantic = mode === 'semantic' && row.domain !== 'workflow'
+  const useSemantic = (mode === 'semantic' || (mode === 'ai' && hasSemantic.value)) && row.domain !== 'workflow'
+  const neutral = mode === 'ai'
   const items = useSemantic
     ? role === 'expected'
       ? row.semExpectedList
@@ -577,12 +863,18 @@ function renderActionCell(role: 'expected' | 'model', row: TurnRow, mode: Inline
     children.push(h('span', { class: 'muted' }, role === 'model' ? '(no tool call)' : '—'))
   } else {
     const isSetMode = row.domain === 'workflow' || useSemantic
-    const remaining = isSetMode ? new Set(counterpart) : buildMultisetCounts(counterpart)
+    const remaining = neutral ? null : isSetMode ? new Set(counterpart) : buildMultisetCounts(counterpart)
     children.push(
       h(
         'div',
         { class: 'action-badges' },
         items.map((item) => {
+          if (neutral) {
+            if (useSemantic) {
+              return h(NTag, { size: 'small', round: true, class: 'semantic-kind-tag' }, () => item)
+            }
+            return h('code', { class: 'code-pill pill-neutral' }, item)
+          }
           let matched = false
           if (isSetMode) {
             matched = (remaining as Set<string>).has(item)
@@ -622,6 +914,9 @@ function renderActionCell(role: 'expected' | 'model', row: TurnRow, mode: Inline
           'div',
           { class: 'target-badges' },
           targets.map((target) => {
+            if (neutral) {
+              return h('code', { class: 'path-pill pill-neutral' }, target)
+            }
             const m = pathMatches(target, otherTargets)
             const cls =
               m === 'exact'
@@ -714,8 +1009,8 @@ function scoreTagType(score: number): 'success' | 'warning' | 'error' {
 
 const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
   const mode = activeMode.value
-  const scoreFor = (row: TurnRow) =>
-    mode === 'semantic' && row.semantic_score != null ? row.semantic_score : row.score
+  const showSemCols = mode === 'semantic' || (mode === 'ai' && hasSemantic.value)
+  const scoreFor = (row: TurnRow) => activeScoreOf(row)
   const cols: DataTableColumns<TurnRow> = [
     {
       type: 'expand',
@@ -725,6 +1020,7 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
           path: props.path,
           run: props.run,
           index: row.index - 1,
+          aiJudge: row.aiJudge,
         }),
     },
     {
@@ -755,19 +1051,23 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
       width: 90,
       render: (row) => h(NTag, { size: 'small', bordered: false }, () => row.domain),
     },
-    {
+  ]
+
+  if (mode !== 'ai') {
+    cols.push({
       key: `expected_${mode}`,
-      title: mode === 'semantic' ? () => renderSemanticExpectedHeader() : 'Expected Actions',
+      title: showSemCols ? () => renderSemanticExpectedHeader() : 'Expected Actions',
       minWidth: 210,
       render: (row) => renderActionCell('expected', row, mode),
-    },
-    {
-      key: `model_${mode}`,
-      title: mode === 'semantic' ? 'Model (Semantic + Path)' : 'Model Actions',
-      minWidth: 205,
-      render: (row) => renderActionCell('model', row, mode),
-    },
-  ]
+    })
+  }
+
+  cols.push({
+    key: `model_${mode}`,
+    title: showSemCols ? 'Model (Semantic + Path)' : 'Model Actions',
+    minWidth: 205,
+    render: (row) => renderActionCell('model', row, mode),
+  })
 
   if (hasOslColumn.value) {
     cols.push({
@@ -779,13 +1079,67 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
     })
   }
 
+  if (mode === 'ai') {
+    cols.push({
+      key: 'ai_reason',
+      title: 'AI Reason',
+      width: 240,
+      render: (row) => {
+        const text = row.ai_reason ?? (row.ai_error ? `Error: ${row.ai_error}` : null)
+        if (!text) return h('span', { class: 'muted' }, '—')
+        const isError = !row.ai_reason && Boolean(row.ai_error)
+        return h(
+          NPopover,
+          {
+            trigger: 'hover',
+            placement: 'top-start',
+            delay: 120,
+            keepAliveOnHover: true,
+            style: { maxWidth: '420px' },
+          },
+          {
+            trigger: () => h('span', { class: isError ? 'ai-reason-cell ai-err-inline' : 'ai-reason-cell' }, text),
+            default: () =>
+              h(
+                'div',
+                {
+                  style: {
+                    fontSize: '13px',
+                    lineHeight: '1.55',
+                    whiteSpace: 'pre-wrap',
+                    overflowWrap: 'anywhere',
+                  },
+                },
+                text,
+              ),
+          },
+        )
+      },
+    })
+  }
+
   cols.push({
     key: `score_${mode}`,
-    title: 'Score',
-    width: 96,
-    sorter: (a, b) => scoreFor(a) - scoreFor(b),
+    title: mode === 'ai' ? 'AI Score' : 'Score',
+    width: mode === 'ai' ? 116 : 96,
+    sorter: (a, b) => (scoreFor(a) ?? -1) - (scoreFor(b) ?? -1),
     render: (row) => {
-      const s = scoreFor(row)
+      if (mode === 'ai') {
+        if (row.aiJudge?.source === 'error') {
+          return h(NTag, { size: 'small', type: 'error' }, () => 'ERR')
+        }
+        const aiGrade = row.ai_grade
+        const aiScore = row.ai_score
+        if (aiGrade == null || aiScore == null) {
+          return h('span', { class: 'muted' }, '—')
+        }
+        return h(
+          NTag,
+          { size: 'small', type: scoreTagType(aiScore) },
+          () => `${aiGrade}/3 · ${(aiScore * 100).toFixed(0)}%`,
+        )
+      }
+      const s = scoreFor(row) ?? 0
       return h(NTag, { size: 'small', type: scoreTagType(s) }, () => `${(s * 100).toFixed(1)}%`)
     },
   })
@@ -876,6 +1230,7 @@ function exportCsv() {
     'GT Chars',
     'Raw IoU Score (%)',
     'Semantic Score (%)',
+    ...(hasAiJudgeResults.value ? ['AI Grade (0-3)', 'AI Score (%)', 'AI Reason'] : []),
     'Missing',
   ]
   const lines = [
@@ -902,6 +1257,9 @@ function exportCsv() {
         row.gt_chars ?? '',
         (row.score * 100).toFixed(2),
         row.semantic_score != null ? (row.semantic_score * 100).toFixed(2) : '',
+        ...(hasAiJudgeResults.value
+          ? [row.ai_grade ?? '', row.ai_score != null ? (row.ai_score * 100).toFixed(2) : '', row.ai_reason ?? '']
+          : []),
         row.missing ? 'true' : 'false',
       ]
         .map(csvCell)
@@ -920,7 +1278,7 @@ function exportCsv() {
 
 <template>
   <n-card id="toc-inline-accuracy" title="Inline Accuracy" :bordered="false" class="inline-accuracy-card toc-anchor">
-    <template v-if="(hasSemantic && !showPerTraceView) || hasMultipleTraces" #header-extra>
+    <template v-if="((hasSemantic || hasAiJudgeResults) && !showPerTraceView) || hasMultipleTraces || totalCodingCount > 0" #header-extra>
       <div class="header-controls">
         <n-select
           v-if="hasMultipleTraces"
@@ -932,14 +1290,28 @@ function exportCsv() {
           @update:value="changeTrace"
         />
         <n-radio-group
-          v-if="hasSemantic && !showPerTraceView"
+          v-if="(hasSemantic || hasAiJudgeResults) && !showPerTraceView"
           v-model:value="scoreMode"
           size="small"
           class="score-mode-group"
         >
-          <n-radio-button value="semantic">Semantic + Path</n-radio-button>
+          <n-radio-button v-if="hasSemantic" value="semantic">Semantic + Path</n-radio-button>
           <n-radio-button value="iou">Raw IoU</n-radio-button>
+          <n-radio-button v-if="hasAiJudgeResults" value="ai">AI Judge</n-radio-button>
         </n-radio-group>
+        <n-button
+          v-if="totalCodingCount > 0"
+          size="small"
+          secondary
+          type="info"
+          :loading="aiJudgeRunning"
+          :disabled="aiJudgeRunning"
+          class="ai-judge-btn"
+          @click="aiModalOpen = true"
+        >
+          <template #icon><n-icon :component="ColorWandOutline" /></template>
+          {{ aiJudgeRunning && aiJudgeState ? `AI Judge (${aiJudgeState.done}/${aiJudgeState.total})` : 'AI Judge' }}
+        </n-button>
       </div>
     </template>
 
@@ -952,7 +1324,31 @@ function exportCsv() {
       <n-skeleton text :repeat="4" />
     </div>
     <template v-else-if="report">
+        <n-alert v-if="aiJudgeRunning && aiJudgeState" type="info" :show-icon="false" class="block">
+          <n-flex vertical :size="6">
+            <n-flex justify="space-between" align="center" :size="12" :wrap="true">
+              <span>
+                AI Judge running with <code>{{ aiJudgeState.judge_model }}</code>:
+                {{ aiJudgeState.done }} / {{ aiJudgeState.total }}
+                <template v-if="(aiJudgeState.error_count ?? 0) > 0"> · {{ aiJudgeState.error_count }} failed</template>
+              </span>
+              <n-button size="tiny" type="error" secondary :loading="aiCancelling" @click="handleCancelAiJudge">
+                Cancel
+              </n-button>
+            </n-flex>
+            <n-progress type="line" :percentage="aiProgressPct" indicator-placement="inside" processing />
+          </n-flex>
+        </n-alert>
+        <n-alert v-else-if="aiJudgeState?.status === 'failed' && aiJudgeState.error" type="error" class="block">
+          AI Judge failed: {{ aiJudgeState.error }}
+        </n-alert>
+        <n-alert v-else-if="(aiJudgeState?.error_count ?? 0) > 0" type="warning" class="block">
+          AI Judge finished with {{ aiJudgeState?.error_count }} failed turn(s).
+        </n-alert>
         <n-flex align="center" :size="32" :wrap="true" class="summary-bar">
+          <n-statistic v-if="hasAiJudgeResults" :label="aiStatLabel" class="tabular">
+            {{ formatPct(scopedAiStats.mean) }}
+          </n-statistic>
           <n-statistic v-if="hasSemantic" label="Semantic Score" class="tabular">
             {{ formatPct(summaryStats.semanticScore) }}
           </n-statistic>
@@ -991,9 +1387,21 @@ function exportCsv() {
             </n-statistic>
           </template>
           <n-flex align="center" :size="8" :wrap="true" class="outcome-pills">
-            <n-tag size="small" type="success" :bordered="false">Exact: {{ counts.perfect }}</n-tag>
-            <n-tag size="small" type="warning" :bordered="false">Partial: {{ counts.partial }}</n-tag>
-            <n-tag size="small" type="error" :bordered="false">Zero: {{ counts.zero }}</n-tag>
+            <n-tag v-if="hasAiJudgeResults && aiJudgeState?.judge_model" size="small" :bordered="false">
+              Judge: {{ aiJudgeState.judge_model }}
+            </n-tag>
+            <n-tag size="small" type="success" :bordered="false">
+              {{ activeMode === 'ai' ? '3/3' : 'Exact' }}: {{ counts.perfect }}
+            </n-tag>
+            <n-tag size="small" type="warning" :bordered="false">
+              {{ activeMode === 'ai' ? '1–2/3' : 'Partial' }}: {{ counts.partial }}
+            </n-tag>
+            <n-tag size="small" type="error" :bordered="false">
+              {{ activeMode === 'ai' ? '0/3' : 'Zero' }}: {{ counts.zero }}
+            </n-tag>
+            <n-tag v-if="activeMode === 'ai' && counts.unjudged > 0" size="small" :bordered="false">
+              Unjudged: {{ counts.unjudged }}
+            </n-tag>
             <n-tag v-if="summaryStats.missing > 0" size="small" type="error">
               Missing: {{ summaryStats.missing }}
             </n-tag>
@@ -1025,7 +1433,13 @@ function exportCsv() {
               Click any bar to filter Turn Verification Details to that turn; click again to show all.
             </p>
             <chart-card
-              :title="activeMode === 'semantic' ? 'Per-turn Semantic + Path Score' : 'Per-turn Raw IoU Score'"
+              :title="
+                activeMode === 'ai'
+                  ? `Per-turn AI Judge Score${aiJudgeState?.judge_model ? ` · ${aiJudgeState.judge_model}` : ''}`
+                  : activeMode === 'semantic'
+                    ? 'Per-turn Semantic + Path Score'
+                    : 'Per-turn Raw IoU Score'
+              "
               :spec="chartSpec"
               :uid="`inline_accuracy_turns_${selectedTraceId ?? 'all'}_${activeMode}`"
               :height="280"
@@ -1107,6 +1521,20 @@ function exportCsv() {
         </n-collapse>
       </template>
     <div v-else class="loading-placeholder" />
+    <ai-judge-modal
+      v-model:show="aiModalOpen"
+      :total-coding-count="totalCodingCount"
+      :trace-options="aiJudgeTraceOptions"
+      :default-trace-id="selectedTraceId"
+      :existing-model="aiJudgeState?.judge_model"
+      :existing-api-format="aiJudgeState?.api_format"
+      :existing-endpoint="aiJudgeState?.endpoint"
+      :existing-include-reasoning="aiJudgeState?.include_reasoning"
+      :existing-exists="aiJudgeState?.exists"
+      :submitting="aiSubmitting"
+      :submit-error="aiSubmitError"
+      @start="handleStartAiJudge"
+    />
   </n-card>
 </template>
 
@@ -1155,6 +1583,20 @@ function exportCsv() {
 .score-mode-group {
   flex-shrink: 0;
   white-space: nowrap;
+}
+.ai-judge-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+:deep(.ai-reason-cell) {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:deep(.ai-err-inline) {
+  color: #dc2626;
 }
 @media (max-width: 760px) {
   .header-controls {
@@ -1252,6 +1694,11 @@ function exportCsv() {
   background: rgba(208, 48, 80, 0.12);
   border-color: rgba(208, 48, 80, 0.3);
   color: #d03050;
+}
+.inline-accuracy-card :deep(.pill-neutral) {
+  background: rgba(128, 128, 128, 0.12);
+  border-color: rgba(128, 128, 128, 0.28);
+  color: inherit;
 }
 </style>
 

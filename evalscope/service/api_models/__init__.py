@@ -20,6 +20,8 @@ from .perf import (
     DeletePerfRunResponse,
     ListPerfDatasetsResponse,
     ListPerfRunsResponse,
+    PerfAiJudgeResponse,
+    PerfAiJudgeTurn,
     PerfConversationMessage,
     PerfDatasetEntry,
     PerfDetailResponse,
@@ -119,6 +121,8 @@ class WebApiContracts(BaseModel):
     perf_inline_accuracy_response: PerfInlineAccuracyResponse
     perf_inline_accuracy_message: PerfInlineAccuracyMessage
     perf_inline_accuracy_turn_detail_response: PerfInlineAccuracyTurnDetailResponse
+    perf_ai_judge_turn: PerfAiJudgeTurn
+    perf_ai_judge_response: PerfAiJudgeResponse
     delete_perf_run_response: DeletePerfRunResponse
     perf_dataset_entry: PerfDatasetEntry
     list_perf_datasets_response: ListPerfDatasetsResponse
@@ -150,6 +154,8 @@ __all__ = [
     'ListReportsResponse',
     'LoadReportResponse',
     'LogResponse',
+    'PerfAiJudgeResponse',
+    'PerfAiJudgeTurn',
     'PerfDatasetEntry',
     'PerfDetailResponse',
     'PerfInlineAccuracyDomain',

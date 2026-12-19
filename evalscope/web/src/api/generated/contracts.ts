@@ -66,6 +66,8 @@ export interface WebApiContracts {
   metric_identity: MetricIdentity;
   metric_semantics: MetricSemantics;
   percentile_stats: PercentileStats;
+  perf_ai_judge_response: PerfAiJudgeResponse;
+  perf_ai_judge_turn: PerfAiJudgeTurn;
   perf_conversation_message: PerfConversationMessage;
   perf_dataset_entry: PerfDatasetEntry;
   perf_detail_response: PerfDetailResponse;
@@ -534,6 +536,45 @@ export interface LogResponse {
   tail_line: number;
   text: string;
   total_lines: number;
+}
+export interface PerfAiJudgeResponse {
+  api_format?: ("openai" | "anthropic") | null;
+  done?: number;
+  eligible_count?: number;
+  endpoint?: string | null;
+  error?: string | null;
+  error_count?: number;
+  exists?: boolean;
+  grade_counts?: {
+    [k: string]: number;
+  };
+  include_reasoning?: boolean;
+  judge_model?: string | null;
+  judged_count?: number;
+  per_turn?: PerfAiJudgeTurn[];
+  prompt_version?: string | null;
+  run: string;
+  score?: number | null;
+  status: "idle" | "running" | "completed" | "cancelled" | "failed";
+  total?: number;
+  updated_at?: string | null;
+}
+export interface PerfAiJudgeTurn {
+  conversation_id: string;
+  domain?: string;
+  error?: string | null;
+  executable?: boolean | null;
+  grade?: number | null;
+  hallucinated_or_redundant?: boolean | null;
+  intent_aligned?: boolean | null;
+  judge_model?: string | null;
+  prompt_version?: string | null;
+  reason?: string | null;
+  repeat?: number;
+  score?: number | null;
+  source?: "judge" | "rule" | "error";
+  turn: number;
+  updated_at?: string | null;
 }
 export interface PerfConversationMessage {
   content?: string | null;

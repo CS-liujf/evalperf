@@ -329,6 +329,45 @@ class PerfInlineAccuracyTurnDetailResponse(ApiResponseModel):
     model: Optional[PerfInlineAccuracyMessage] = None
 
 
+class PerfAiJudgeTurn(ApiResponseModel):
+    conversation_id: str
+    repeat: int = 1
+    turn: int
+    domain: str = 'coding'
+    grade: Optional[int] = None
+    score: Optional[float] = None
+    source: Literal['judge', 'rule', 'error'] = 'judge'
+    intent_aligned: Optional[bool] = None
+    executable: Optional[bool] = None
+    hallucinated_or_redundant: Optional[bool] = None
+    reason: Optional[str] = None
+    error: Optional[str] = None
+    judge_model: Optional[str] = None
+    prompt_version: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class PerfAiJudgeResponse(ApiResponseModel):
+    run: str
+    status: Literal['idle', 'running', 'completed', 'cancelled', 'failed']
+    exists: bool = False
+    done: int = 0
+    total: int = 0
+    error_count: int = 0
+    error: Optional[str] = None
+    judge_model: Optional[str] = None
+    prompt_version: Optional[str] = None
+    endpoint: Optional[str] = None
+    api_format: Optional[Literal['openai', 'anthropic']] = None
+    include_reasoning: bool = False
+    updated_at: Optional[str] = None
+    score: Optional[float] = None
+    judged_count: int = 0
+    eligible_count: int = 0
+    grade_counts: Dict[str, int] = Field(default_factory=lambda: {'0': 0, '1': 0, '2': 0, '3': 0})
+    per_turn: List[PerfAiJudgeTurn] = Field(default_factory=list)
+
+
 class DeletePerfRunResponse(ApiResponseModel):
     success: bool
     path: str

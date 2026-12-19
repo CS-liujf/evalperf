@@ -1395,6 +1395,293 @@
       ],
       "type": "object"
     },
+    "PerfAiJudgeResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "api_format": {
+          "anyOf": [
+            {
+              "enum": [
+                "openai",
+                "anthropic"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "done": {
+          "default": 0,
+          "type": "integer"
+        },
+        "eligible_count": {
+          "default": 0,
+          "type": "integer"
+        },
+        "endpoint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "error_count": {
+          "default": 0,
+          "type": "integer"
+        },
+        "exists": {
+          "default": false,
+          "type": "boolean"
+        },
+        "grade_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "include_reasoning": {
+          "default": false,
+          "type": "boolean"
+        },
+        "judge_model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "judged_count": {
+          "default": 0,
+          "type": "integer"
+        },
+        "per_turn": {
+          "items": {
+            "$ref": "#/$defs/PerfAiJudgeTurn"
+          },
+          "type": "array"
+        },
+        "prompt_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "run": {
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "enum": [
+            "idle",
+            "running",
+            "completed",
+            "cancelled",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "total": {
+          "default": 0,
+          "type": "integer"
+        },
+        "updated_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "run",
+        "status"
+      ],
+      "type": "object"
+    },
+    "PerfAiJudgeTurn": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_id": {
+          "type": "string"
+        },
+        "domain": {
+          "default": "coding",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "executable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "grade": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "hallucinated_or_redundant": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "intent_aligned": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "judge_model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "prompt_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "repeat": {
+          "default": 1,
+          "type": "integer"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "default": "judge",
+          "enum": [
+            "judge",
+            "rule",
+            "error"
+          ],
+          "type": "string"
+        },
+        "turn": {
+          "type": "integer"
+        },
+        "updated_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "conversation_id",
+        "turn"
+      ],
+      "type": "object"
+    },
     "PerfConversationMessage": {
       "additionalProperties": false,
       "properties": {
@@ -4634,6 +4921,12 @@
     "percentile_stats": {
       "$ref": "#/$defs/PercentileStats"
     },
+    "perf_ai_judge_response": {
+      "$ref": "#/$defs/PerfAiJudgeResponse"
+    },
+    "perf_ai_judge_turn": {
+      "$ref": "#/$defs/PerfAiJudgeTurn"
+    },
     "perf_conversation_message": {
       "$ref": "#/$defs/PerfConversationMessage"
     },
@@ -4786,6 +5079,8 @@
     "perf_inline_accuracy_response",
     "perf_inline_accuracy_message",
     "perf_inline_accuracy_turn_detail_response",
+    "perf_ai_judge_turn",
+    "perf_ai_judge_response",
     "delete_perf_run_response",
     "perf_dataset_entry",
     "list_perf_datasets_response",

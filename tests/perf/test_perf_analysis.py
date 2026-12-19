@@ -779,6 +779,300 @@ class TestPerfAnalysis(unittest.TestCase):
                 lcon.close()
             self.assertEqual(get_percentile_results(legacy_db, trace_id='trace-a').rows, [])
 
+    def test_ai_judge_helpers_and_persistence_lifecycle(self) -> None:
+        import io
+        import sqlite3
+        import time
+        from unittest import mock
+
+        from evalscope.service import ai_judge
+        from evalscope.service.api_models import PerfAiJudgeResponse
+        from evalscope.service.perf_archive import PerfArchiveError
+
+        self.assertEqual(
+            ai_judge.normalize_chat_completions_url('http://127.0.0.1:8190'),
+            'http://127.0.0.1:8190/v1/chat/completions',
+        )
+        self.assertEqual(
+            ai_judge.normalize_chat_completions_url('http://127.0.0.1:8190/v1/'),
+            'http://127.0.0.1:8190/v1/chat/completions',
+        )
+        self.assertEqual(
+            ai_judge.normalize_chat_completions_url('https://example.com/api/paas/v4'),
+            'https://example.com/api/paas/v4/chat/completions',
+        )
+        self.assertEqual(
+            ai_judge.normalize_chat_completions_url('http://127.0.0.1:8190/v1/chat/completions'),
+            'http://127.0.0.1:8190/v1/chat/completions',
+        )
+        self.assertEqual(
+            ai_judge.normalize_anthropic_messages_url('https://api.anthropic.com'),
+            'https://api.anthropic.com/v1/messages',
+        )
+        self.assertEqual(
+            ai_judge.normalize_anthropic_messages_url('http://crs-api.example.com:3000/api/'),
+            'http://crs-api.example.com:3000/api/v1/messages',
+        )
+        self.assertEqual(
+            ai_judge.normalize_anthropic_messages_url('http://crs-api.example.com:3000/api/v1'),
+            'http://crs-api.example.com:3000/api/v1/messages',
+        )
+        self.assertEqual(
+            ai_judge.normalize_anthropic_messages_url('http://crs-api.example.com:3000/api/v1/messages'),
+            'http://crs-api.example.com:3000/api/v1/messages',
+        )
+        self.assertEqual(ai_judge.normalize_api_format(None), 'openai')
+        self.assertEqual(ai_judge.normalize_api_format('Anthropic'), 'anthropic')
+        with self.assertRaises(PerfArchiveError):
+            ai_judge.normalize_api_format('gemini')
+
+        captured_req = {}
+
+        class _FakeResp:
+            def __init__(self, body: bytes) -> None:
+                self._buf = io.BytesIO(body)
+
+            def read(self) -> bytes:
+                return self._buf.read()
+
+            def __enter__(self) -> '_FakeResp':
+                return self
+
+            def __exit__(self, *args) -> None:
+                return None
+
+        def _fake_urlopen(req, timeout=None):
+            captured_req['url'] = req.full_url
+            captured_req['headers'] = {k.lower(): v for k, v in req.header_items()}
+            captured_req['body'] = json.loads(req.data.decode('utf-8'))
+            resp_body = json.dumps(
+                {
+                    'content': [
+                        {'type': 'thinking', 'thinking': 'internal'},
+                        {'type': 'text', 'text': '{"reason":"ok","grade":2}'},
+                    ]
+                }
+            ).encode('utf-8')
+            return _FakeResp(resp_body)
+
+        with mock.patch('urllib.request.urlopen', side_effect=_fake_urlopen):
+            out = ai_judge._call_anthropic_messages(
+                'http://crs-api.example.com:3000/api/v1/messages',
+                'claude-sonnet-4-5',
+                'cr_secret_key',
+                [{'role': 'system', 'content': 'SYS'}, {'role': 'user', 'content': 'USR'}],
+                30.0,
+            )
+        self.assertEqual(out, '{"reason":"ok","grade":2}')
+        self.assertEqual(captured_req['headers'].get('x-api-key'), 'cr_secret_key')
+        self.assertEqual(captured_req['headers'].get('anthropic-version'), ai_judge.ANTHROPIC_VERSION)
+        self.assertNotIn('authorization', captured_req['headers'])
+        self.assertEqual(captured_req['body']['system'], 'SYS')
+        self.assertEqual(captured_req['body']['messages'], [{'role': 'user', 'content': 'USR'}])
+        self.assertEqual(captured_req['body']['temperature'], 0.0)
+        self.assertEqual(captured_req['body']['max_tokens'], ai_judge.DEFAULT_JUDGE_MAX_TOKENS)
+
+        parsed = ai_judge.parse_judge_response(
+            '<think>pondering</think>\n```json\n'
+            '{"intent_aligned": true, "executable": true, "hallucinated_or_redundant": false, '
+            '"reason": "合理替代命令。", "grade": 3}\n```'
+        )
+        self.assertEqual(parsed['grade'], 3)
+        self.assertEqual(parsed['score'], 1.0)
+        self.assertEqual(parsed['reason'], '合理替代命令。')
+        with self.assertRaises(ValueError):
+            ai_judge.parse_judge_response('{"grade": 5, "reason": "bad"}')
+
+        # Build untruncated history message & verify reasoning exclusion by default
+        long_tool = 'X' * 50000
+        msgs_no_r = ai_judge.build_judge_messages(
+            [
+                {'role': 'user', 'content': 'fix bug'},
+                {'role': 'assistant', 'reasoning_content': 'SECRET_HIST_REASONING', 'content': 'prior step'},
+                {'role': 'tool', 'content': long_tool},
+            ],
+            {'reasoning_content': 'SECRET_MOD_REASONING', 'content': 'checking'},
+            include_reasoning=False,
+        )
+        self.assertIn(long_tool, msgs_no_r[1]['content'])
+        self.assertNotIn('SECRET_HIST_REASONING', msgs_no_r[1]['content'])
+        self.assertNotIn('SECRET_MOD_REASONING', msgs_no_r[1]['content'])
+        self.assertNotIn('Reference (GT)', msgs_no_r[1]['content'])
+        msgs_with_r = ai_judge.build_judge_messages(
+            [{'role': 'assistant', 'reasoning_content': 'SECRET_HIST_REASONING', 'content': 'prior step'}],
+            {'reasoning_content': 'SECRET_MOD_REASONING'},
+            include_reasoning=True,
+        )
+        self.assertIn('SECRET_HIST_REASONING', msgs_with_r[1]['content'])
+        self.assertIn('SECRET_MOD_REASONING', msgs_with_r[1]['content'])
+
+        with tempfile.TemporaryDirectory() as root:
+            rel = '20261219_000000_perf/demo-model'
+            run_name = 'parallel_1_number_2'
+            sub_dir = os.path.join(root, rel, run_name)
+            os.makedirs(sub_dir, exist_ok=True)
+            ia_payload = {
+                'score': 0.5,
+                'turns': {'issued': 4, 'expected': 4, 'observed': 3, 'missing': 1, 'scored': 4, 'excluded': 0},
+                'per_turn': [
+                    {
+                        'conversation_id': 'repo__1',
+                        'repeat': 1,
+                        'turn': 1,
+                        'domain': 'coding',
+                        'expected_message': {'tool_calls': [{'function': {'name': 'bash', 'arguments': '{"command":"SECRET_GT_ONLY_COMMAND"}'}}]},
+                        'model_message': {'tool_calls': [{'function': {'name': 'bash', 'arguments': '{"command":"ls -la"}'}}]},
+                        'tool_call_valid': True,
+                    },
+                    {
+                        'conversation_id': 'repo__1',
+                        'repeat': 1,
+                        'turn': 2,
+                        'domain': 'coding',
+                        'missing': True,
+                        'expected_message': {'tool_calls': [{'function': {'name': 'bash', 'arguments': '{"command":"pytest"}'}}]},
+                    },
+                    {
+                        'conversation_id': 'repo__2',
+                        'repeat': 1,
+                        'turn': 1,
+                        'domain': 'coding',
+                        'expected_message': {'tool_calls': [{'function': {'name': 'bash', 'arguments': '{"command":"grep a b"}'}}]},
+                        'model_message': {'tool_calls': [{'function': {'name': 'bash', 'arguments': '{"command":"rg a b"}'}}]},
+                        'tool_call_valid': True,
+                    },
+                    {
+                        'conversation_id': 'sim_1',
+                        'repeat': 1,
+                        'turn': 1,
+                        'domain': 'workflow',
+                    },
+                ],
+            }
+            ia_path = os.path.join(sub_dir, 'inline_accuracy.json')
+            with open(ia_path, 'w', encoding='utf-8') as f:
+                json.dump(ia_payload, f)
+            with open(ia_path, 'rb') as f:
+                ia_mtime_before = f.read()
+
+            db_path = os.path.join(sub_dir, 'benchmark_data.db')
+            con = sqlite3.connect(db_path)
+            try:
+                con.execute(
+                    'CREATE TABLE result (start_time REAL, trace_id TEXT, conversation_id TEXT, turn_index INTEGER, request TEXT, response_messages TEXT)'
+                )
+                con.execute(
+                    'INSERT INTO result VALUES (?, ?, ?, ?, ?, ?)',
+                    (1.0, 't1', 'repo__1', 1, json.dumps({'messages': [{'role': 'user', 'content': 'CTX_REPO1_T1'}]}), ''),
+                )
+                con.commit()
+            finally:
+                con.close()
+
+            calls: list[tuple[str, str]] = []
+            called_endpoints: list[str] = []
+
+            def fake_caller(endpoint: str, model: str, api_key, messages, timeout_s: float) -> str:
+                called_endpoints.append(endpoint)
+                calls.append((model, messages[1]['content']))
+                return json.dumps({'intent_aligned': True, 'executable': True, 'hallucinated_or_redundant': False, 'reason': f'ok-{model}', 'grade': 3})
+
+            def wait_done() -> PerfAiJudgeResponse:
+                for _ in range(200):
+                    st = PerfAiJudgeResponse.model_validate(ai_judge.get_ai_judge_status(root, rel, run_name))
+                    if st.status != 'running':
+                        return st
+                    time.sleep(0.01)
+                raise AssertionError('AI judge job did not finish in time')
+
+            # 1. Judge only repo__1 (1 LLM call + 1 missing rule-0) using Anthropic format
+            ai_judge.start_ai_judge(
+                root, rel, run_name,
+                base_url='http://crs-api.example.com:3000/api/',
+                api_format='anthropic',
+                model='judge-a',
+                api_key='sk-top-secret-key',
+                conversation_id='repo__1',
+                repeat=1,
+                concurrency=1,
+                caller=fake_caller,
+            )
+            st1 = wait_done()
+            self.assertEqual(st1.status, 'completed')
+            self.assertEqual(st1.api_format, 'anthropic')
+            self.assertEqual(st1.endpoint, 'crs-api.example.com:3000')
+            self.assertEqual(called_endpoints[0], 'http://crs-api.example.com:3000/api/v1/messages')
+            self.assertEqual(st1.judged_count, 2)
+            self.assertEqual(st1.eligible_count, 3)
+            self.assertEqual(st1.score, 0.5)
+            self.assertEqual(len(calls), 1)
+            self.assertIn('CTX_REPO1_T1', calls[0][1])
+            self.assertNotIn('SECRET_GT_ONLY_COMMAND', calls[0][1])
+            self.assertNotIn('Reference (GT)', calls[0][1])
+
+            disk_path = os.path.join(sub_dir, ai_judge.AI_JUDGE_FILENAME)
+            with open(disk_path, 'r', encoding='utf-8') as f:
+                disk_raw = f.read()
+            self.assertNotIn('sk-top-secret-key', disk_raw)
+            with open(ia_path, 'rb') as f:
+                self.assertEqual(f.read(), ia_mtime_before)
+
+            # 2. Same model, scoped to repo__2 -> preserves repo__1 and adds repo__2
+            ai_judge.start_ai_judge(
+                root, rel, run_name,
+                base_url='http://127.0.0.1:8190/v1',
+                model='judge-a',
+                conversation_id='repo__2',
+                concurrency=1,
+                caller=fake_caller,
+            )
+            st2 = wait_done()
+            self.assertEqual(st2.judged_count, 3)
+            self.assertEqual(len(calls), 2)
+
+            # 2b. Same model, re-running repo__1 -> always re-judges repo__1 while keeping repo__2
+            ai_judge.start_ai_judge(
+                root, rel, run_name,
+                base_url='http://127.0.0.1:8190/v1',
+                model='judge-a',
+                conversation_id='repo__1',
+                repeat=1,
+                concurrency=1,
+                caller=fake_caller,
+            )
+            st2b = wait_done()
+            self.assertEqual(st2b.judged_count, 3)
+            self.assertEqual(len(calls), 3)
+
+            # 3. Switching judge model -> fails completely should NOT overwrite previous disk file
+            def fail_caller(*_args) -> str:
+                raise RuntimeError('HTTP 401 unauthorized')
+
+            ai_judge.start_ai_judge(
+                root, rel, run_name,
+                base_url='http://127.0.0.1:8190/v1',
+                model='judge-bad',
+                conversation_id='repo__2',
+                caller=fail_caller,
+            )
+            st_fail = wait_done()
+            self.assertEqual(st_fail.status, 'failed')
+            with open(disk_path, encoding='utf-8') as f:
+                self.assertEqual(json.load(f)['judge_model'], 'judge-a')
+
+            # 4. Switching judge model with success -> overwrites inline_ai_judge.json cleanly
+            ai_judge.start_ai_judge(
+                root, rel, run_name,
+                base_url='http://127.0.0.1:8190/v1',
+                model='judge-b',
+                conversation_id='repo__2',
+                caller=fake_caller,
+            )
+            st3 = wait_done()
+            self.assertEqual(st3.status, 'completed')
+            self.assertEqual(st3.judge_model, 'judge-b')
+            self.assertEqual(st3.judged_count, 1)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -23,6 +23,7 @@ from evalscope.service.api_models import (
     ListPerfDatasetsResponse,
     ListPerfRunsResponse,
     LogResponse,
+    PerfAiJudgeResponse,
     PerfDetailResponse,
     PerfInlineAccuracyResponse,
     PerfInlineAccuracyTurnDetailResponse,
@@ -38,7 +39,7 @@ from evalscope.service.api_models import (
 from evalscope.utils.logger import get_logger
 from evalscope.utils.uri_utils import sanitize_endpoint, validate_http_endpoint
 
-from .. import perf_archive
+from .. import ai_judge, perf_archive
 from ..perf_archive import PerfArchiveError
 from ..responses import json_response
 from ..utils import (
@@ -605,6 +606,81 @@ def get_perf_inline_accuracy_turn():
         return jsonify({'error': e.message}), e.status
     except Exception as e:
         logger.error(f'Failed to load inline accuracy turn {turn_index} for {rel_path}/{run_name}: {e}')
+        return jsonify({'error': str(e)}), 500
+
+
+@bp_perf.route('/ai-judge', methods=['GET'])
+def get_perf_ai_judge():
+    """Return active AI Judge job progress or persisted ``inline_ai_judge.json``."""
+    rel_path = request.args.get('path')
+    run_name = request.args.get('run')
+    if not rel_path or not run_name:
+        return jsonify({'error': 'path and run are required'}), 400
+    try:
+        result = ai_judge.get_ai_judge_status(_root_path(), rel_path, run_name)
+        return json_response(PerfAiJudgeResponse, result)
+    except PerfArchiveError as e:
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        logger.error(f'Failed to load AI Judge status for {rel_path}/{run_name}: {e}')
+        return jsonify({'error': str(e)}), 500
+
+
+@bp_perf.route('/ai-judge', methods=['POST'])
+def start_perf_ai_judge():
+    """Start an on-demand asynchronous AI Judge run for one perf run directory."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    rel_path = data.get('path')
+    run_name = data.get('run')
+    base_url = data.get('base_url')
+    model = data.get('model')
+    if not rel_path or not run_name:
+        return jsonify({'error': 'path and run are required'}), 400
+    root_override = data.get('root_path')
+    root = root_override if isinstance(root_override, str) and root_override.strip() else _root_path()
+    try:
+        result = ai_judge.start_ai_judge(
+            root,
+            str(rel_path),
+            str(run_name),
+            base_url=str(base_url or ''),
+            model=str(model or ''),
+            api_format=data.get('api_format'),
+            api_key=data.get('api_key') if isinstance(data.get('api_key'), str) else None,
+            conversation_id=data.get('conversation_id') if isinstance(data.get('conversation_id'), str) else None,
+            repeat=data.get('repeat'),
+            concurrency=data.get('concurrency', ai_judge.DEFAULT_CONCURRENCY),
+            include_reasoning=bool(data.get('include_reasoning', False)),
+            timeout_s=data.get('timeout_s', ai_judge.DEFAULT_TIMEOUT_S),
+        )
+        return json_response(PerfAiJudgeResponse, result, status=202)
+    except PerfArchiveError as e:
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        logger.error(f'Failed to start AI Judge for {rel_path}/{run_name}: {e}')
+        return jsonify({'error': str(e)}), 500
+
+
+@bp_perf.route('/ai-judge/cancel', methods=['POST'])
+def cancel_perf_ai_judge():
+    """Cancel an in-flight AI Judge run (already-saved turns remain on disk)."""
+    data = request.get_json(silent=True) if request.is_json else {}
+    data = data if isinstance(data, dict) else {}
+    rel_path = data.get('path') or request.args.get('path')
+    run_name = data.get('run') or request.args.get('run')
+    if not rel_path or not run_name:
+        return jsonify({'error': 'path and run are required'}), 400
+    root_override = data.get('root_path')
+    root = root_override if isinstance(root_override, str) and root_override.strip() else _root_path()
+    try:
+        result = ai_judge.cancel_ai_judge(root, str(rel_path), str(run_name))
+        return json_response(PerfAiJudgeResponse, result)
+    except PerfArchiveError as e:
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        logger.error(f'Failed to cancel AI Judge for {rel_path}/{run_name}: {e}')
         return jsonify({'error': str(e)}), 500
 
 
