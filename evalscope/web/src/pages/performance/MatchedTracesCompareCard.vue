@@ -2,11 +2,12 @@
 import type { DataTableColumns } from 'naive-ui'
 import { NCard, NCollapse, NCollapseItem, NDataTable, NFlex, NSelect, NTag } from 'naive-ui'
 import { computed, h, ref, watch } from 'vue'
-import type { PerfInlineAccuracyResponse, PerfRequestMetrics } from '../../api/generated/contracts'
+import type { PerfAiJudgeResponse, PerfInlineAccuracyResponse, PerfRequestMetrics } from '../../api/generated/contracts'
 import ChartCard from '../../charts/ChartCard.vue'
 import type { ChartSpec } from '../../charts/spec'
 import { buildTurnProfileCompareCharts } from '../../domain/perf/compareCharts'
 import type { MatchedTraceRow, MatchedTracesResult, TraceMetricDelta } from '../../domain/perf/compareModel'
+import TraceTurnHeatmap from './TraceTurnHeatmap.vue'
 
 const props = defineProps<{
   matched: MatchedTracesResult
@@ -14,12 +15,19 @@ const props = defineProps<{
   candidateRequests: PerfRequestMetrics[]
   baselineInline?: PerfInlineAccuracyResponse | null
   candidateInline?: PerfInlineAccuracyResponse | null
+  baselineAiJudge?: PerfAiJudgeResponse | null
+  candidateAiJudge?: PerfAiJudgeResponse | null
+  root: string
+  baselinePath: string
+  candidatePath: string
+  baselineRun: string
+  candidateRun: string
   inputOnly: boolean
   hasCachedTokens: boolean
   uidPrefix: string
 }>()
 
-const expanded = ref<string[]>(['per_trace_delta', 'turn_profile'])
+const expanded = ref<string[]>(['per_trace_delta', 'trace_heatmap', 'turn_profile'])
 const selectedTraceKey = ref<string | null>(null)
 
 watch(
@@ -231,7 +239,7 @@ const unmatchedTotal = computed(() => props.matched.unmatchedBaseline + props.ma
     <n-collapse v-model:expanded-names="expanded">
       <n-collapse-item id="toc-mt-table" name="per_trace_delta" title="Per-Trace Delta" class="toc-anchor">
         <p class="muted mt-hint">
-          Baseline → Candidate per matched trace (sortable by Δ%). Click any row to drill down Turn Profile below; click again to show all.
+          Baseline → Candidate per matched trace (sortable by Δ%). Click any row to filter Trace × Turn Matrix &amp; Turn Profile below; click again to show all.
         </p>
         <n-data-table
           size="small"
@@ -242,6 +250,26 @@ const unmatchedTotal = computed(() => props.matched.unmatchedBaseline + props.ma
           :bordered="false"
           :pagination="matched.rows.length > 10 ? { pageSize: 10 } : false"
           :scroll-x="Math.max(820, 240 + (tableColumns.length - 1) * 144)"
+        />
+      </n-collapse-item>
+
+      <n-collapse-item id="toc-mt-heatmap" name="trace_heatmap" title="Trace × Turn Matrix" class="toc-anchor">
+        <trace-turn-heatmap
+          :matched-rows="matched.rows"
+          :selected-trace-key="selectedTraceKey"
+          :baseline-requests="baselineRequests"
+          :candidate-requests="candidateRequests"
+          :baseline-inline="baselineInline"
+          :candidate-inline="candidateInline"
+          :baseline-ai="baselineAiJudge"
+          :candidate-ai="candidateAiJudge"
+          :root="root"
+          :baseline-path="baselinePath"
+          :candidate-path="candidatePath"
+          :baseline-run="baselineRun"
+          :candidate-run="candidateRun"
+          :input-only="inputOnly"
+          :has-cached-tokens="hasCachedTokens"
         />
       </n-collapse-item>
 

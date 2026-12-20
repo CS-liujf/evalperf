@@ -26,6 +26,7 @@ import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api/client'
 import type {
+  PerfAiJudgeResponse,
   PerfDetailResponse,
   PerfInlineAccuracyResponse,
   PerfRequestMetricsResponse,
@@ -295,6 +296,42 @@ const candidateInlineQuery = useCachedQuery<PerfInlineAccuracyResponse>(
   (signal) =>
     api<PerfInlineAccuracyResponse>(
       '/api/v1/perf/inline-accuracy',
+      { root_path: root.value, path: candidateReport.value!.path, run: candidateRun.value!.dir_name },
+      signal,
+    ),
+  { keepPreviousData: true },
+)
+
+const baselineAiJudgeQuery = useCachedQuery<PerfAiJudgeResponse>(
+  () =>
+    baselineReport.value && baselineRun.value?.has_inline_accuracy
+      ? buildQueryKey('/api/v1/perf/ai-judge', {
+          root_path: root.value,
+          path: baselineReport.value.path,
+          run: baselineRun.value.dir_name,
+        })
+      : null,
+  (signal) =>
+    api<PerfAiJudgeResponse>(
+      '/api/v1/perf/ai-judge',
+      { root_path: root.value, path: baselineReport.value!.path, run: baselineRun.value!.dir_name },
+      signal,
+    ),
+  { keepPreviousData: true },
+)
+
+const candidateAiJudgeQuery = useCachedQuery<PerfAiJudgeResponse>(
+  () =>
+    candidateReport.value && candidateRun.value?.has_inline_accuracy
+      ? buildQueryKey('/api/v1/perf/ai-judge', {
+          root_path: root.value,
+          path: candidateReport.value.path,
+          run: candidateRun.value.dir_name,
+        })
+      : null,
+  (signal) =>
+    api<PerfAiJudgeResponse>(
+      '/api/v1/perf/ai-judge',
       { root_path: root.value, path: candidateReport.value!.path, run: candidateRun.value!.dir_name },
       signal,
     ),
@@ -657,6 +694,11 @@ const tocSections = computed<TocSection[]>(() => {
             id: 'toc-mt-table',
             label: 'Per-Trace Delta',
             ensureExpanded: () => matchedTracesCardRef.value?.expandSection('per_trace_delta'),
+          },
+          {
+            id: 'toc-mt-heatmap',
+            label: 'Trace × Turn Matrix',
+            ensureExpanded: () => matchedTracesCardRef.value?.expandSection('trace_heatmap'),
           },
           {
             id: 'toc-mt-turns',
@@ -1033,6 +1075,13 @@ onBeforeUnmount(() => {
             :candidate-requests="candidateMetricsQuery.data.value?.requests ?? []"
             :baseline-inline="baselineInlineQuery.data.value"
             :candidate-inline="candidateInlineQuery.data.value"
+            :baseline-ai-judge="baselineAiJudgeQuery.data.value"
+            :candidate-ai-judge="candidateAiJudgeQuery.data.value"
+            :root="root"
+            :baseline-path="baselineReport.path"
+            :candidate-path="candidateReport.path"
+            :baseline-run="baselineRun?.dir_name ?? ''"
+            :candidate-run="candidateRun?.dir_name ?? ''"
             :input-only="compareInputOnly"
             :has-cached-tokens="compareHasCachedTokens"
             :uid-prefix="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}`"
@@ -1127,6 +1176,13 @@ onBeforeUnmount(() => {
           :candidate-requests="candidateMetricsQuery.data.value?.requests ?? []"
           :baseline-inline="baselineInlineQuery.data.value"
           :candidate-inline="candidateInlineQuery.data.value"
+          :baseline-ai-judge="baselineAiJudgeQuery.data.value"
+          :candidate-ai-judge="candidateAiJudgeQuery.data.value"
+          :root="root"
+          :baseline-path="baselineReport.path"
+          :candidate-path="candidateReport.path"
+          :baseline-run="baselineRun?.dir_name ?? ''"
+          :candidate-run="candidateRun?.dir_name ?? ''"
           :input-only="compareInputOnly"
           :has-cached-tokens="compareHasCachedTokens"
           :uid-prefix="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}`"

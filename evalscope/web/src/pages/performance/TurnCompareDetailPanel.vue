@@ -1,0 +1,717 @@
+<script lang="ts" setup>
+import { NAlert, NButton, NCard, NFlex, NRadioButton, NRadioGroup, NSkeleton, NTag } from 'naive-ui'
+import { computed, onMounted, ref, watch } from 'vue'
+import { api, format } from '../../api/client'
+import type {
+  PerfAiJudgeTurn,
+  PerfRequestConversationResponse,
+  PerfRequestReproResponse,
+} from '../../api/generated/contracts'
+import { buildQueryKey, useCachedQuery } from '../../api/useCachedQuery'
+import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
+import {
+  fenced,
+  formatAssistantMessageMarkdown,
+  formatContextMessagesMarkdown,
+} from '../../domain/perf/messageMarkdown'
+import type { HeatmapCell } from '../../domain/perf/traceHeatmap'
+import { dark } from '../../state'
+
+const MAX_VDITOR_REPRO_CHARS = 250_000
+
+const props = defineProps<{
+  cell: HeatmapCell
+  root: string
+  baselinePath: string
+  candidatePath: string
+  baselineRun: string
+  candidateRun: string
+  inlineScoreLabel: string
+  inputOnly: boolean
+  canPrev: boolean
+  canNext: boolean
+}>()
+
+const emit = defineEmits<{
+  prev: []
+  next: []
+  close: []
+}>()
+
+const view = ref<'output' | 'context' | 'repro'>('output')
+watch(
+  () => props.cell.key,
+  () => {
+    if (view.value === 'repro') view.value = 'output'
+  },
+)
+
+const bRowId = computed(() => props.cell.baselineReq?.row_id ?? null)
+const cRowId = computed(() => props.cell.candidateReq?.row_id ?? null)
+
+const bConvQuery = useCachedQuery<PerfRequestConversationResponse>(
+  () =>
+    bRowId.value != null
+      ? buildQueryKey('/api/v1/perf/request-conversation', {
+          root_path: props.root,
+          path: props.baselinePath,
+          run: props.baselineRun,
+          row_id: bRowId.value,
+        })
+      : null,
+  (signal) =>
+    api<PerfRequestConversationResponse>(
+      '/api/v1/perf/request-conversation',
+      { root_path: props.root, path: props.baselinePath, run: props.baselineRun, row_id: bRowId.value! },
+      signal,
+    ),
+)
+
+const cConvQuery = useCachedQuery<PerfRequestConversationResponse>(
+  () =>
+    cRowId.value != null
+      ? buildQueryKey('/api/v1/perf/request-conversation', {
+          root_path: props.root,
+          path: props.candidatePath,
+          run: props.candidateRun,
+          row_id: cRowId.value,
+        })
+      : null,
+  (signal) =>
+    api<PerfRequestConversationResponse>(
+      '/api/v1/perf/request-conversation',
+      { root_path: props.root, path: props.candidatePath, run: props.candidateRun, row_id: cRowId.value! },
+      signal,
+    ),
+)
+
+const bReproQuery = useCachedQuery<PerfRequestReproResponse>(
+  () =>
+    view.value === 'repro' && bRowId.value != null
+      ? buildQueryKey('/api/v1/perf/request-repro', {
+          root_path: props.root,
+          path: props.baselinePath,
+          run: props.baselineRun,
+          row_id: bRowId.value,
+        })
+      : null,
+  (signal) =>
+    api<PerfRequestReproResponse>(
+      '/api/v1/perf/request-repro',
+      { root_path: props.root, path: props.baselinePath, run: props.baselineRun, row_id: bRowId.value! },
+      signal,
+    ),
+)
+
+const cReproQuery = useCachedQuery<PerfRequestReproResponse>(
+  () =>
+    view.value === 'repro' && cRowId.value != null
+      ? buildQueryKey('/api/v1/perf/request-repro', {
+          root_path: props.root,
+          path: props.candidatePath,
+          run: props.candidateRun,
+          row_id: cRowId.value,
+        })
+      : null,
+  (signal) =>
+    api<PerfRequestReproResponse>(
+      '/api/v1/perf/request-repro',
+      { root_path: props.root, path: props.candidatePath, run: props.candidateRun, row_id: cRowId.value! },
+      signal,
+    ),
+)
+
+const bConv = bConvQuery.data
+const cConv = cConvQuery.data
+const bRepro = bReproQuery.data
+const cRepro = cReproQuery.data
+
+const bOutEl = ref<HTMLElement>()
+const cOutEl = ref<HTMLElement>()
+const bCtxEl = ref<HTMLElement>()
+const cCtxEl = ref<HTMLElement>()
+const bReproEl = ref<HTMLElement>()
+const cReproEl = ref<HTMLElement>()
+
+const hasAnyRepro = computed(() => Boolean(bConv.value?.has_kv_repro || cConv.value?.has_kv_repro))
+
+interface MetricPairItem {
+  key: string
+  label: string
+  baseline: string
+  candidate: string
+  deltaText: string
+  tone: 'good' | 'bad' | 'neutral'
+}
+
+function fmtSigned(val: number, digits: number, suffix: string): string {
+  const sign = val > 0 ? '+' : ''
+  return `${sign}${val.toFixed(digits)}${suffix}`
+}
+
+const metricStrip = computed<MetricPairItem[]>(() => {
+  const b = props.cell.baselineReq
+  const c = props.cell.candidateReq
+  const out: MetricPairItem[] = []
+
+  const pushRatio = (
+    key: string,
+    label: string,
+    bVal: number | null | undefined,
+    cVal: number | null | undefined,
+    digits: number,
+    unit: string,
+    higherIsBetter: boolean,
+  ) => {
+    const bv = typeof bVal === 'number' && Number.isFinite(bVal) ? bVal : null
+    const cv = typeof cVal === 'number' && Number.isFinite(cVal) ? cVal : null
+    if (bv == null && cv == null) return
+    let deltaText = '—'
+    let tone: 'good' | 'bad' | 'neutral' = 'neutral'
+    if (bv != null && cv != null && Math.abs(bv) > 1e-12) {
+      const pct = ((cv - bv) / Math.abs(bv)) * 100
+      deltaText = fmtSigned(pct, 1, '%')
+      if (Math.abs(pct) >= 5) tone = (higherIsBetter ? pct > 0 : pct < 0) ? 'good' : 'bad'
+    }
+    out.push({
+      key,
+      label,
+      baseline: bv != null ? `${format(bv, digits)}${unit}` : '—',
+      candidate: cv != null ? `${format(cv, digits)}${unit}` : '—',
+      deltaText,
+      tone,
+    })
+  }
+
+  const pushPp = (key: string, label: string, bv: number | null, cv: number | null, digits: number, deadband = 2) => {
+    if (bv == null && cv == null) return
+    let deltaText = '—'
+    let tone: 'good' | 'bad' | 'neutral' = 'neutral'
+    if (bv != null && cv != null) {
+      const diff = cv - bv
+      deltaText = fmtSigned(diff, 1, 'pp')
+      if (Math.abs(diff) >= deadband) tone = diff > 0 ? 'good' : 'bad'
+    }
+    out.push({
+      key,
+      label,
+      baseline: bv != null ? `${bv.toFixed(digits)}%` : '—',
+      candidate: cv != null ? `${cv.toFixed(digits)}%` : '—',
+      deltaText,
+      tone,
+    })
+  }
+
+  if (!props.inputOnly) {
+    pushRatio('ttft', 'TTFT', b?.ttft_ms, c?.ttft_ms, 0, ' ms', false)
+    pushRatio('tpot', 'TPOT', b?.tpot_ms, c?.tpot_ms, 1, ' ms', false)
+  }
+  pushRatio('latency', 'Latency', b?.latency_s, c?.latency_s, 2, ' s', false)
+  pushPp('cache', 'Cache Hit', props.cell.baselineCachePct, props.cell.candidateCachePct, 1)
+
+  if (b || c) {
+    const bTok = b ? `${format(b.prompt_tokens, 0)} / ${format(b.completion_tokens, 0)}` : '—'
+    const cTok = c ? `${format(c.prompt_tokens, 0)} / ${format(c.completion_tokens, 0)}` : '—'
+    const compDiff =
+      b && c && b.completion_tokens > 0
+        ? ((c.completion_tokens - b.completion_tokens) / b.completion_tokens) * 100
+        : null
+    out.push({
+      key: 'tokens',
+      label: 'Tokens (P / C)',
+      baseline: bTok,
+      candidate: cTok,
+      deltaText: compDiff != null ? `C ${fmtSigned(compDiff, 0, '%')}` : '—',
+      tone: 'neutral',
+    })
+  }
+
+  pushPp('inline', props.inlineScoreLabel, props.cell.baselineInlinePct, props.cell.candidateInlinePct, 1)
+  if (props.cell.baselineAi || props.cell.candidateAi) {
+    const bGrade = props.cell.baselineAi?.grade
+    const cGrade = props.cell.candidateAi?.grade
+    let deltaText = '—'
+    let tone: 'good' | 'bad' | 'neutral' = 'neutral'
+    if (bGrade != null && cGrade != null) {
+      const diff = cGrade - bGrade
+      deltaText = diff === 0 ? '0' : diff > 0 ? `+${diff}` : `${diff}`
+      if (diff !== 0) tone = diff > 0 ? 'good' : 'bad'
+    }
+    out.push({
+      key: 'ai',
+      label: 'AI Judge',
+      baseline: bGrade != null ? `${bGrade}/3` : '—',
+      candidate: cGrade != null ? `${cGrade}/3` : '—',
+      deltaText,
+      tone,
+    })
+  }
+
+  return out
+})
+
+function aiGradeTag(item?: PerfAiJudgeTurn): { label: string; type: 'success' | 'warning' | 'error' } | null {
+  if (!item) return null
+  if (item.source === 'error' || item.grade == null) return { label: 'Error', type: 'error' }
+  const map: Record<number, { label: string; type: 'success' | 'warning' | 'error' }> = {
+    3: { label: '3/3 · 合理直接', type: 'success' },
+    2: { label: '2/3 · 小瑕疵', type: 'warning' },
+    1: { label: '1/3 · 偏离/停滞', type: 'warning' },
+    0: { label: '0/3 · 错误/无效', type: 'error' },
+  }
+  return map[item.grade] ?? { label: `${item.grade}/3`, type: 'warning' }
+}
+
+function outputMdOf(conv?: PerfRequestConversationResponse | null, missingReq = false): string {
+  if (missingReq) return '*Turn was not executed in this run.*'
+  if (!conv) return '*No stored response.*'
+  if (conv.mode === 'agentic') {
+    if (!conv.model_output) {
+      return conv.success === false
+        ? '*No model output recorded (request failed or timed out).*'
+        : '*No model output recorded.*'
+    }
+    return formatAssistantMessageMarkdown(conv.model_output, 'No model output recorded.')
+  }
+  const lastAsst = [...conv.messages].reverse().find((m) => m.role === 'assistant')
+  if (!lastAsst)
+    return conv.success === false ? '*Request failed before producing output.*' : '*No assistant output recorded.*'
+  return formatAssistantMessageMarkdown(lastAsst, 'No model output recorded.')
+}
+
+function contextMdOf(conv?: PerfRequestConversationResponse | null, missingReq = false): string {
+  if (missingReq) return '*Turn was not executed in this run.*'
+  if (!conv) return '*No stored context.*'
+  if (conv.mode === 'agentic') {
+    return formatContextMessagesMarkdown(conv.previous_step, 'No prior context recorded for this request.')
+  }
+  return fenced('json', JSON.stringify(conv.messages, null, 2))
+}
+
+function integrityText(conv?: PerfRequestConversationResponse | null): string {
+  const parts: string[] = []
+  if ((conv?.decode_errors ?? 0) > 0) parts.push(`${conv!.decode_errors} invalid UTF-8 decode error(s)`)
+  if ((conv?.sse_parse_errors ?? 0) > 0) parts.push(`${conv!.sse_parse_errors} malformed SSE JSON chunk(s)`)
+  return parts.join(' · ')
+}
+
+const bOutputMd = computed(() => outputMdOf(bConv.value, bRowId.value == null))
+const cOutputMd = computed(() => outputMdOf(cConv.value, cRowId.value == null))
+const bContextMd = computed(() => contextMdOf(bConv.value, bRowId.value == null))
+const cContextMd = computed(() => contextMdOf(cConv.value, cRowId.value == null))
+
+const bReproTooLarge = computed(() => (bRepro.value?.jsonl.length ?? 0) > MAX_VDITOR_REPRO_CHARS)
+const cReproTooLarge = computed(() => (cRepro.value?.jsonl.length ?? 0) > MAX_VDITOR_REPRO_CHARS)
+
+const promptTokenMismatch = computed(() => {
+  const bp = props.cell.baselineReq?.prompt_tokens
+  const cp = props.cell.candidateReq?.prompt_tokens
+  return bp != null && cp != null && bp !== cp
+})
+
+async function renderPanes(): Promise<void> {
+  const opts = { cdn: '/vditor', theme: dark.value ? 'dark' : 'light' } as const
+  try {
+    if (view.value === 'output') {
+      await Promise.all([
+        !bConvQuery.loading.value && bOutEl.value
+          ? renderMarkdown(bOutEl.value, bOutputMd.value, opts)
+          : Promise.resolve(),
+        !cConvQuery.loading.value && cOutEl.value
+          ? renderMarkdown(cOutEl.value, cOutputMd.value, opts)
+          : Promise.resolve(),
+      ])
+    } else if (view.value === 'context') {
+      await Promise.all([
+        !bConvQuery.loading.value && bCtxEl.value
+          ? renderMarkdown(bCtxEl.value, bContextMd.value, opts)
+          : Promise.resolve(),
+        !cConvQuery.loading.value && cCtxEl.value
+          ? renderMarkdown(cCtxEl.value, cContextMd.value, opts)
+          : Promise.resolve(),
+      ])
+    } else if (view.value === 'repro') {
+      await Promise.all([
+        !bReproQuery.loading.value && bRepro.value && !bReproTooLarge.value && bReproEl.value
+          ? renderMarkdown(bReproEl.value, fenced('json', bRepro.value.jsonl), opts)
+          : Promise.resolve(),
+        !cReproQuery.loading.value && cRepro.value && !cReproTooLarge.value && cReproEl.value
+          ? renderMarkdown(cReproEl.value, fenced('json', cRepro.value.jsonl), opts)
+          : Promise.resolve(),
+      ])
+    }
+  } catch (e) {
+    console.warn('[vditor] turn compare panel render failed:', e)
+  }
+}
+
+function downloadRepro(side: 'baseline' | 'candidate', payload: PerfRequestReproResponse | undefined): void {
+  if (!payload) return
+  const blob = new Blob([`${payload.jsonl}\n`], { type: 'application/x-ndjson;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `repro_${side}_turn_${props.cell.turn}_req_${payload.index || payload.row_id}.jsonl`
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
+
+onMounted(() => {
+  void renderPanes()
+})
+
+watch(
+  [
+    () => props.cell.key,
+    view,
+    bConv,
+    cConv,
+    bConvQuery.loading,
+    cConvQuery.loading,
+    bRepro,
+    cRepro,
+    bReproQuery.loading,
+    cReproQuery.loading,
+    dark,
+  ],
+  () => {
+    void renderPanes()
+  },
+  { flush: 'post' },
+)
+</script>
+
+<template>
+  <n-card size="small" :bordered="true" class="turn-compare-panel">
+    <template #header>
+      <n-flex align="center" :size="8" :wrap="true">
+        <span class="panel-title">{{ cell.traceDisplayName }}</span>
+        <n-tag size="small" type="info" :bordered="false">Turn #{{ cell.turn }}</n-tag>
+        <n-tag v-if="cell.candidateFailed" size="small" type="error" :bordered="false">
+          Candidate {{ cell.candidateReq?.status_code ? `HTTP ${cell.candidateReq.status_code}` : cell.candidateReq ? 'FAIL' : 'MISSING' }}
+        </n-tag>
+        <n-tag v-if="cell.baselineFailed" size="small" type="warning" :bordered="false">
+          Baseline {{ cell.baselineReq?.status_code ? `HTTP ${cell.baselineReq.status_code}` : cell.baselineReq ? 'FAIL' : 'MISSING' }}
+        </n-tag>
+        <n-tag v-if="cell.hasIntegrityWarning" size="small" type="warning" :bordered="false">
+          Output Integrity Warning
+        </n-tag>
+      </n-flex>
+    </template>
+
+    <template #header-extra>
+      <n-flex align="center" :size="8" :wrap="true">
+        <n-radio-group v-model:value="view" size="small">
+          <n-radio-button value="output">Model Output</n-radio-button>
+          <n-radio-button value="context">Input Context</n-radio-button>
+          <n-radio-button v-if="hasAnyRepro" value="repro">KV Repro</n-radio-button>
+        </n-radio-group>
+        <n-button size="small" quaternary :disabled="!canPrev" @click="emit('prev')">← Prev</n-button>
+        <n-button size="small" quaternary :disabled="!canNext" @click="emit('next')">Next →</n-button>
+        <n-button size="small" quaternary @click="emit('close')">Close</n-button>
+      </n-flex>
+    </template>
+
+    <!-- Compact Per-Turn Metrics Delta Strip -->
+    <div v-if="metricStrip.length" class="metrics-strip">
+      <div v-for="item in metricStrip" :key="item.key" class="metric-chip">
+        <div class="metric-chip-label">{{ item.label }}</div>
+        <div class="metric-chip-vals tabular">
+          <span>{{ item.baseline }}</span>
+          <span class="muted">→</span>
+          <span>{{ item.candidate }}</span>
+        </div>
+        <div
+          class="metric-chip-delta tabular"
+          :class="item.tone === 'good' ? 'delta-good' : item.tone === 'bad' ? 'delta-bad' : 'delta-neutral'"
+        >
+          {{ item.deltaText }}
+        </div>
+      </div>
+    </div>
+
+    <!-- Optional Side-by-Side AI Judge Comparison -->
+    <div v-if="cell.baselineAi || cell.candidateAi" class="side-grid ai-grid">
+      <div class="ai-box">
+        <n-flex align="center" :size="6" :wrap="true" class="ai-box-head">
+          <span class="side-label">Baseline AI Judge</span>
+          <n-tag v-if="aiGradeTag(cell.baselineAi)" size="tiny" :type="aiGradeTag(cell.baselineAi)!.type">
+            {{ aiGradeTag(cell.baselineAi)!.label }}
+          </n-tag>
+          <n-tag v-if="cell.baselineAi?.judge_model" size="tiny" :bordered="false">
+            {{ cell.baselineAi.judge_model }}
+          </n-tag>
+        </n-flex>
+        <p v-if="cell.baselineAi?.reason" class="ai-reason">{{ cell.baselineAi.reason }}</p>
+        <p v-else-if="cell.baselineAi?.error" class="ai-err">{{ cell.baselineAi.error }}</p>
+        <p v-else class="muted ai-reason">Not evaluated.</p>
+      </div>
+      <div class="ai-box">
+        <n-flex align="center" :size="6" :wrap="true" class="ai-box-head">
+          <span class="side-label">Candidate AI Judge</span>
+          <n-tag v-if="aiGradeTag(cell.candidateAi)" size="tiny" :type="aiGradeTag(cell.candidateAi)!.type">
+            {{ aiGradeTag(cell.candidateAi)!.label }}
+          </n-tag>
+          <n-tag v-if="cell.candidateAi?.judge_model" size="tiny" :bordered="false">
+            {{ cell.candidateAi.judge_model }}
+          </n-tag>
+        </n-flex>
+        <p v-if="cell.candidateAi?.reason" class="ai-reason">{{ cell.candidateAi.reason }}</p>
+        <p v-else-if="cell.candidateAi?.error" class="ai-err">{{ cell.candidateAi.error }}</p>
+        <p v-else class="muted ai-reason">Not evaluated.</p>
+      </div>
+    </div>
+
+    <!-- Prompt Length Mismatch Notice -->
+    <n-alert v-if="view === 'context' && promptTokenMismatch" type="info" :bordered="false" class="inline-alert">
+      Prompt tokens differ on this turn (Baseline: {{ format(cell.baselineReq?.prompt_tokens, 0) }} vs Candidate:
+      {{ format(cell.candidateReq?.prompt_tokens, 0) }}).
+    </n-alert>
+
+    <!-- Side-by-Side Output / Context / KV Repro -->
+    <div v-if="view === 'output'" class="side-grid">
+      <n-card size="small" title="Baseline Output" :bordered="true" :segmented="{ content: true }" class="side-card">
+        <n-alert v-if="bConv?.success === false" type="error" :bordered="false" class="inline-alert">
+          Failed<template v-if="bConv.status_code"> (HTTP {{ bConv.status_code }})</template>
+          <template v-if="bConv.latency_s"> after {{ format(bConv.latency_s, 3) }}s</template>:
+          <pre v-if="bConv.error" class="err-pre">{{ bConv.error }}</pre>
+        </n-alert>
+        <n-alert v-if="integrityText(bConv)" type="warning" :bordered="false" class="inline-alert">
+          {{ integrityText(bConv) }}
+        </n-alert>
+        <div v-if="bConvQuery.loading.value" class="skeleton-body">
+          <n-skeleton text :repeat="3" />
+        </div>
+        <n-alert v-else-if="bConvQuery.error.value" type="error">{{ bConvQuery.error.value }}</n-alert>
+        <div v-else class="pane-body"><div ref="bOutEl" /></div>
+      </n-card>
+
+      <n-card size="small" title="Candidate Output" :bordered="true" :segmented="{ content: true }" class="side-card">
+        <n-alert v-if="cConv?.success === false" type="error" :bordered="false" class="inline-alert">
+          Failed<template v-if="cConv.status_code"> (HTTP {{ cConv.status_code }})</template>
+          <template v-if="cConv.latency_s"> after {{ format(cConv.latency_s, 3) }}s</template>:
+          <pre v-if="cConv.error" class="err-pre">{{ cConv.error }}</pre>
+        </n-alert>
+        <n-alert v-if="integrityText(cConv)" type="warning" :bordered="false" class="inline-alert">
+          {{ integrityText(cConv) }}
+        </n-alert>
+        <div v-if="cConvQuery.loading.value" class="skeleton-body">
+          <n-skeleton text :repeat="3" />
+        </div>
+        <n-alert v-else-if="cConvQuery.error.value" type="error">{{ cConvQuery.error.value }}</n-alert>
+        <div v-else class="pane-body"><div ref="cOutEl" /></div>
+      </n-card>
+    </div>
+
+    <div v-else-if="view === 'context'" class="side-grid">
+      <n-card size="small" title="Baseline Input (Previous Step)" :bordered="true" :segmented="{ content: true }" class="side-card">
+        <div v-if="bConvQuery.loading.value" class="skeleton-body"><n-skeleton text :repeat="3" /></div>
+        <n-alert v-else-if="bConvQuery.error.value" type="error">{{ bConvQuery.error.value }}</n-alert>
+        <div v-else class="pane-body"><div ref="bCtxEl" /></div>
+      </n-card>
+
+      <n-card size="small" title="Candidate Input (Previous Step)" :bordered="true" :segmented="{ content: true }" class="side-card">
+        <div v-if="cConvQuery.loading.value" class="skeleton-body"><n-skeleton text :repeat="3" /></div>
+        <n-alert v-else-if="cConvQuery.error.value" type="error">{{ cConvQuery.error.value }}</n-alert>
+        <div v-else class="pane-body"><div ref="cCtxEl" /></div>
+      </n-card>
+    </div>
+
+    <div v-else class="side-grid">
+      <n-card size="small" title="Baseline KV Repro (JSONL)" :bordered="true" :segmented="{ content: true }" class="side-card">
+        <template #header-extra>
+          <n-button size="tiny" quaternary type="info" :disabled="!bRepro" @click="downloadRepro('baseline', bRepro)">
+            Download JSONL
+          </n-button>
+        </template>
+        <div v-if="bReproQuery.loading.value" class="skeleton-body"><n-skeleton text :repeat="3" /></div>
+        <n-alert v-else-if="bReproQuery.error.value" type="error">{{ bReproQuery.error.value }}</n-alert>
+        <template v-else-if="bRepro">
+          <pre v-if="bReproTooLarge" class="raw-repro"><code>{{ bRepro.jsonl }}</code></pre>
+          <div v-else class="pane-body"><div ref="bReproEl" /></div>
+        </template>
+        <span v-else class="muted">Unavailable.</span>
+      </n-card>
+
+      <n-card size="small" title="Candidate KV Repro (JSONL)" :bordered="true" :segmented="{ content: true }" class="side-card">
+        <template #header-extra>
+          <n-button size="tiny" quaternary type="info" :disabled="!cRepro" @click="downloadRepro('candidate', cRepro)">
+            Download JSONL
+          </n-button>
+        </template>
+        <div v-if="cReproQuery.loading.value" class="skeleton-body"><n-skeleton text :repeat="3" /></div>
+        <n-alert v-else-if="cReproQuery.error.value" type="error">{{ cReproQuery.error.value }}</n-alert>
+        <template v-else-if="cRepro">
+          <pre v-if="cReproTooLarge" class="raw-repro"><code>{{ cRepro.jsonl }}</code></pre>
+          <div v-else class="pane-body"><div ref="cReproEl" /></div>
+        </template>
+        <span v-else class="muted">Unavailable.</span>
+      </n-card>
+    </div>
+  </n-card>
+</template>
+
+<style scoped>
+.turn-compare-panel {
+  margin-top: 14px;
+}
+.panel-title {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.metrics-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.metric-chip {
+  flex: 1 1 130px;
+  min-width: 125px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.07);
+  border: 1px solid rgba(128, 128, 128, 0.16);
+}
+.metric-chip-label {
+  font-size: 11px;
+  color: var(--muted, #888);
+  margin-bottom: 2px;
+}
+.metric-chip-vals {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.metric-chip-delta {
+  font-size: 11.5px;
+  margin-top: 1px;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+.delta-good {
+  color: #16a34a;
+  font-weight: 600;
+}
+.delta-bad {
+  color: #dc2626;
+  font-weight: 600;
+}
+.delta-neutral {
+  color: var(--muted, #888);
+}
+:global(.dark) .delta-good {
+  color: #4ade80;
+}
+:global(.dark) .delta-bad {
+  color: #f87171;
+}
+.side-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ai-grid {
+  margin-bottom: 12px;
+}
+.ai-box {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.06);
+  border: 1px solid rgba(128, 128, 128, 0.16);
+  min-width: 0;
+}
+.ai-box-head {
+  margin-bottom: 4px;
+}
+.side-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+.ai-reason {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.ai-err {
+  margin: 0;
+  font-size: 12px;
+  color: #dc2626;
+  white-space: pre-wrap;
+}
+.inline-alert {
+  margin-bottom: 10px;
+}
+.err-pre {
+  margin: 4px 0 0;
+  max-height: 160px;
+  overflow: auto;
+  font-family: var(--n-font-family-mono, ui-monospace, Consolas, monospace);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.side-card {
+  min-width: 0;
+}
+.side-card :deep(.n-card-header) {
+  padding: 8px 12px;
+}
+.side-card :deep(.n-card-header__main) {
+  font-size: 13px;
+}
+.side-card :deep(.n-card__content) {
+  padding: 10px 12px;
+}
+.skeleton-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pane-body :deep(.vditor-reset) {
+  font-size: 12.5px;
+  padding: 0;
+}
+.pane-body :deep(.vditor-reset > :first-child) {
+  margin-top: 0;
+}
+.pane-body :deep(.vditor-reset > :last-child) {
+  margin-bottom: 0;
+}
+.pane-body :deep(pre) {
+  max-height: 360px;
+  overflow: auto;
+  margin: 6px 0 10px;
+}
+.pane-body :deep(.vditor-reset pre > code) {
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+.raw-repro {
+  margin: 0;
+  max-height: 360px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.08);
+  font-family: var(--n-font-family-mono, ui-monospace, Consolas, monospace);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 960px) {
+  .side-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
