@@ -76,6 +76,24 @@ class TestTraceDerivedMetrics(unittest.TestCase):
         # TTFAT = last.start + last.ttft - first.start = 5.0 + 0.4 - 0 = 5.4
         self.assertAlmostEqual(state.ttfat, 5.4)
 
+    def test_failed_trailing_turn_extends_trace_wall_latency(self):
+        acc = TraceAccumulator()
+        acc.feed(_turn(trace_id='t', start=10.0, completed=30.19, ttft=0.5, prompt_tokens=100, completion_tokens=20))
+        acc.feed(
+            _turn(
+                trace_id='t',
+                start=28.555,
+                completed=35.555,
+                ttft=0.0,
+                prompt_tokens=0,
+                completion_tokens=0,
+                success=False,
+            )
+        )
+        state = acc._traces['t']
+        self.assertAlmostEqual(state.latency, 25.555, places=3)
+        self.assertEqual(len(state.turns), 1)
+
     def test_decode_tps_arithmetic_mean(self):
         acc = self._three_turn_trace()
         state = acc._traces['t']

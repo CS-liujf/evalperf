@@ -1073,6 +1073,227 @@ class TestPerfAnalysis(unittest.TestCase):
             self.assertEqual(st3.judge_model, 'judge-b')
             self.assertEqual(st3.judged_count, 1)
 
+    def test_warmup_does_not_shift_measured_repeat_id_and_preserves_trace_id(self) -> None:
+        import asyncio
+        from unittest.mock import AsyncMock, MagicMock
+
+        from evalscope.perf.arguments import Arguments
+        from evalscope.perf.core.strategies.multi_turn import MultiTurnStrategy
+        from evalscope.perf.plugin.datasets.base import Turn
+        from evalscope.perf.utils.agentic_inline_scorer import score_agentic_replay
+        from evalscope.perf.utils.benchmark_util import BenchmarkData
+
+        expected_asst = {
+            'role': 'assistant',
+            'tool_calls': [{'id': 'c1', 'type': 'function', 'function': {'name': 'bash', 'arguments': '{"command":"ls"}'}}],
+            '_assistant_turn': 2,
+        }
+        conv = [
+            Turn(
+                messages=[{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': 'inspect repo'}],
+                conversation_id='repo__dup',
+                fixed_history=True,
+                enable_salt=True,
+                expected_assistant=expected_asst,
+            )
+        ]
+
+        args = Arguments(model='demo', multi_turn=True, parallel=1, number=2, rate=-1, warmup_num=1)
+        args.number = 2
+        args.parallel = 1
+        args.rate = -1
+        api_plugin = MagicMock()
+        api_plugin.build_request.side_effect = lambda msgs: {'messages': list(msgs)}
+        api_plugin.parse_responses.return_value = (10, 5)
+
+        client = MagicMock()
+
+        async def _fake_post(_req):
+            bd = BenchmarkData(success=True, is_stream=False)
+            bd.prompt_tokens = 10
+            bd.completion_tokens = 5
+            bd.response_messages = [{'choices': [{'message': expected_asst}]}]
+            return bd
+
+        client.post = AsyncMock(side_effect=_fake_post)
+        queue: asyncio.Queue = asyncio.Queue()
+        strategy = MultiTurnStrategy(args, api_plugin, client, queue, [conv], warmup_conversations=[conv])
+        asyncio.run(strategy.run())
+
+        self.assertEqual(len(strategy.inline_eval_records), 2)
+        self.assertEqual([r['repeat'] for r in strategy.inline_eval_records], [1, 2])
+        trace_ids = [r['trace_id'] for r in strategy.inline_eval_records]
+        self.assertEqual(len(set(trace_ids)), 2)
+        self.assertTrue(all(tid.startswith('bench-') for tid in trace_ids))
+
+        scored = score_agentic_replay(strategy.inline_eval_records)
+        self.assertEqual([t['repeat'] for t in scored['per_turn']], [1, 2])
+        self.assertEqual([t['trace_id'] for t in scored['per_turn']], trace_ids)
+
+    def test_archive_cache_denominator_failed_latency_sent_order_csv_and_config_diff(self) -> None:
+        import csv
+        import io
+        import sqlite3
+
+        from evalscope.perf.utils.benchmark_util import BenchmarkData
+        from evalscope.perf.utils.db_util import create_result_table, insert_benchmark_data
+        from evalscope.perf.utils.report.summary import build_run_config
+        from evalscope.service import perf_archive
+        from evalscope.service.app import create_app
+
+        # 1. build_run_config captures sampling & multi-turn knobs and drops empty/secrets.
+        cfg_a = build_run_config(
+            {
+                'api': 'openai',
+                'temperature': 0.0,
+                'seed': 42,
+                'stream': True,
+                'multi_turn': True,
+                'warmup_num': 1,
+                'extra_args': {'chat_template_kwargs': {'enable_thinking': False}},
+                'api_key': 'secret',
+                'headers': {'Authorization': 'Bearer x'},
+            }
+        )
+        cfg_b = build_run_config({'api': 'openai', 'temperature': 0.2, 'seed': 31, 'extra_args': {}})
+        self.assertEqual(cfg_a['temperature'], '0.0')
+        self.assertEqual(cfg_a['seed'], '42')
+        self.assertIn('enable_thinking', cfg_a['extra_args'])
+        self.assertNotIn('api_key', cfg_a)
+        self.assertNotIn('headers', cfg_a)
+        self.assertNotIn('extra_args', cfg_b)
+        self.assertNotEqual(cfg_a['temperature'], cfg_b['temperature'])
+        self.assertNotEqual(cfg_a['seed'], cfg_b['seed'])
+
+        # 2. DB-backed archive checks: cache hit denominator, failed latency/error, sent order, full CSV.
+        with tempfile.TemporaryDirectory() as root:
+            rel = '20261220_000000_perf/demo-model'
+            run_name = 'parallel_2_number_2'
+            sub_dir = os.path.join(root, rel, run_name)
+            os.makedirs(sub_dir, exist_ok=True)
+            db_path = os.path.join(sub_dir, 'benchmark_data.db')
+            with sqlite3.connect(db_path) as conn:
+                cur = conn.cursor()
+                create_result_table(cur)
+                # Insert rowid=1 AFTER start_time of rowid=2 to verify sent-order paging.
+                bds = [
+                    # rowid=1: trace-1 turn 2, prompt=1000, cached=None (unreported), start=120
+                    BenchmarkData(
+                        request=json.dumps({'messages': [{'role': 'user', 'content': 't1-2'}]}),
+                        start_time=120.0,
+                        completed_time=125.0,
+                        success=True,
+                        is_stream=True,
+                        query_latency=5.0,
+                        first_chunk_latency=0.4,
+                        prompt_tokens=1000,
+                        completion_tokens=20,
+                        time_per_output_token=0.02,
+                        real_cached_tokens=None,
+                        trace_id='trace-1',
+                        conversation_id='conv-1',
+                        input_num_turns=2,
+                        worker_id=0,
+                        decode_errors=2,
+                        sse_parse_errors=1,
+                    ),
+                    # rowid=2: trace-1 turn 1, prompt=1000, cached=800, start=100
+                    BenchmarkData(
+                        request=json.dumps({'messages': [{'role': 'user', 'content': 't1-1'}]}),
+                        start_time=100.0,
+                        completed_time=110.0,
+                        success=True,
+                        is_stream=True,
+                        query_latency=10.0,
+                        first_chunk_latency=0.5,
+                        prompt_tokens=1000,
+                        completion_tokens=30,
+                        time_per_output_token=0.02,
+                        real_cached_tokens=800,
+                        trace_id='trace-1',
+                        conversation_id='conv-1',
+                        input_num_turns=1,
+                        worker_id=0,
+                    ),
+                    # rowid=3: trace-2 turn 1, failed after waiting 7.0s, start=130
+                    BenchmarkData(
+                        request=json.dumps({'messages': [{'role': 'user', 'content': 't2-1'}]}),
+                        start_time=130.0,
+                        completed_time=137.0,
+                        success=False,
+                        is_stream=True,
+                        query_latency=7.0,
+                        status_code=503,
+                        error='upstream overloaded',
+                        trace_id='trace-2',
+                        conversation_id='conv-2',
+                        input_num_turns=1,
+                        worker_id=1,
+                    ),
+                ]
+                # Add 61 extra rows so total = 64 (> default page size 50) for CSV test.
+                for idx in range(61):
+                    bds.append(
+                        BenchmarkData(
+                            request=json.dumps({'messages': [{'role': 'user', 'content': f'extra-{idx}'}]}),
+                            start_time=200.0 + idx,
+                            completed_time=200.5 + idx,
+                            success=True,
+                            is_stream=True,
+                            query_latency=0.5,
+                            first_chunk_latency=0.1,
+                            prompt_tokens=100,
+                            completion_tokens=10,
+                            time_per_output_token=0.01,
+                            trace_id='trace-3',
+                            conversation_id='conv-3',
+                            input_num_turns=idx + 1,
+                            worker_id=0,
+                        )
+                    )
+                for bd in bds:
+                    insert_benchmark_data(cur, bd)
+                conn.commit()
+
+            # Cache hit rate for trace-1 must use reported prompt denominator: 800/1000 = 80%, cov = 50%.
+            metrics = perf_archive.list_request_metrics(root, rel, run_name)
+            t1 = next(t for t in metrics['traces'] if t['trace_id'] == 'trace-1')
+            self.assertEqual(t1['cache_hit_rate'], 80.0)
+            self.assertEqual(t1['cache_request_coverage_pct'], 50.0)
+            self.assertEqual(t1['cache_token_coverage_pct'], 50.0)
+
+            # Sent-order paging: rowid=2 (start=100) must precede rowid=1 (start=120) and rowid=3 (start=130).
+            page1 = perf_archive.query_request_page(root, rel, run_name, None, 1, 50)
+            self.assertEqual([r['_rowid'] for r in page1['rows'][:3]], [2, 1, 3])
+            self.assertEqual(page1['rows'][1]['Success'], 'OK (UTF-8×2, SSE×1)')
+            self.assertEqual(page1['rows'][2]['Latency(s)'], 7.0)
+            self.assertEqual(page1['rows'][2]['Success'], 'FAIL (503)')
+
+            # Request conversation returns error, status_code, latency_s, and integrity counts.
+            conv_fail = perf_archive.query_request_conversation(root, rel, run_name, 3)
+            self.assertFalse(conv_fail['success'])
+            self.assertEqual(conv_fail['status_code'], 503)
+            self.assertEqual(conv_fail['error'], 'upstream overloaded')
+            self.assertEqual(conv_fail['latency_s'], 7.0)
+
+            conv_warn = perf_archive.query_request_conversation(root, rel, run_name, 1)
+            self.assertEqual(conv_warn['decode_errors'], 2)
+            self.assertEqual(conv_warn['sse_parse_errors'], 1)
+
+            # Full CSV export endpoint returns all 64 matching rows (not truncated at 50) + Error column.
+            app = create_app()
+            client = app.test_client()
+            resp = client.get(
+                '/api/v1/perf/requests/csv',
+                query_string={'root_path': root, 'path': rel, 'run': run_name},
+            )
+            self.assertEqual(resp.status_code, 200)
+            rows_csv = list(csv.reader(io.StringIO(resp.get_data(as_text=True))))
+            self.assertEqual(len(rows_csv), 65)  # 1 header + 64 data rows
+            self.assertIn('Error', rows_csv[0])
+            err_col = rows_csv[0].index('Error')
+            self.assertEqual(rows_csv[3][err_col], 'upstream overloaded')
+
 
 if __name__ == '__main__':
     unittest.main()

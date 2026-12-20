@@ -637,6 +637,7 @@ export interface PerfInlineAccuracyExcludedTurn {
   domain: string;
   exclude_reason: string;
   repeat?: number;
+  trace_id?: string | null;
   turn: number;
 }
 /**
@@ -700,6 +701,7 @@ export interface PerfInlineAccuracyTurn {
   score: number;
   semantic_score?: number | null;
   tool_call_valid?: boolean | null;
+  trace_id?: string | null;
   turn: number;
 }
 export interface PerfInlineAccuracyTurns {
@@ -730,8 +732,11 @@ export interface PerfInlineAccuracyTurnDetailResponse {
 export interface PerfRequestConversationResponse {
   cached_tokens?: number | null;
   completion_tokens?: number | null;
+  decode_errors?: number | null;
+  error?: string | null;
   has_kv_repro?: boolean;
   index: number;
+  latency_s?: number | null;
   messages: PerfConversationMessage[];
   mode?: "chat" | "agentic";
   model_output?: PerfConversationMessage | null;
@@ -739,6 +744,8 @@ export interface PerfRequestConversationResponse {
   previous_step?: PerfConversationMessage[] | null;
   prompt_tokens?: number | null;
   row_id: number;
+  sse_parse_errors?: number | null;
+  status_code?: number | null;
   step_index?: number | null;
   success?: boolean | null;
   tools?: string[] | null;
@@ -753,6 +760,7 @@ export interface PerfRequestMetrics {
   completed_offset_s?: number | null;
   completion_tokens: number;
   conversation_id?: string | null;
+  decode_errors?: number | null;
   first_output_type?: ("text" | "reasoning" | "tool_call") | null;
   index: number;
   latency_s: number | null;
@@ -760,7 +768,9 @@ export interface PerfRequestMetrics {
   prompt_tokens: number;
   row_id?: number | null;
   sse_chunks?: number | null;
+  sse_parse_errors?: number | null;
   start_offset_s?: number | null;
+  status_code?: number | null;
   success: boolean;
   tpot_ms: number | null;
   trace_id?: string | null;
@@ -799,6 +809,8 @@ export interface PerfTraceItem {
   avg_tpot_ms?: number | null;
   avg_ttft_ms?: number | null;
   cache_hit_rate?: number | null;
+  cache_request_coverage_pct?: number | null;
+  cache_token_coverage_pct?: number | null;
   completed_offset_s: number;
   conversation_id?: string | null;
   failed_count: number;

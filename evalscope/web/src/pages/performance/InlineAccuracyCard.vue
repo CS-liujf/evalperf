@@ -362,25 +362,32 @@ const fullRows = computed<TurnRow[]>(() =>
   }),
 )
 
+function matchRowsForTrace<T extends { trace_id?: string | null; conversation_id: string; repeat?: number | null }>(
+  items: T[],
+  traceId: string | null | undefined,
+  conversationId: string,
+  repeat: number,
+): T[] {
+  if (traceId) {
+    const byTrace = items.filter((item) => item.trace_id === traceId)
+    if (byTrace.length > 0) return byTrace
+  }
+  const exact = items.filter((item) => item.conversation_id === conversationId && (item.repeat ?? 1) === repeat)
+  if (exact.length > 0) return exact
+  return items.filter((item) => item.conversation_id === conversationId)
+}
+
 const allRows = computed<TurnRow[]>(() => {
   const target = activeTraceIdentity.value
   if (!target) return fullRows.value
-  const exact = fullRows.value.filter(
-    (row) => row.conversation_id === target.conversationId && (row.repeat ?? 1) === target.repeat,
-  )
-  if (exact.length > 0) return exact
-  return fullRows.value.filter((row) => row.conversation_id === target.conversationId)
+  return matchRowsForTrace(fullRows.value, props.selectedTraceId, target.conversationId, target.repeat)
 })
 
 const scopedExcluded = computed(() => {
   const items = props.report?.excluded_turns ?? []
   const target = activeTraceIdentity.value
   if (!target) return items
-  const exact = items.filter(
-    (item) => item.conversation_id === target.conversationId && (item.repeat ?? 1) === target.repeat,
-  )
-  if (exact.length > 0) return exact
-  return items.filter((item) => item.conversation_id === target.conversationId)
+  return matchRowsForTrace(items, props.selectedTraceId, target.conversationId, target.repeat)
 })
 
 const counts = computed(() => {
@@ -390,7 +397,10 @@ const counts = computed(() => {
   let unjudged = 0
   let missing = 0
   for (const row of allRows.value) {
-    if (row.missing) missing += 1
+    if (row.missing) {
+      missing += 1
+      continue
+    }
     const s = activeScoreOf(row)
     if (s == null) unjudged += 1
     else if (s >= 1) perfect += 1
@@ -417,8 +427,7 @@ const aiJudgeTraceOptions = computed<AiJudgeTraceOption[]>(() => {
       const convId = id?.conversationId ?? trace.conversation_id ?? trace.trace_id
       const repeat = id?.repeat ?? 1
       const rep = repeat > 1 ? ` #${repeat}` : ''
-      const exactRows = fullRows.value.filter((r) => r.conversation_id === convId && (r.repeat ?? 1) === repeat)
-      const rows = exactRows.length > 0 ? exactRows : fullRows.value.filter((r) => r.conversation_id === convId)
+      const rows = matchRowsForTrace(fullRows.value, trace.trace_id, convId, repeat)
       return {
         id: trace.trace_id,
         label: `#${idx + 1} ${convId}${rep}`,
@@ -562,11 +571,8 @@ const perTraceAccuracyRows = computed<TraceAccuracyRow[]>(() => {
     const id = traceIdentityMap.value.get(trace.trace_id)
     const convId = id?.conversationId ?? trace.conversation_id ?? trace.trace_id
     const repeat = id?.repeat ?? 1
-    const exactRows = fullRows.value.filter((r) => r.conversation_id === convId && (r.repeat ?? 1) === repeat)
-    const rows = exactRows.length > 0 ? exactRows : fullRows.value.filter((r) => r.conversation_id === convId)
-    const exactExcluded = excludedAll.filter((e) => e.conversation_id === convId && (e.repeat ?? 1) === repeat)
-    const excludedCount =
-      exactExcluded.length > 0 ? exactExcluded.length : excludedAll.filter((e) => e.conversation_id === convId).length
+    const rows = matchRowsForTrace(fullRows.value, trace.trace_id, convId, repeat)
+    const excludedCount = matchRowsForTrace(excludedAll, trace.trace_id, convId, repeat).length
 
     const rawScore = meanOf(rows.map((r) => r.score))
     const semanticScore = meanOf(rows.map((r) => r.semantic_score).filter((v): v is number => v != null))
@@ -747,10 +753,10 @@ const filteredRows = computed(() => {
   const query = searchQuery.value.trim().toLowerCase()
   return allRows.value.filter((row) => {
     const s = activeScoreOf(row)
-    if (outcomeFilter.value === 'unjudged' && s != null) return false
-    if (outcomeFilter.value === 'perfect' && (s == null || s < 1)) return false
-    if (outcomeFilter.value === 'partial' && (s == null || !(s > 0 && s < 1))) return false
-    if (outcomeFilter.value === 'zero' && s !== 0) return false
+    if (outcomeFilter.value === 'unjudged' && (row.missing || s != null)) return false
+    if (outcomeFilter.value === 'perfect' && (row.missing || s == null || s < 1)) return false
+    if (outcomeFilter.value === 'partial' && (row.missing || s == null || !(s > 0 && s < 1))) return false
+    if (outcomeFilter.value === 'zero' && (row.missing || s !== 0)) return false
     if (outcomeFilter.value === 'missing' && !row.missing) return false
     if (domainFilter.value !== 'all' && row.domain !== domainFilter.value) return false
     if (query) {

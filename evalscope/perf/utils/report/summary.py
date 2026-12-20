@@ -8,6 +8,7 @@ they are cheap to call from the web-service archive endpoints.
 from __future__ import annotations
 
 from collections import OrderedDict
+import json
 from typing import Any, Dict, List, Optional
 
 from evalscope.metrics.semantics import format_perf_value, resolve_perf_semantics
@@ -102,20 +103,63 @@ def build_basic_info(
     return info
 
 
+def _format_config_value(value: Any) -> Optional[str]:
+    if value is None or value == '':
+        return None
+    if isinstance(value, (dict, list)):
+        if not value:
+            return None
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return str(value)
+
+
 def build_run_config(args_dict: dict, runs: list | None = None) -> dict[str, str]:
     fields = (
         'api',
         'dataset',
         'dataset_path',
+        'dataset_args',
+        'tokenizer_path',
         'parallel',
         'number',
         'rate',
+        'open_loop',
+        'duration',
+        'warmup_num',
+        'exclude_warmup_overlap',
+        'stream',
+        'multi_turn',
+        'min_turns',
+        'max_turns',
+        'conversation_indices',
         'max_output_tokens',
         'min_output_tokens',
         'max_prompt_length',
         'min_prompt_length',
+        'prefix_length',
+        'prefix_count',
+        'apply_chat_template',
+        'tokenize_prompt',
+        'temperature',
+        'top_p',
+        'top_k',
+        'seed',
+        'n_choices',
+        'frequency_penalty',
+        'repetition_penalty',
+        'stop',
+        'stop_token_ids',
+        'logprobs',
+        'extra_args',
+        'enable_pd_metrics',
     )
-    configuration = {key: str(args_dict[key]) for key in fields if args_dict.get(key) not in (None, '')}
+    configuration: dict[str, str] = {}
+    for key in fields:
+        if key not in args_dict:
+            continue
+        formatted = _format_config_value(args_dict[key])
+        if formatted is not None:
+            configuration[key] = formatted
     if runs and len(runs) > 1:
         configuration['parallel'] = ', '.join(str(run.parallel) for run in runs)
         configuration['number'] = ', '.join(str(run.number) for run in runs)

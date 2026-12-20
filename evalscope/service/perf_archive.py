@@ -12,13 +12,15 @@ endpoints never pull entire historical request tables into memory.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import re
 import shutil
 import statistics
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from evalscope.perf.utils.perf_constants import Metrics
 from evalscope.perf.utils.report.summary import (
@@ -401,6 +403,66 @@ def list_run_items(root: str, rel_path: str) -> List[dict]:
     return items
 
 
+def _format_request_table(
+    records: List,
+    *,
+    offset: int,
+    show_cache: bool,
+    show_trace_cols: bool,
+    include_rowid: bool = True,
+    include_error_col: bool = False,
+) -> Tuple[List[str], List[dict]]:
+    columns = ['#']
+    if show_trace_cols:
+        columns += ['Trace', 'Turn']
+    columns += ['Latency(s)', 'TTFT(ms)', 'TPOT(ms)', 'Prompt']
+    if show_cache:
+        columns.append('Cache hit')
+    columns += ['Completion', 'Success']
+    if include_error_col:
+        columns.append('Error')
+
+    rows = []
+    for i, r in enumerate(records):
+        row: dict = {'#': offset + i + 1}
+        if show_trace_cols:
+            row['Trace'] = r.conversation_id or r.trace_id or '—'
+            row['Turn'] = r.turn_index
+        row.update(
+            {
+                'Latency(s)': round(r.latency, 3),
+                'TTFT(ms)': round(r.first_chunk_latency, 1) if r.first_chunk_latency is not None else None,
+                'TPOT(ms)': round(r.time_per_output_token, 1) if r.time_per_output_token is not None else None,
+                'Prompt': r.prompt_tokens,
+            }
+        )
+        if show_cache:
+            # "cached (rate)". A server that reported nothing for this request
+            # yields None rather than a misleading 0%.
+            if r.cached_tokens is None or not r.prompt_tokens:
+                row['Cache hit'] = None
+            else:
+                rate = r.cached_tokens / r.prompt_tokens * 100.0
+                row['Cache hit'] = f'{r.cached_tokens} ({rate:.1f}%)'
+        row['Completion'] = r.completion_tokens
+        if r.success:
+            warnings: List[str] = []
+            if r.decode_errors > 0:
+                warnings.append(f'UTF-8×{r.decode_errors}')
+            if r.sse_parse_errors > 0:
+                warnings.append(f'SSE×{r.sse_parse_errors}')
+            row['Success'] = f'OK ({", ".join(warnings)})' if warnings else 'OK'
+        else:
+            row['Success'] = f'FAIL ({r.status_code})' if r.status_code else 'FAIL'
+        if include_error_col:
+            row['Error'] = r.error or ''
+        # Identifies the request independently of the table's filter and page.
+        if include_rowid and r.rowid is not None:
+            row['_rowid'] = r.rowid
+        rows.append(row)
+    return columns, rows
+
+
 def query_request_page(
     root: str,
     rel_path: str,
@@ -440,42 +502,9 @@ def query_request_page(
     distinct_traces = {r.trace_id for r in records if r.trace_id}
     show_trace_cols = bool(trace_id) or len(distinct_traces) > 1
 
-    columns = ['#']
-    if show_trace_cols:
-        columns += ['Trace', 'Turn']
-    columns += ['Latency(s)', 'TTFT(ms)', 'TPOT(ms)', 'Prompt']
-    if show_cache:
-        columns.append('Cache hit')
-    columns += ['Completion', 'Success']
-
-    rows = []
-    for i, r in enumerate(records):
-        row: dict = {'#': offset + i + 1}
-        if show_trace_cols:
-            row['Trace'] = r.conversation_id or r.trace_id or '—'
-            row['Turn'] = r.turn_index
-        row.update(
-            {
-                'Latency(s)': round(r.latency, 3),
-                'TTFT(ms)': round(r.first_chunk_latency, 1) if r.first_chunk_latency is not None else None,
-                'TPOT(ms)': round(r.time_per_output_token, 1) if r.time_per_output_token is not None else None,
-                'Prompt': r.prompt_tokens,
-            }
-        )
-        if show_cache:
-            # "cached (rate)". A server that reported nothing for this request
-            # yields None rather than a misleading 0%.
-            if r.cached_tokens is None or not r.prompt_tokens:
-                row['Cache hit'] = None
-            else:
-                rate = r.cached_tokens / r.prompt_tokens * 100.0
-                row['Cache hit'] = f'{r.cached_tokens} ({rate:.1f}%)'
-        row['Completion'] = r.completion_tokens
-        row['Success'] = 'OK' if r.success else 'FAIL'
-        # Identifies the request independently of the table's filter and page.
-        if r.rowid is not None:
-            row['_rowid'] = r.rowid
-        rows.append(row)
+    columns, rows = _format_request_table(
+        records, offset=offset, show_cache=show_cache, show_trace_cols=show_trace_cols
+    )
 
     return {
         'columns': columns,
@@ -485,6 +514,55 @@ def query_request_page(
         'page_size': page_size,
         'has_db': db_total > 0,
     }
+
+
+def export_requests_csv(
+    root: str,
+    rel_path: str,
+    run_name: str,
+    status: Optional[str] = None,
+    trace_id: Optional[str] = None,
+) -> Tuple[str, str]:
+    """Export all matching per-request rows for one run as CSV in sent order."""
+    from evalscope.perf.utils.report.perf_data import RunLoader
+
+    run_dir = resolve_run_dir(root, rel_path)
+    if run_dir is None:
+        raise PerfArchiveError('Invalid path', 400)
+    if not (_PARALLEL_RE.match(run_name) or _RATE_RE.match(run_name)):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+    sub_dir = os.path.join(run_dir, run_name)
+    if not os.path.isdir(sub_dir):
+        raise PerfArchiveError(f'Run not found: {run_name}', 404)
+
+    status = status if status in ('success', 'failed') else None
+    trace_id = trace_id.strip() if isinstance(trace_id, str) and trace_id.strip() else None
+
+    records, _ = RunLoader.query_requests(sub_dir, status=status, trace_id=trace_id, offset=0, limit=None)
+    show_cache = RunLoader.has_cached_tokens(sub_dir)
+    distinct_traces = {r.trace_id for r in records if r.trace_id}
+    show_trace_cols = bool(trace_id) or len(distinct_traces) > 1
+    has_errors = any(bool(r.error) for r in records)
+
+    columns, rows = _format_request_table(
+        records,
+        offset=0,
+        show_cache=show_cache,
+        show_trace_cols=show_trace_cols,
+        include_rowid=False,
+        include_error_col=has_errors,
+    )
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(columns)
+    for row in rows:
+        writer.writerow(['' if row.get(col) is None else row.get(col) for col in columns])
+
+    safe_run = re.sub(r'[^A-Za-z0-9._-]+', '_', run_name)
+    suffix = f'_{status}' if status else ''
+    filename = f'requests_{safe_run}{suffix}.csv'
+    return buf.getvalue(), filename
 
 
 def query_request_conversation(root: str, rel_path: str, run_name: str, row_id: int) -> dict:
@@ -526,8 +604,11 @@ def query_request_conversation(root: str, rel_path: str, run_name: str, row_id: 
         'index': stored['index'],
         'has_kv_repro': has_kv_repro,
     }
-    for key in ('prompt_tokens', 'cached_tokens', 'completion_tokens', 'success'):
+    for key in ('prompt_tokens', 'cached_tokens', 'completion_tokens', 'success', 'latency_s', 'error', 'status_code'):
         if stored.get(key) is not None:
+            payload[key] = stored[key]
+    for key in ('decode_errors', 'sse_parse_errors'):
+        if stored.get(key):
             payload[key] = stored[key]
 
     if is_agentic_dialogue(raw_messages, reply_message, request_body):
@@ -628,17 +709,31 @@ def _build_trace_items(requests: List[dict]) -> List[dict]:
         tpots = [r['tpot_ms'] for r in group if r.get('tpot_ms') is not None and r['tpot_ms'] > 0]
         total_prompt = sum(int(r.get('prompt_tokens') or 0) for r in group)
         total_completion = sum(int(r.get('completion_tokens') or 0) for r in group)
-        cached_vals = [int(r['cached_tokens']) for r in group if r.get('cached_tokens') is not None]
-        total_cached = sum(cached_vals) if cached_vals else None
+        succeeded = [r for r in group if r.get('success')]
+        cov_base = succeeded if succeeded else group
+        reported_cache = [r for r in group if r.get('cached_tokens') is not None]
+        reported_prompt = sum(int(r.get('prompt_tokens') or 0) for r in reported_cache)
+        total_cached = sum(int(r['cached_tokens']) for r in reported_cache) if reported_cache else None
         cache_hit_rate = (
-            round(total_cached / total_prompt * 100.0, 2)
-            if (total_cached is not None and total_prompt > 0)
+            round(total_cached / reported_prompt * 100.0, 2)
+            if (total_cached is not None and reported_prompt > 0)
+            else (0.0 if total_cached is not None else None)
+        )
+        cache_req_cov = (
+            round(min(100.0, len(reported_cache) / len(cov_base) * 100.0), 1)
+            if (total_cached is not None and cov_base)
+            else None
+        )
+        base_prompt = sum(int(r.get('prompt_tokens') or 0) for r in cov_base)
+        cache_tok_cov = (
+            round(min(100.0, reported_prompt / base_prompt * 100.0), 1)
+            if (total_cached is not None and base_prompt > 0)
             else None
         )
         first_req = min(group, key=lambda r: (r.get('turn_index') or 0, r['index']))
         conv_id = next((r.get('conversation_id') for r in group if r.get('conversation_id')), None)
         worker_id = next((r.get('worker_id') for r in group if r.get('worker_id') is not None), None)
-        success_count = sum(1 for r in group if r.get('success'))
+        success_count = len(succeeded)
         item: dict = {
             'trace_id': tid,
             'turn_count': len(group),
@@ -666,6 +761,10 @@ def _build_trace_items(requests: List[dict]) -> List[dict]:
             item['total_cached_tokens'] = total_cached
         if cache_hit_rate is not None:
             item['cache_hit_rate'] = cache_hit_rate
+        if cache_req_cov is not None:
+            item['cache_request_coverage_pct'] = cache_req_cov
+        if cache_tok_cov is not None:
+            item['cache_token_coverage_pct'] = cache_tok_cov
         items.append(item)
     return items
 
@@ -729,6 +828,12 @@ def list_request_metrics(root: str, rel_path: str, run_name: str) -> dict:
             entry['turn_index'] = r.turn_index
         if r.worker_id is not None:
             entry['worker_id'] = r.worker_id
+        if r.status_code is not None:
+            entry['status_code'] = r.status_code
+        if r.decode_errors > 0:
+            entry['decode_errors'] = r.decode_errors
+        if r.sse_parse_errors > 0:
+            entry['sse_parse_errors'] = r.sse_parse_errors
         requests.append(entry)
 
     result: dict = {

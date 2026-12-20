@@ -5,7 +5,7 @@ import math
 import os
 from typing import Optional
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 from tabulate import tabulate
 
 from evalscope.metrics.semantics import resolve_perf_semantics
@@ -460,6 +460,33 @@ def get_perf_requests():
         return jsonify({'error': e.message}), e.status
     except Exception as e:
         logger.error(f'Failed to load perf requests for {rel_path}/{run_name}: {e}')
+        return jsonify({'error': str(e)}), 500
+
+
+@bp_perf.route('/requests/csv', methods=['GET'])
+def export_perf_requests_csv():
+    """Export all matching per-request records for one run as a CSV attachment."""
+    rel_path = request.args.get('path')
+    run_name = request.args.get('run')
+    if not rel_path or not run_name:
+        return jsonify({'error': 'path and run are required'}), 400
+    try:
+        csv_text, filename = perf_archive.export_requests_csv(
+            _root_path(),
+            rel_path,
+            run_name,
+            status=request.args.get('status'),
+            trace_id=request.args.get('trace_id'),
+        )
+        return Response(
+            csv_text,
+            mimetype='text/csv; charset=utf-8',
+            headers={'Content-Disposition': f'attachment; filename="{filename}"'},
+        )
+    except PerfArchiveError as e:
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        logger.error(f'Failed to export perf requests CSV for {rel_path}/{run_name}: {e}')
         return jsonify({'error': str(e)}), 500
 
 

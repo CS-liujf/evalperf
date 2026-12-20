@@ -22,39 +22,46 @@ const hasWorkerId = computed(() => props.traces.some((t) => t.worker_id != null)
 
 const traceIdentityMap = computed(() => buildTraceIdentityMap(props.traces))
 
-/** Map ``conversation_id::repeat`` -> average inline accuracy score (semantic when present, else raw IoU). */
+/** Map ``trace_id`` / ``conversation_id::repeat`` -> average inline accuracy score (semantic when present, else raw IoU). */
 const inlineScoreByKey = computed(() => {
   const perTurn = props.inlineAccuracy?.per_turn ?? []
-  if (!perTurn.length) return { exact: new Map<string, number>(), fallback: new Map<string, number>() }
-  const useSemantic = props.inlineAccuracy?.semantic_score != null
-  const exactAcc = new Map<string, { sum: number; count: number }>()
-  const convAcc = new Map<string, { sum: number; count: number }>()
-  for (const t of perTurn) {
-    const val = useSemantic && t.semantic_score != null ? t.semantic_score : t.score
-    const key = traceIdentityKey(t.conversation_id, t.repeat)
-    const prevExact = exactAcc.get(key)
-    if (prevExact) {
-      prevExact.sum += val
-      prevExact.count += 1
-    } else {
-      exactAcc.set(key, { sum: val, count: 1 })
-    }
-    const prevConv = convAcc.get(t.conversation_id)
-    if (prevConv) {
-      prevConv.sum += val
-      prevConv.count += 1
-    } else {
-      convAcc.set(t.conversation_id, { sum: val, count: 1 })
+  if (!perTurn.length) {
+    return {
+      byTraceId: new Map<string, number>(),
+      exact: new Map<string, number>(),
+      fallback: new Map<string, number>(),
     }
   }
-  const exact = new Map<string, number>()
-  for (const [k, v] of exactAcc) exact.set(k, (v.sum / v.count) * 100)
-  const fallback = new Map<string, number>()
-  for (const [k, v] of convAcc) fallback.set(k, (v.sum / v.count) * 100)
-  return { exact, fallback }
+  const useSemantic = props.inlineAccuracy?.semantic_score != null
+  const traceAcc = new Map<string, { sum: number; count: number }>()
+  const exactAcc = new Map<string, { sum: number; count: number }>()
+  const convAcc = new Map<string, { sum: number; count: number }>()
+  const add = (map: Map<string, { sum: number; count: number }>, key: string, val: number) => {
+    const prev = map.get(key)
+    if (prev) {
+      prev.sum += val
+      prev.count += 1
+    } else {
+      map.set(key, { sum: val, count: 1 })
+    }
+  }
+  for (const t of perTurn) {
+    const val = useSemantic && t.semantic_score != null ? t.semantic_score : t.score
+    if (t.trace_id) add(traceAcc, t.trace_id, val)
+    add(exactAcc, traceIdentityKey(t.conversation_id, t.repeat), val)
+    add(convAcc, t.conversation_id, val)
+  }
+  const toPct = (map: Map<string, { sum: number; count: number }>) => {
+    const out = new Map<string, number>()
+    for (const [k, v] of map) out.set(k, (v.sum / v.count) * 100)
+    return out
+  }
+  return { byTraceId: toPct(traceAcc), exact: toPct(exactAcc), fallback: toPct(convAcc) }
 })
 
 function inlineScoreFor(trace: PerfTraceItem): number | undefined {
+  const byTid = inlineScoreByKey.value.byTraceId.get(trace.trace_id)
+  if (byTid != null) return byTid
   const id = traceIdentityMap.value.get(trace.trace_id)
   if (!id) return undefined
   return (
@@ -254,10 +261,36 @@ const traceTableColumns = computed<DataTableColumns<PerfTraceItem>>(() => {
     cols.push({
       title: 'Cache Hit',
       key: 'cache_hit_rate',
-      width: 112,
+      minWidth: 120,
       align: 'right',
       sorter: (a, b) => (a.cache_hit_rate ?? -1) - (b.cache_hit_rate ?? -1),
-      render: (row) => (row.cache_hit_rate != null ? `${format(row.cache_hit_rate, 1)}%` : '—'),
+      render: (row) => {
+        if (row.cache_hit_rate == null) return '—'
+        const text = `${format(row.cache_hit_rate, 1)}%`
+        const reqCov = row.cache_request_coverage_pct
+        const tokCov = row.cache_token_coverage_pct
+        const partial = (reqCov != null && reqCov < 100) || (tokCov != null && tokCov < 100)
+        if (!partial) return text
+        const covLabel = reqCov != null ? `${format(reqCov, 0)}% cov` : `${format(tokCov, 0)}% tok`
+        const tip = [
+          reqCov != null ? `Request coverage: ${format(reqCov, 1)}%` : null,
+          tokCov != null ? `Token coverage: ${format(tokCov, 1)}%` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        return h(
+          NTooltip,
+          { trigger: 'hover' },
+          {
+            trigger: () =>
+              h(NFlex, { justify: 'end', align: 'center', size: 6, wrap: false }, () => [
+                h('span', text),
+                h(NTag, { size: 'tiny', type: 'warning', bordered: false }, () => covLabel),
+              ]),
+            default: () => `Cache hit computed over turns reporting cached_tokens (${tip}).`,
+          },
+        )
+      },
     })
   }
   if (hasInlineScores.value) {

@@ -131,6 +131,11 @@ class PerfRequestConversationResponse(ApiResponseModel):
     cached_tokens: Optional[int] = None
     completion_tokens: Optional[int] = None
     success: Optional[bool] = None
+    latency_s: Optional[float] = None
+    error: Optional[str] = None
+    status_code: Optional[int] = None
+    decode_errors: Optional[int] = None
+    sse_parse_errors: Optional[int] = None
     has_kv_repro: bool = False
 
 
@@ -172,6 +177,9 @@ class PerfRequestMetrics(ApiResponseModel):
     conversation_id: Optional[str] = None
     turn_index: Optional[int] = None
     worker_id: Optional[int] = None
+    status_code: Optional[int] = None
+    decode_errors: Optional[int] = None
+    sse_parse_errors: Optional[int] = None
 
 
 class PerfTraceItem(ApiResponseModel):
@@ -193,6 +201,8 @@ class PerfTraceItem(ApiResponseModel):
     total_completion_tokens: int
     total_cached_tokens: Optional[int] = None
     cache_hit_rate: Optional[float] = None
+    cache_request_coverage_pct: Optional[float] = None
+    cache_token_coverage_pct: Optional[float] = None
     first_request_index: int
     last_request_index: int
 
@@ -257,6 +267,7 @@ class PerfInlineAccuracyOsl(ApiResponseModel):
 
 
 class PerfInlineAccuracyTurn(ApiResponseModel):
+    trace_id: Optional[str] = None
     conversation_id: str
     repeat: int = 1
     turn: int
@@ -284,6 +295,7 @@ class PerfInlineAccuracyTurn(ApiResponseModel):
 
 
 class PerfInlineAccuracyExcludedTurn(ApiResponseModel):
+    trace_id: Optional[str] = None
     conversation_id: str
     repeat: int = 1
     turn: int

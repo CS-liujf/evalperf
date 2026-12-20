@@ -250,9 +250,18 @@ const summaryTable = ref<{ exportCsv: () => void } | null>(null)
 function exportSummary() {
   summaryTable.value?.exportCsv()
 }
-const requestsTable = ref<{ exportCsv: () => void } | null>(null)
 function exportRequests() {
-  requestsTable.value?.exportCsv()
+  if (!path.value || !selected.value) return
+  const params = new URLSearchParams({ path: path.value, run: selected.value })
+  if (root.value) params.set('root_path', root.value)
+  if (status.value !== 'all') params.set('status', status.value)
+  if (selectedTraceId.value) params.set('trace_id', selectedTraceId.value)
+  const link = document.createElement('a')
+  link.href = `/api/v1/perf/requests/csv?${params.toString()}`
+  link.download = `requests_${selected.value}.csv`
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
 }
 const requestRows = computed(() => (requests.value?.rows || []).map((row) => ({ ...row, Index: row['#'] })))
 // What an expanded request row shows: its conversation, loaded when the row is opened.
@@ -787,7 +796,7 @@ onBeforeUnmount(() => {
                     </n-flex>
                     <n-alert v-if="requestError" type="error" class="section">{{ requestError }} <n-button
                         @click="requestsQuery.refresh()">Retry</n-button></n-alert>
-                    <data-grid ref="requestsTable" :exportable="false" :paged="false" row-key="Index" :expand="expandRequest" name="requests" :columns="requestColumns"
+                    <data-grid :exportable="false" :paged="false" row-key="Index" :expand="expandRequest" name="requests" :columns="requestColumns"
                       :rows="requestRows" :loading="loadingRequests" />
                     <n-pagination class="pagination" v-model:page="page" :page-size="pageSize"
                       :item-count="requests?.total || 0" show-size-picker :page-sizes="[25, 50, 100, 200]"

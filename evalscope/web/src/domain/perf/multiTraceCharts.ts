@@ -189,6 +189,21 @@ export function wallClockTimelineSpec(
     }
   }
 
+  // Sweep-line events for O(n log n + B) peak in-flight concurrency per bucket.
+  const events: Array<{ time: number; delta: number }> = []
+  const bucketCompleted = new Array<number>(bucketCount).fill(0)
+  for (const iv of intervals) {
+    if (iv.end > iv.start) {
+      events.push({ time: iv.start, delta: 1 }, { time: iv.end, delta: -1 })
+    }
+    if (iv.end >= 0) {
+      let b = Math.floor(iv.end / dt)
+      if (b === bucketCount && iv.end <= bucketCount * dt + 1e-6) b = bucketCount - 1
+      if (b >= 0 && b < bucketCount) bucketCompleted[b]++
+    }
+  }
+  events.sort((a, b) => a.time - b.time || a.delta - b.delta)
+
   const inflightPts: Array<[number, number | null]> = []
   const compTpsPts: Array<[number, number | null]> = []
   const newPromptTpsPts: Array<[number, number | null]> = []
@@ -198,32 +213,37 @@ export function wallClockTimelineSpec(
   const cacheHitPts: Array<[number, number | null]> = []
   const pointDetailsByX: Record<number, TooltipDetail[]> = {}
 
+  let eIdx = 0
+  let active = 0
+
   for (let b = 0; b < bucketCount; b++) {
     const t0 = b * dt
     const t1 = (b + 1) * dt
     const x = roundTime(t0 + dt / 2)
 
-    // Peak concurrent requests overlapping [t0, t1]: evaluate at t0 and every start inside (t0, t1].
-    const checkTimes = [t0]
-    for (const iv of intervals) {
-      if (iv.start > t0 && iv.start <= t1) checkTimes.push(iv.start)
+    // Advance all events at or before t0 so `active` equals exact overlap at t0.
+    while (eIdx < events.length && events[eIdx].time <= t0) {
+      active += events[eIdx].delta
+      eIdx++
     }
-    let peakActive = 0
-    for (const ts of checkTimes) {
-      let count = 0
-      for (const iv of intervals) {
-        if (iv.start <= ts && iv.end > ts) count++
+    let peakActive = active
+    // Evaluate at every distinct start timestamp in (t0, t1], grouping equal timestamps.
+    while (eIdx < events.length && events[eIdx].time <= t1) {
+      const ts = events[eIdx].time
+      let hasStart = false
+      while (eIdx < events.length && events[eIdx].time === ts) {
+        if (events[eIdx].delta > 0) hasStart = true
+        active += events[eIdx].delta
+        eIdx++
       }
-      if (count > peakActive) peakActive = count
+      if (hasStart && active > peakActive) peakActive = active
     }
 
     const prefills = bucketPrefills[b]
-    const completedCount = intervals.filter((iv) =>
-      b === bucketCount - 1 ? iv.end >= t0 && iv.end <= t1 + 1e-6 : iv.end >= t0 && iv.end < t1,
-    ).length
+    const completedCount = bucketCompleted[b]
 
     let newPromptTokens = 0
-    let totalPrompt = 0
+    let reportedPrompt = 0
     let totalCached = 0
     let hasCachedInBucket = false
     const ttfts: number[] = []
@@ -231,8 +251,8 @@ export function wallClockTimelineSpec(
     for (const r of prefills) {
       const uncached = r.cached_tokens != null ? Math.max(r.prompt_tokens - r.cached_tokens, 0) : r.prompt_tokens
       newPromptTokens += uncached
-      totalPrompt += r.prompt_tokens
       if (r.cached_tokens != null) {
+        reportedPrompt += r.prompt_tokens
         totalCached += r.cached_tokens
         hasCachedInBucket = true
       }
@@ -247,7 +267,7 @@ export function wallClockTimelineSpec(
     ttftP50Pts.push([x, percentile(ttfts, 50)])
     ttftP90Pts.push([x, percentile(ttfts, 90)])
     tpotP50Pts.push([x, percentile(tpots, 50)])
-    cacheHitPts.push([x, hasCachedInBucket && totalPrompt > 0 ? (totalCached / totalPrompt) * 100 : null])
+    cacheHitPts.push([x, hasCachedInBucket && reportedPrompt > 0 ? (totalCached / reportedPrompt) * 100 : null])
     const details: TooltipDetail[] = [
       options.inputOnly
         ? `Window: ${roundTime(t0)}s – ${roundTime(t1)}s (${completedCount} completed)`

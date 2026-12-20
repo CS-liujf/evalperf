@@ -1981,6 +1981,17 @@
           "default": 1,
           "type": "integer"
         },
+        "trace_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "turn": {
           "type": "integer"
         }
@@ -2443,6 +2454,17 @@
           ],
           "default": null
         },
+        "trace_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "turn": {
           "type": "integer"
         }
@@ -2659,12 +2681,45 @@
           ],
           "default": null
         },
+        "decode_errors": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "has_kv_repro": {
           "default": false,
           "type": "boolean"
         },
         "index": {
           "type": "integer"
+        },
+        "latency_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "messages": {
           "items": {
@@ -2729,6 +2784,28 @@
         },
         "row_id": {
           "type": "integer"
+        },
+        "sse_parse_errors": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "step_index": {
           "anyOf": [
@@ -2834,6 +2911,17 @@
           ],
           "default": null
         },
+        "decode_errors": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "first_output_type": {
           "anyOf": [
             {
@@ -2899,10 +2987,32 @@
           ],
           "default": null
         },
+        "sse_parse_errors": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "start_offset_s": {
           "anyOf": [
             {
               "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status_code": {
+          "anyOf": [
+            {
+              "type": "integer"
             },
             {
               "type": "null"
@@ -3466,6 +3576,28 @@
           "default": null
         },
         "cache_hit_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cache_request_coverage_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cache_token_coverage_pct": {
           "anyOf": [
             {
               "type": "number"

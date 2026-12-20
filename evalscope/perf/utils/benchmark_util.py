@@ -54,6 +54,10 @@ class BenchmarkData:
     generated_text: str = ''
     error: Optional[str] = None
     status_code: Optional[int] = None  # HTTP status code; set for non-200 responses
+    decode_errors: int = 0
+    """Count of invalid UTF-8 byte decode errors observed while streaming."""
+    sse_parse_errors: int = 0
+    """Count of malformed non-terminator SSE JSON data payloads observed while streaming."""
     prompt_tokens: Optional[int] = None
     completion_tokens: Optional[int] = None
     first_output_type: Optional[str] = None

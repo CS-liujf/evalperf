@@ -78,13 +78,21 @@ class _TraceTurn:
 class _TraceState:
     trace_id: str
     turns: List[_TraceTurn] = field(default_factory=list)
+    wall_start_time: Optional[float] = None
+    wall_completed_time: Optional[float] = None
 
     # --- Derived per-trace metrics --------------------------------------
     @property
     def latency(self) -> float:
         if not self.turns:
             return 0.0
-        return max(self.turns[-1].completed_time - self.turns[0].start_time, 0.0)
+        start = self.turns[0].start_time
+        end = self.turns[-1].completed_time
+        if self.wall_start_time is not None and self.wall_start_time > 0:
+            start = min(start, self.wall_start_time) if start > 0 else self.wall_start_time
+        if self.wall_completed_time is not None and self.wall_completed_time > 0:
+            end = max(end, self.wall_completed_time)
+        return max(end - start, 0.0)
 
     @property
     def first_turn_ttft(self) -> float:
@@ -156,7 +164,24 @@ class TraceAccumulator:
     _traces: Dict[str, _TraceState] = field(default_factory=dict)
 
     def feed(self, data: 'BenchmarkData') -> None:
-        if data.is_warmup or not data.success or data.trace_id is None:
+        if data.is_warmup or data.trace_id is None:
+            return
+        if not data.success:
+            # Keep trace wall-clock latency aligned with Per-Trace Summary when a
+            # previously active trace ends on a failed turn (without registering
+            # traces that have zero successful turns).
+            state = self._traces.get(data.trace_id)
+            if state is not None:
+                if data.start_time and data.start_time > 0:
+                    state.wall_start_time = (
+                        data.start_time if state.wall_start_time is None else min(state.wall_start_time, data.start_time)
+                    )
+                if data.completed_time and data.completed_time > 0:
+                    state.wall_completed_time = (
+                        data.completed_time
+                        if state.wall_completed_time is None
+                        else max(state.wall_completed_time, data.completed_time)
+                    )
             return
 
         state = self._traces.setdefault(data.trace_id, _TraceState(trace_id=data.trace_id))

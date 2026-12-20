@@ -244,10 +244,23 @@ class RunLoader:
             first_output_type = None
         raw_turn = d.get('turn_index')
         raw_worker = d.get('worker_id')
+        start_t = float(d.get('start_time') or 0)
+        end_t = float(d.get('completed_time') or 0)
+        raw_latency = d.get('latency')
+        if raw_latency is not None:
+            latency = float(raw_latency)
+        elif end_t > start_t > 0:
+            latency = end_t - start_t
+        else:
+            latency = 0.0
+        raw_status = d.get('status_code')
+        raw_error = d.get('error')
+        raw_decode_err = d.get('decode_errors')
+        raw_sse_err = d.get('sse_parse_errors')
         return RequestRecord(
-            start_time=float(d.get('start_time') or 0),
-            completed_time=float(d.get('completed_time') or 0),
-            latency=float(d.get('latency') or 0),
+            start_time=start_t,
+            completed_time=end_t,
+            latency=latency,
             first_chunk_latency=(fcl * 1000) if fcl is not None else None,
             prompt_tokens=int(d.get('prompt_tokens') or 0),
             completion_tokens=int(d.get('completion_tokens') or 0),
@@ -267,6 +280,10 @@ class RunLoader:
             ),
             turn_index=int(raw_turn) if raw_turn is not None else None,
             worker_id=int(raw_worker) if raw_worker is not None else None,
+            error=raw_error if isinstance(raw_error, str) and raw_error else None,
+            status_code=int(raw_status) if raw_status is not None else None,
+            decode_errors=int(raw_decode_err) if raw_decode_err is not None else 0,
+            sse_parse_errors=int(raw_sse_err) if raw_sse_err is not None else 0,
         )
 
     # Columns selected for a per-request record (shared by full + paged reads).
@@ -286,6 +303,10 @@ class RunLoader:
     _CONVERSATION_ID_COLUMN = 'conversation_id'
     _TURN_INDEX_COLUMN = 'turn_index'
     _WORKER_ID_COLUMN = 'worker_id'
+    _ERROR_COLUMN = 'error'
+    _STATUS_CODE_COLUMN = 'status_code'
+    _DECODE_ERRORS_COLUMN = 'decode_errors'
+    _SSE_PARSE_ERRORS_COLUMN = 'sse_parse_errors'
     _REQUEST_COLUMN = 'request'
 
     @staticmethod
@@ -298,7 +319,8 @@ class RunLoader:
         """Return the per-request SELECT list that is valid for this database.
 
         Optional columns (``cached_tokens``, ``is_stream``, ``first_output_type``,
-        ``trace_id``, ``conversation_id``, ``turn_index``, ``worker_id``) are
+        ``trace_id``, ``conversation_id``, ``turn_index``, ``worker_id``,
+        ``error``, ``status_code``, ``decode_errors``, ``sse_parse_errors``) are
         selected whenever present. ``response_messages`` and ``request`` are only
         pulled as legacy fallbacks on DBs written before those columns existed.
         """
@@ -311,6 +333,10 @@ class RunLoader:
             RunLoader._CONVERSATION_ID_COLUMN,
             RunLoader._TURN_INDEX_COLUMN,
             RunLoader._WORKER_ID_COLUMN,
+            RunLoader._ERROR_COLUMN,
+            RunLoader._STATUS_CODE_COLUMN,
+            RunLoader._DECODE_ERRORS_COLUMN,
+            RunLoader._SSE_PARSE_ERRORS_COLUMN,
         ):
             if opt_col in columns:
                 select += f', {opt_col}'
@@ -484,12 +510,13 @@ class RunLoader:
         status: Optional[str] = None,
         trace_id: Optional[str] = None,
         offset: int = 0,
-        limit: int = 50,
+        limit: Optional[int] = 50,
     ) -> Tuple[List[RequestRecord], int]:
         """Return a page of request records plus the total matching count.
 
-        Uses SQL ``LIMIT``/``OFFSET`` (ordered by ``rowid``) and a ``COUNT(*)`` so
-        only the requested page is read into memory instead of the whole table.
+        Ordered by sent time (``start_time, rowid``) so table row numbers match
+        the per-request charts. Uses SQL ``LIMIT``/``OFFSET`` when *limit* is set
+        (pass ``limit=None`` to fetch all matching rows, e.g. for CSV export).
         *status* may be ``'success'``, ``'failed'`` or ``None`` (no filter).
         *trace_id* narrows rows to a single trace (using SQL when ``trace_id`` is
         stored as a column, or falling back to inferred trace metadata on legacy DBs).
@@ -514,8 +541,9 @@ class RunLoader:
                         and (status != 'success' or r.success)
                         and (status != 'failed' or not r.success)
                     ]
-                    filtered.sort(key=lambda r: r.rowid or 0)
-                    return filtered[offset : offset + limit], len(filtered)
+                    filtered.sort(key=lambda r: (r.start_time, r.rowid or 0))
+                    sliced = filtered[offset:] if limit is None else filtered[offset : offset + limit]
+                    return sliced, len(filtered)
 
                 clauses: List[str] = []
                 params: List[Any] = []
@@ -536,7 +564,14 @@ class RunLoader:
                     cursor,
                     include_request_fallback=need_legacy_trace,
                 ).replace('SELECT ', 'SELECT rowid, ', 1)
-                cursor.execute(f'{select}{where} ORDER BY rowid LIMIT ? OFFSET ?', [*params, limit, offset])
+                order_by = 'start_time, rowid' if 'start_time' in columns else 'rowid'
+                if limit is None:
+                    if offset > 0:
+                        cursor.execute(f'{select}{where} ORDER BY {order_by} LIMIT -1 OFFSET ?', [*params, offset])
+                    else:
+                        cursor.execute(f'{select}{where} ORDER BY {order_by}', params)
+                else:
+                    cursor.execute(f'{select}{where} ORDER BY {order_by} LIMIT ? OFFSET ?', [*params, limit, offset])
                 records: List[RequestRecord] = []
                 raw_requests: List[Any] = []
                 for row in cursor.fetchall():
@@ -583,14 +618,35 @@ class RunLoader:
                 columns = {row[1] for row in cursor.execute('PRAGMA table_info(result)')}
                 if not {'request', 'response_messages'} <= columns:
                     return None
-                cursor.execute('SELECT COUNT(*) FROM result WHERE rowid <= ?', (rowid,))
-                count_row = cursor.fetchone()
                 select_cols = ['request', 'response_messages']
-                for opt_col in ('prompt_tokens', 'cached_tokens', 'completion_tokens', 'success'):
+                for opt_col in (
+                    'prompt_tokens',
+                    'cached_tokens',
+                    'completion_tokens',
+                    'success',
+                    'latency',
+                    'start_time',
+                    'completed_time',
+                    'error',
+                    'status_code',
+                    'decode_errors',
+                    'sse_parse_errors',
+                ):
                     if opt_col in columns:
                         select_cols.append(opt_col)
                 cursor.execute(f"SELECT {', '.join(select_cols)} FROM result WHERE rowid = ?", (rowid,))
                 row = cursor.fetchone()
+                if row is not None:
+                    if 'start_time' in columns and row['start_time'] is not None:
+                        cursor.execute(
+                            'SELECT COUNT(*) FROM result WHERE start_time < ? OR (start_time = ? AND rowid <= ?)',
+                            (row['start_time'], row['start_time'], rowid),
+                        )
+                    else:
+                        cursor.execute('SELECT COUNT(*) FROM result WHERE rowid <= ?', (rowid,))
+                    count_row = cursor.fetchone()
+                else:
+                    count_row = None
         except Exception as exc:
             logger.warning(f'Failed to read request {rowid} from DB {db_path}: {exc}')
             return None
@@ -612,6 +668,10 @@ class RunLoader:
         reply_message = _reply_message(row['response_messages'])
         reply_text = reply_message.get('content', '') if isinstance(reply_message, dict) else ''
         row_keys = set(row.keys())
+        raw_lat = row['latency'] if 'latency' in row_keys else None
+        st = float(row['start_time'] or 0) if 'start_time' in row_keys else 0.0
+        et = float(row['completed_time'] or 0) if 'completed_time' in row_keys else 0.0
+        latency_s = float(raw_lat) if raw_lat is not None else ((et - st) if et > st > 0 else None)
         return {
             'index': int(count_row[0]) if count_row else 0,
             'messages': messages,
@@ -622,6 +682,11 @@ class RunLoader:
             'cached_tokens': row['cached_tokens'] if 'cached_tokens' in row_keys else None,
             'completion_tokens': row['completion_tokens'] if 'completion_tokens' in row_keys else None,
             'success': bool(row['success']) if 'success' in row_keys and row['success'] is not None else None,
+            'latency_s': round(latency_s, 3) if latency_s is not None else None,
+            'error': row['error'] if 'error' in row_keys and isinstance(row['error'], str) and row['error'] else None,
+            'status_code': int(row['status_code']) if 'status_code' in row_keys and row['status_code'] is not None else None,
+            'decode_errors': int(row['decode_errors']) if 'decode_errors' in row_keys and row['decode_errors'] else 0,
+            'sse_parse_errors': int(row['sse_parse_errors']) if 'sse_parse_errors' in row_keys and row['sse_parse_errors'] else 0,
         }
 
 

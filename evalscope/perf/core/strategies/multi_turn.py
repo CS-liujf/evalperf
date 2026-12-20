@@ -98,8 +98,10 @@ class MultiTurnStrategy(BenchmarkStrategy):
         # Trace identity:  monotonic across phases; each claimed conversation
         # gets a unique ``trace_id`` string for trace-level metric aggregation.
         self._next_trace_seq = 0
-        # Per-conversation repeat count (1-indexed) for trajectory salting & inline scoring.
+        # Per-conversation repeat count (1-indexed) for measured trajectory salting & inline scoring.
+        # Warmup repeats are tracked separately so warmup never shifts measured repeat_id.
         self._conv_repeat_counts: Dict[str, int] = defaultdict(int)
+        self._warmup_conv_repeat_counts: Dict[str, int] = defaultdict(int)
         # Collected per-turn records for fixed-history verified replay datasets.
         self.inline_eval_records: List[Dict[str, Any]] = []
 
@@ -136,8 +138,12 @@ class MultiTurnStrategy(BenchmarkStrategy):
         total_turns = len(conversation)
         rid = conversation[0].rid
         conv_id = conversation[0].conversation_id or rid or trace_id
-        self._conv_repeat_counts[conv_id] += 1
-        repeat_id = self._conv_repeat_counts[conv_id]
+        if is_warmup:
+            self._warmup_conv_repeat_counts[conv_id] += 1
+            repeat_id = -self._warmup_conv_repeat_counts[conv_id]
+        else:
+            self._conv_repeat_counts[conv_id] += 1
+            repeat_id = self._conv_repeat_counts[conv_id]
 
         for turn_idx, turn in enumerate(conversation):
             # turn: Turn – delta messages plus optional per-turn overrides.
@@ -208,6 +214,7 @@ class MultiTurnStrategy(BenchmarkStrategy):
                 )
                 self.inline_eval_records.append(
                     {
+                        'trace_id': trace_id,
                         'conversation_id': turn.conversation_id or conv_id,
                         'repeat': repeat_id,
                         'turn': turn_idx + 1,

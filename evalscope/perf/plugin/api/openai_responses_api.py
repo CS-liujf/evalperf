@@ -97,6 +97,9 @@ class OpenAIResponsesPlugin(DefaultApiPlugin):
                     except Exception:
                         output.error = await response.text()
                     output.success = False
+                    timestamp = time.perf_counter()
+                    output.completed_time = timestamp
+                    output.query_latency = max(0.0, timestamp - st)
                     # No SSE response; classify from request body.
                     if not output.is_stream:
                         output.is_stream = is_stream_body(body)
@@ -118,10 +121,13 @@ class OpenAIResponsesPlugin(DefaultApiPlugin):
                             if not chunk:
                                 continue
 
-                            # Skip non-JSON payloads (stream terminators like "[DONE]"), not data chunks.
+                            # Skip known stream terminators; record genuine malformed JSON payloads.
+                            if chunk in ('[DONE]', '[END]'):
+                                continue
                             try:
                                 payload = json.loads(chunk)
                             except json.JSONDecodeError:
+                                output.sse_parse_errors += 1
                                 continue
 
                             timestamp = time.perf_counter()
@@ -150,6 +156,9 @@ class OpenAIResponsesPlugin(DefaultApiPlugin):
 
                             output.response_messages.append(payload)
                             most_recent_timestamp = timestamp
+
+                    handler.finish()
+                    output.decode_errors = handler.decode_error_count
 
                     if not stream_failed and not stream_finished:
                         stream_failed = True
@@ -192,6 +201,9 @@ class OpenAIResponsesPlugin(DefaultApiPlugin):
             import traceback
 
             output.success = False
+            timestamp = time.perf_counter()
+            output.completed_time = timestamp
+            output.query_latency = max(0.0, timestamp - st)
             output.error = ''.join(traceback.format_exception(*sys.exc_info()))
             logger.error(output.error)
             # Response may not have arrived; classify from request body.

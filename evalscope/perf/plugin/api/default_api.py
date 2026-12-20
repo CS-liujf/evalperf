@@ -103,6 +103,7 @@ class StreamedResponseHandler:
         self.buffer = ''
         # Keep decoder state across chunks to handle split multibyte sequences
         self.decoder = codecs.getincrementaldecoder('utf-8')()
+        self.decode_error_count = 0
 
     @staticmethod
     def _extract_sse_payload(message: str) -> str | None:
@@ -136,9 +137,11 @@ class StreamedResponseHandler:
         try:
             chunk_str = self.decoder.decode(chunk_bytes, final=False)
         except UnicodeDecodeError:
-            # Bad bytes: drop them and reset decoder state to avoid corruption
+            # Record invalid UTF-8 bytes rather than silently dropping them,
+            # substitute U+FFFD so corruption stays visible downstream, and reset.
             self.decoder.reset()
-            chunk_str = chunk_bytes.decode('utf-8', errors='ignore')
+            chunk_str = chunk_bytes.decode('utf-8', errors='replace')
+            self.decode_error_count += max(1, chunk_str.count('\ufffd'))
         # Normalize CRLF (common in SSE implementations) to LF so downstream
         # splitting on "\n\n" works consistently.
         self.buffer += chunk_str.replace('\r\n', '\n')
@@ -174,6 +177,14 @@ class StreamedResponseHandler:
                     pass
 
         return messages
+
+    def finish(self) -> None:
+        """Flush incremental decoder state at EOF to detect trailing truncated UTF-8 bytes."""
+        try:
+            self.decoder.decode(b'', final=True)
+        except UnicodeDecodeError:
+            self.decode_error_count += 1
+            self.decoder.reset()
 
 
 class DefaultApiPlugin(ApiPluginBase):
@@ -229,10 +240,13 @@ class DefaultApiPlugin(ApiPluginBase):
 
                                 chunk = message.removeprefix('data:').strip()
 
-                                # Skip non-JSON payloads (stream terminators like "[DONE]"), not data chunks.
+                                # Skip known stream terminators; record genuine malformed JSON payloads.
+                                if chunk in ('[DONE]', '[END]'):
+                                    continue
                                 try:
                                     data = json.loads(chunk)
                                 except json.JSONDecodeError:
+                                    output.sse_parse_errors += 1
                                     continue
 
                                 timestamp = time.perf_counter()
@@ -282,6 +296,9 @@ class DefaultApiPlugin(ApiPluginBase):
                                             output.real_cached_tokens = _cached
 
                                 most_recent_timestamp = timestamp
+
+                        handler.finish()
+                        output.decode_errors = handler.decode_error_count
 
                         if not has_response_event and output.error is None:
                             output.error = 'SSE stream ended without any choices or usage events.'
@@ -374,8 +391,14 @@ class DefaultApiPlugin(ApiPluginBase):
                         except Exception:
                             output.error = response.reason or ''
                     output.success = False
+                    timestamp = time.perf_counter()
+                    output.completed_time = timestamp
+                    output.query_latency = max(0.0, timestamp - st)
         except Exception:
             output.success = False
+            timestamp = time.perf_counter()
+            output.completed_time = timestamp
+            output.query_latency = max(0.0, timestamp - st)
             exc_info = sys.exc_info()
             output.error = ''.join(traceback.format_exception(*exc_info))
             logger.error(output.error)

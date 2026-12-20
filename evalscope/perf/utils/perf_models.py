@@ -485,6 +485,14 @@ class RequestRecord(BaseModel):
     """1-based turn position within its trace."""
     worker_id: Optional[int] = None
     """0-based concurrent worker index that issued this request."""
+    error: Optional[str] = None
+    """Error message or traceback recorded when the request failed."""
+    status_code: Optional[int] = None
+    """HTTP status code recorded on non-200 responses."""
+    decode_errors: int = 0
+    """Count of invalid UTF-8 decode errors observed during SSE streaming."""
+    sse_parse_errors: int = 0
+    """Count of malformed non-terminator SSE JSON chunks skipped during streaming."""
 
 
 # ---------------------------------------------------------------------------

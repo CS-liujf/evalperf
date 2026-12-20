@@ -212,19 +212,22 @@ def _persist_payload(sub_dir: str, payload: Dict[str, Any]) -> None:
                 pass
 
 
-def _build_db_rowid_index(sub_dir: str) -> Tuple[Dict[TurnKey, int], Dict[Tuple[str, int], int]]:
-    """Map ``(conversation_id, repeat, turn_index)`` -> SQLite ``rowid`` for context lookup."""
+def _build_db_rowid_index(
+    sub_dir: str,
+) -> Tuple[Dict[Tuple[str, int], int], Dict[TurnKey, int], Dict[Tuple[str, int], int]]:
+    """Map ``(trace_id, turn_index)`` and ``(conversation_id, repeat, turn_index)`` -> SQLite ``rowid``."""
+    by_trace: Dict[Tuple[str, int], int] = {}
     exact: Dict[TurnKey, int] = {}
     fallback: Dict[Tuple[str, int], int] = {}
     db_path = os.path.join(sub_dir, 'benchmark_data.db')
     if not os.path.isfile(db_path):
-        return exact, fallback
+        return by_trace, exact, fallback
     try:
         with closing(sqlite3.connect(db_path)) as con:
             cur = con.cursor()
             cols = {row[1] for row in cur.execute('PRAGMA table_info(result)')}
             if not {'trace_id', 'conversation_id', 'turn_index', 'request'} <= cols:
-                return exact, fallback
+                return by_trace, exact, fallback
             order_col = 'start_time, rowid' if 'start_time' in cols else 'rowid'
             cur.execute(
                 f'SELECT rowid, trace_id, conversation_id, turn_index FROM result ORDER BY {order_col}'
@@ -237,6 +240,8 @@ def _build_db_rowid_index(sub_dir: str) -> Tuple[Dict[TurnKey, int], Dict[Tuple[
                 conv_str = str(conv_id)
                 t_num = int(turn_index)
                 tid = str(trace_id) if trace_id else conv_str
+                if trace_id:
+                    by_trace.setdefault((str(trace_id), t_num), int(rowid))
                 if tid not in trace_repeat:
                     rep = conv_seen.get(conv_str, 0) + 1
                     conv_seen[conv_str] = rep
@@ -245,7 +250,7 @@ def _build_db_rowid_index(sub_dir: str) -> Tuple[Dict[TurnKey, int], Dict[Tuple[
                 fallback.setdefault((conv_str, t_num), int(rowid))
     except Exception as exc:
         logger.warning(f'Failed to index request rowids in {db_path}: {exc}')
-    return exact, fallback
+    return by_trace, exact, fallback
 
 
 def _format_tool_calls(tool_calls: Any) -> str:
@@ -761,7 +766,7 @@ def start_ai_judge(
 
     def _run() -> None:
         try:
-            exact_idx, fallback_idx = _build_db_rowid_index(sub_dir)
+            by_trace_idx, exact_idx, fallback_idx = _build_db_rowid_index(sub_dir)
             pending = list(target_turns)
 
             def _eval_one(entry: Dict[str, Any]) -> Dict[str, Any]:
@@ -786,7 +791,12 @@ def start_ai_judge(
                         'updated_at': now,
                     }
 
-                rowid = exact_idx.get((conv_id, rep_num, turn_num)) or fallback_idx.get((conv_id, turn_num))
+                entry_trace_id = entry.get('trace_id')
+                rowid = (
+                    (by_trace_idx.get((str(entry_trace_id), turn_num)) if entry_trace_id else None)
+                    or exact_idx.get((conv_id, rep_num, turn_num))
+                    or fallback_idx.get((conv_id, turn_num))
+                )
                 history: List[Dict[str, Any]] = []
                 tools: Optional[List[Any]] = None
                 dialogue_reply: Optional[Dict[str, Any]] = None

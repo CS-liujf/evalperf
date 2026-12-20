@@ -74,6 +74,24 @@ const cacheHitText = computed(() => {
   return `Cached ${format(ct, 0)} (${pct.toFixed(1)}%)`
 })
 
+const integrityWarnings = computed(() => {
+  const parts: string[] = []
+  if ((data.value?.decode_errors ?? 0) > 0) {
+    parts.push(`${data.value!.decode_errors} invalid UTF-8 byte decode error(s) (replaced with U+FFFD)`)
+  }
+  if ((data.value?.sse_parse_errors ?? 0) > 0) {
+    parts.push(`${data.value!.sse_parse_errors} malformed SSE JSON chunk(s)`)
+  }
+  return parts
+})
+
+const failureTitle = computed(() => {
+  const code = data.value?.status_code
+  const lat = data.value?.latency_s
+  const head = code != null ? `Request failed (HTTP ${code})` : 'Request failed'
+  return lat != null && lat > 0 ? `${head} after ${format(lat, 3)}s` : head
+})
+
 const previousCardTitle = computed(() => {
   const step = data.value?.previous_step ?? []
   if (data.value?.step_index === 1 && step.every((m) => m.role === 'user' || m.role === 'system')) {
@@ -207,6 +225,15 @@ watch(
         </n-radio-group>
       </div>
 
+      <n-alert v-if="data.success === false" type="error" :title="failureTitle" class="status-alert">
+        <pre v-if="data.error" class="error-pre">{{ data.error }}</pre>
+        <span v-else>No error detail recorded.</span>
+      </n-alert>
+
+      <n-alert v-if="integrityWarnings.length" type="warning" title="Output integrity warning" class="status-alert">
+        Detected {{ integrityWarnings.join(' and ') }} while streaming this response.
+      </n-alert>
+
       <template v-if="view === 'repro'">
         <n-card
           size="small"
@@ -338,6 +365,19 @@ watch(
   font-family: var(--n-font-family-mono, ui-monospace, Consolas, monospace);
   font-size: 12px;
   line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.status-alert {
+  margin-bottom: 2px;
+}
+.error-pre {
+  margin: 4px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  font-family: var(--n-font-family-mono, ui-monospace, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

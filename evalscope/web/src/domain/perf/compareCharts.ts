@@ -365,6 +365,7 @@ interface InlineTurnBuckets {
 
 function collectInlineTurns(
   report: PerfInlineAccuracyResponse | null | undefined,
+  allowedTraceIds: Set<string>,
   allowedKeys: Set<string>,
   allowedConvs: Set<string>,
 ): InlineTurnBuckets {
@@ -373,8 +374,11 @@ function collectInlineTurns(
   const perTurn = report?.per_turn ?? []
   if (!perTurn.length) return { semantic, rawIou }
 
-  // Match exact (conversation_id, repeat) first; fall back to conversation_id if repeats weren't recorded.
-  const exactMatched = perTurn.filter((t) => allowedKeys.has(traceIdentityKey(t.conversation_id, t.repeat)))
+  // Match exact trace_id first, then (conversation_id, repeat), then conversation_id fallback.
+  const traceMatched = perTurn.filter((t) => t.trace_id && allowedTraceIds.has(t.trace_id))
+  const exactMatched = traceMatched.length
+    ? traceMatched
+    : perTurn.filter((t) => allowedKeys.has(traceIdentityKey(t.conversation_id, t.repeat)))
   const scoped = exactMatched.length ? exactMatched : perTurn.filter((t) => allowedConvs.has(t.conversation_id))
 
   const push = (map: Map<number, number[]>, turn: number, score: number | null | undefined) => {
@@ -487,8 +491,8 @@ export function buildTurnProfileCompareCharts(
 
   const bReqTurns = collectRequestTurns(baselineRequests, bTraceIds)
   const cReqTurns = collectRequestTurns(candidateRequests, cTraceIds)
-  const bInlineTurns = isSingle ? collectInlineTurns(baselineInline, traceKeys, convIds) : null
-  const cInlineTurns = isSingle ? collectInlineTurns(candidateInline, traceKeys, convIds) : null
+  const bInlineTurns = isSingle ? collectInlineTurns(baselineInline, bTraceIds, traceKeys, convIds) : null
+  const cInlineTurns = isSingle ? collectInlineTurns(candidateInline, cTraceIds, traceKeys, convIds) : null
 
   const reqTurnSet = new Set<number>()
   for (const m of [

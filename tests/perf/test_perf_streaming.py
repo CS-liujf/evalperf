@@ -89,6 +89,17 @@ class TestStreamedResponseHandler(unittest.TestCase):
                     self.assertEqual(json.loads(messages[0].removeprefix('data:').strip()), expected)
                     self.assertEqual(_extract_sse_data(messages[0]), payload)
 
+    def test_invalid_utf8_bytes_are_counted_and_replaced(self) -> None:
+        handler = StreamedResponseHandler()
+        raw = b'data: {"choices": [{"delta": {"content": "a\xffb"}}]}\n\n'
+        messages = handler.add_chunk(raw)
+        handler.finish()
+
+        self.assertGreaterEqual(handler.decode_error_count, 1)
+        self.assertEqual(len(messages), 1)
+        payload = json.loads(messages[0].removeprefix('data:').strip())
+        self.assertEqual(payload['choices'][0]['delta']['content'], 'a\ufffdb')
+
 
 class TestDefaultApiPluginMetrics(unittest.IsolatedAsyncioTestCase):
 
@@ -316,6 +327,64 @@ class TestDefaultApiPluginMetrics(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(output.response_messages, events)
         self.assertAlmostEqual(output.first_chunk_latency, 0.2)
         self.assertAlmostEqual(output.query_latency, 0.5)
+        self.assertEqual(output.decode_errors, 0)
+        self.assertEqual(output.sse_parse_errors, 0)
+
+    async def test_corrupt_utf8_and_malformed_sse_json_are_tracked(self) -> None:
+        raw_stream = (
+            b'data: {"object":"chat.completion.chunk","choices":[{"delta":{"content":"a\xffb"}}]}\n\n'
+            b'data: {not valid json\n\n'
+            b'data: [DONE]\n\n'
+        )
+
+        async def iter_chunks() -> AsyncIterator[bytes]:
+            yield raw_stream
+
+        response = MagicMock()
+        response.status = 200
+        response.headers = {'Content-Type': 'text/event-stream'}
+        response.content.iter_any.return_value = iter_chunks()
+        response.__aenter__.return_value = response
+        client_session = MagicMock()
+        client_session.post.return_value = response
+
+        plugin = OpenaiPlugin(Arguments(model='test-model'))
+        output = await plugin.process_request(client_session, 'http://localhost/v1/chat/completions', {}, {})
+
+        self.assertTrue(output.success)
+        self.assertEqual(output.generated_text, 'a\ufffdb')
+        self.assertGreaterEqual(output.decode_errors, 1)
+        self.assertEqual(output.sse_parse_errors, 1)
+
+    async def test_failed_http_and_exception_record_wait_latency(self) -> None:
+        async def fail_json():
+            return {'error': 'overloaded'}
+
+        response = MagicMock()
+        response.status = 503
+        response.headers = {'Content-Type': 'application/json'}
+        response.json.side_effect = fail_json
+        response.__aenter__.return_value = response
+        client_session = MagicMock()
+        client_session.post.return_value = response
+
+        plugin = OpenaiPlugin(Arguments(model='test-model'))
+        with patch('evalscope.perf.plugin.api.default_api.time.perf_counter', side_effect=[10.0, 17.0]):
+            out_http = await plugin.process_request(client_session, 'http://localhost/v1/chat/completions', {}, {})
+
+        self.assertFalse(out_http.success)
+        self.assertEqual(out_http.status_code, 503)
+        self.assertAlmostEqual(out_http.completed_time, 17.0)
+        self.assertAlmostEqual(out_http.query_latency, 7.0)
+
+        client_session.post.side_effect = TimeoutError('read timed out')
+        with patch('evalscope.perf.plugin.api.default_api.time.perf_counter', side_effect=[20.0, 27.5]):
+            out_exc = await plugin.process_request(client_session, 'http://localhost/v1/chat/completions', {}, {})
+
+        self.assertFalse(out_exc.success)
+        self.assertAlmostEqual(out_exc.completed_time, 27.5)
+        self.assertAlmostEqual(out_exc.query_latency, 7.5)
+        self.assertIn('TimeoutError', out_exc.error or '')
 
 
 class TestOpenAIResponsesPluginStreaming(unittest.IsolatedAsyncioTestCase):

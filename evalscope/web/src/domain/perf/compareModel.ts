@@ -321,7 +321,7 @@ export function buildCrossRunSummaryTable(
         baselineText: fmtUnitless(bVal),
         candidateText: fmtUnitless(cVal),
         pctDeltaText: formatPercentChange(bVal, cVal),
-        verdict: computeVerdict(bVal, cVal, direction),
+        verdict: computeVerdict(bVal, cVal, direction, col.key === 'success_rate' ? 0 : DEFAULT_NEUTRAL_REL_THRESHOLD),
       }
     }
     return {
@@ -382,15 +382,19 @@ export interface MatchedTracesResult {
 }
 
 function buildTraceInlineScoreMaps(report?: PerfInlineAccuracyResponse | null): {
+  semanticByTraceId: Map<string, number>
   semanticExact: Map<string, number>
   semanticFallback: Map<string, number>
+  rawByTraceId: Map<string, number>
   rawExact: Map<string, number>
   rawFallback: Map<string, number>
 } {
   const perTurn = report?.per_turn ?? []
   const empty = () => ({
+    semanticByTraceId: new Map<string, number>(),
     semanticExact: new Map<string, number>(),
     semanticFallback: new Map<string, number>(),
+    rawByTraceId: new Map<string, number>(),
     rawExact: new Map<string, number>(),
     rawFallback: new Map<string, number>(),
   })
@@ -412,26 +416,32 @@ function buildTraceInlineScoreMaps(report?: PerfInlineAccuracyResponse | null): 
     return out
   }
 
+  const semTraceAcc = acc()
   const semExactAcc = acc()
   const semConvAcc = acc()
+  const rawTraceAcc = acc()
   const rawExactAcc = acc()
   const rawConvAcc = acc()
 
   for (const turn of perTurn) {
     const key = traceIdentityKey(turn.conversation_id, turn.repeat)
     if (typeof turn.semantic_score === 'number' && Number.isFinite(turn.semantic_score)) {
+      if (turn.trace_id) add(semTraceAcc, turn.trace_id, turn.semantic_score)
       add(semExactAcc, key, turn.semantic_score)
       add(semConvAcc, turn.conversation_id, turn.semantic_score)
     }
     if (typeof turn.score === 'number' && Number.isFinite(turn.score)) {
+      if (turn.trace_id) add(rawTraceAcc, turn.trace_id, turn.score)
       add(rawExactAcc, key, turn.score)
       add(rawConvAcc, turn.conversation_id, turn.score)
     }
   }
 
   return {
+    semanticByTraceId: finalize(semTraceAcc),
     semanticExact: finalize(semExactAcc),
     semanticFallback: finalize(semConvAcc),
+    rawByTraceId: finalize(rawTraceAcc),
     rawExact: finalize(rawExactAcc),
     rawFallback: finalize(rawConvAcc),
   }
@@ -507,10 +517,26 @@ export function matchTraces(
     const cTrace = cByKey.get(key)
     if (!cTrace) continue
 
-    const bSemVal = bInlineMaps.semanticExact.get(key) ?? bInlineMaps.semanticFallback.get(id.conversationId) ?? null
-    const cSemVal = cInlineMaps.semanticExact.get(key) ?? cInlineMaps.semanticFallback.get(id.conversationId) ?? null
-    const bRawVal = bInlineMaps.rawExact.get(key) ?? bInlineMaps.rawFallback.get(id.conversationId) ?? null
-    const cRawVal = cInlineMaps.rawExact.get(key) ?? cInlineMaps.rawFallback.get(id.conversationId) ?? null
+    const bSemVal =
+      bInlineMaps.semanticByTraceId.get(bTrace.trace_id) ??
+      bInlineMaps.semanticExact.get(key) ??
+      bInlineMaps.semanticFallback.get(id.conversationId) ??
+      null
+    const cSemVal =
+      cInlineMaps.semanticByTraceId.get(cTrace.trace_id) ??
+      cInlineMaps.semanticExact.get(key) ??
+      cInlineMaps.semanticFallback.get(id.conversationId) ??
+      null
+    const bRawVal =
+      bInlineMaps.rawByTraceId.get(bTrace.trace_id) ??
+      bInlineMaps.rawExact.get(key) ??
+      bInlineMaps.rawFallback.get(id.conversationId) ??
+      null
+    const cRawVal =
+      cInlineMaps.rawByTraceId.get(cTrace.trace_id) ??
+      cInlineMaps.rawExact.get(key) ??
+      cInlineMaps.rawFallback.get(id.conversationId) ??
+      null
 
     const cacheHit = makeTraceMetricDelta(bTrace.cache_hit_rate, cTrace.cache_hit_rate, 1, 'higher_is_better', '%')
     const semanticScore = makeTraceMetricDelta(bSemVal, cSemVal, 1, 'higher_is_better', '%')
@@ -565,14 +591,21 @@ function normalizeDirection(semantics?: MetricSemantics | null): DeltaDirection 
   return 'none'
 }
 
+/** Relative delta below this fraction (1%) is treated as noise ('neutral') unless overridden. */
+export const DEFAULT_NEUTRAL_REL_THRESHOLD = 0.01
+
 export function computeVerdict(
   baseline: number | null,
   candidate: number | null,
   direction: DeltaDirection,
+  neutralRelThreshold = DEFAULT_NEUTRAL_REL_THRESHOLD,
 ): DeltaVerdict {
   if (baseline === null || candidate === null) return 'incomputable'
   const diff = candidate - baseline
   if (direction === 'none' || Math.abs(diff) < 1e-12) return 'neutral'
+  if (neutralRelThreshold > 0 && Math.abs(baseline) >= 1e-12) {
+    if (Math.abs(diff) / Math.abs(baseline) < neutralRelThreshold) return 'neutral'
+  }
   if (direction === 'higher_is_better') return diff > 0 ? 'improvement' : 'regression'
   return diff < 0 ? 'improvement' : 'regression'
 }
@@ -667,7 +700,7 @@ export function buildSummaryDeltas(
       absDeltaText: formatAbsDeltaWithSemantics(bVal, cVal, col.semantics),
       pctDeltaText: formatPercentChange(bVal, cVal),
       direction,
-      verdict: computeVerdict(bVal, cVal, direction),
+      verdict: computeVerdict(bVal, cVal, direction, col.key === 'success_rate' ? 0 : DEFAULT_NEUTRAL_REL_THRESHOLD),
       sampleCounts: { baseline: bCount, candidate: cCount },
       deEmphasized: isPercentileDeEmphasized(tier, `${col.key} ${col.label}`),
     })

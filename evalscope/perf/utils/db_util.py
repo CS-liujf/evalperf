@@ -43,6 +43,10 @@ class DatabaseColumns:
     CONVERSATION_ID = 'conversation_id'
     TURN_INDEX = 'turn_index'
     WORKER_ID = 'worker_id'
+    ERROR = 'error'
+    STATUS_CODE = 'status_code'
+    DECODE_ERRORS = 'decode_errors'
+    SSE_PARSE_ERRORS = 'sse_parse_errors'
 
 
 def load_prompt(prompt_path_or_text):
@@ -86,7 +90,11 @@ def create_result_table(cursor: sqlite3.Cursor, *, table: Literal['result', 'tra
                       {DatabaseColumns.TRACE_ID} TEXT,
                       {DatabaseColumns.CONVERSATION_ID} TEXT,
                       {DatabaseColumns.TURN_INDEX} INTEGER,
-                      {DatabaseColumns.WORKER_ID} INTEGER
+                      {DatabaseColumns.WORKER_ID} INTEGER,
+                      {DatabaseColumns.ERROR} TEXT,
+                      {DatabaseColumns.STATUS_CODE} INTEGER,
+                      {DatabaseColumns.DECODE_ERRORS} INTEGER,
+                      {DatabaseColumns.SSE_PARSE_ERRORS} INTEGER
                    )"""
     )
     # `CREATE TABLE IF NOT EXISTS` leaves an existing table untouched, so a database
@@ -100,6 +108,10 @@ def create_result_table(cursor: sqlite3.Cursor, *, table: Literal['result', 'tra
         (DatabaseColumns.CONVERSATION_ID, 'TEXT'),
         (DatabaseColumns.TURN_INDEX, 'INTEGER'),
         (DatabaseColumns.WORKER_ID, 'INTEGER'),
+        (DatabaseColumns.ERROR, 'TEXT'),
+        (DatabaseColumns.STATUS_CODE, 'INTEGER'),
+        (DatabaseColumns.DECODE_ERRORS, 'INTEGER'),
+        (DatabaseColumns.SSE_PARSE_ERRORS, 'INTEGER'),
     ):
         if col_name not in existing:
             cursor.execute(f'ALTER TABLE {table} ADD COLUMN {col_name} {col_type}')
@@ -115,6 +127,9 @@ def insert_benchmark_data(
     response_messages = encode_data(benchmark_data.response_messages)
 
     turn_index = benchmark_data.input_num_turns if benchmark_data.input_num_turns > 0 else None
+    effective_latency = benchmark_data.query_latency
+    if effective_latency <= 0 and benchmark_data.completed_time > benchmark_data.start_time > 0:
+        effective_latency = benchmark_data.completed_time - benchmark_data.start_time
     # Columns common to both success and failure cases
     common_columns = (
         request,
@@ -129,11 +144,15 @@ def insert_benchmark_data(
         benchmark_data.conversation_id,
         turn_index,
         benchmark_data.worker_id,
+        benchmark_data.error,
+        benchmark_data.status_code,
+        int(benchmark_data.decode_errors or 0),
+        int(benchmark_data.sse_parse_errors or 0),
     )
 
     if benchmark_data.success:
         additional_columns = (
-            benchmark_data.query_latency,
+            effective_latency,
             benchmark_data.first_chunk_latency,
             benchmark_data.prompt_tokens,
             benchmark_data.completion_tokens,
@@ -149,21 +168,27 @@ def insert_benchmark_data(
                       {DatabaseColumns.REQUEST_ID}, {DatabaseColumns.IS_STREAM},
                       {DatabaseColumns.TRACE_ID}, {DatabaseColumns.CONVERSATION_ID},
                       {DatabaseColumns.TURN_INDEX}, {DatabaseColumns.WORKER_ID},
+                      {DatabaseColumns.ERROR}, {DatabaseColumns.STATUS_CODE},
+                      {DatabaseColumns.DECODE_ERRORS}, {DatabaseColumns.SSE_PARSE_ERRORS},
                       {DatabaseColumns.LATENCY}, {DatabaseColumns.FIRST_CHUNK_LATENCY}, {DatabaseColumns.PROMPT_TOKENS},
                       {DatabaseColumns.COMPLETION_TOKENS}, {DatabaseColumns.MAX_GPU_MEMORY_COST},
                       {DatabaseColumns.TIME_PER_OUTPUT_TOKEN}, {DatabaseColumns.CACHED_TOKENS},
                       {DatabaseColumns.FIRST_OUTPUT_TYPE}
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
         cursor.execute(query, common_columns + additional_columns)
     else:
+        failed_latency = effective_latency if effective_latency > 0 else None
         query = f"""INSERT INTO {table}(
                       {DatabaseColumns.REQUEST}, {DatabaseColumns.START_TIME}, {DatabaseColumns.INTER_TOKEN_LATENCIES},
                       {DatabaseColumns.SUCCESS}, {DatabaseColumns.RESPONSE_MESSAGES}, {DatabaseColumns.COMPLETED_TIME},
                       {DatabaseColumns.REQUEST_ID}, {DatabaseColumns.IS_STREAM},
                       {DatabaseColumns.TRACE_ID}, {DatabaseColumns.CONVERSATION_ID},
-                      {DatabaseColumns.TURN_INDEX}, {DatabaseColumns.WORKER_ID}
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
-        cursor.execute(query, common_columns)
+                      {DatabaseColumns.TURN_INDEX}, {DatabaseColumns.WORKER_ID},
+                      {DatabaseColumns.ERROR}, {DatabaseColumns.STATUS_CODE},
+                      {DatabaseColumns.DECODE_ERRORS}, {DatabaseColumns.SSE_PARSE_ERRORS},
+                      {DatabaseColumns.LATENCY}
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+        cursor.execute(query, common_columns + (failed_latency,))
 
 
 def get_output_path(args: Arguments) -> str:
