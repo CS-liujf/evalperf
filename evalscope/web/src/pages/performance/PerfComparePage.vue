@@ -57,6 +57,7 @@ import {
   reportSubtitle,
 } from '../../domain/perf/compareModel'
 import { dark, rootPath } from '../../state'
+import InputShapeCompareCard from './InputShapeCompareCard.vue'
 import MatchedTracesCompareCard from './MatchedTracesCompareCard.vue'
 
 interface LoadedReport {
@@ -88,6 +89,7 @@ const selectedPairKey = ref('')
 const showDiffOnly = ref(true)
 const deltaExpanded = ref<string[]>(['delta_core', 'delta_inline'])
 const scalingExpanded = ref<string[]>(['charts_sweep_latency', 'charts_sweep_throughput'])
+const inputShapeCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
 const matchedTracesCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
 
 let loadController: AbortController | undefined
@@ -389,6 +391,44 @@ const compareHasCachedTokens = computed(
 
 const compareInputOnly = computed(() => (baselineReport.value ? isInputOnlyDetail(baselineReport.value.detail) : false))
 
+const inputShapeTocChildren = computed<TocSubItem[]>(() => {
+  if (alerts.value?.modeConflict) return []
+  const bReqs = baselineMetricsQuery.data.value?.requests ?? []
+  const cReqs = candidateMetricsQuery.data.value?.requests ?? []
+  const all = [...bReqs, ...cReqs]
+  if (!all.length) return []
+  if (compareInputOnly.value) {
+    return all.some((r) => r.success && r.latency_s != null)
+      ? [
+          {
+            id: 'toc-is-latency',
+            label: 'Latency by Prompt Length',
+            ensureExpanded: () => inputShapeCardRef.value?.expandSection('prompt_latency'),
+          },
+        ]
+      : []
+  }
+  const items: TocSubItem[] = []
+  if (all.some((r) => r.success && r.tpot_ms != null)) {
+    items.push({
+      id: 'toc-is-tpot',
+      label: 'TPOT by Context Length',
+      ensureExpanded: () => inputShapeCardRef.value?.expandSection('context_tpot'),
+    })
+  }
+  if (all.some((r) => r.success && r.ttft_ms != null)) {
+    const useUncached = compareHasCachedTokens.value || all.some((r) => r.cached_tokens != null)
+    items.push({
+      id: 'toc-is-ttft',
+      label: useUncached ? 'TTFT by Uncached Prompt' : 'TTFT by Prompt Length',
+      ensureExpanded: () => inputShapeCardRef.value?.expandSection('uncached_ttft'),
+    })
+  }
+  return items
+})
+
+const hasInputShapeScaling = computed(() => inputShapeTocChildren.value.length > 0)
+
 const configDiffRows = computed<ConfigDiffRow[]>(() => {
   if (!baselineReport.value || !candidateReport.value) return []
   return buildConfigDiff(baselineReport.value.detail, candidateReport.value.detail)
@@ -681,6 +721,14 @@ const tocSections = computed<TocSection[]>(() => {
       sections.push({
         id: 'toc-compare-percentiles',
         label: 'Percentile Distributions',
+      })
+    }
+
+    if (hasInputShapeScaling.value) {
+      sections.push({
+        id: 'toc-compare-input-shape',
+        label: 'Input-Shape Scaling',
+        children: inputShapeTocChildren.value,
       })
     }
 
@@ -1067,6 +1115,16 @@ onBeforeUnmount(() => {
             </div>
           </n-card>
 
+          <input-shape-compare-card
+            v-if="activePair && hasInputShapeScaling"
+            ref="inputShapeCardRef"
+            :baseline-requests="baselineMetricsQuery.data.value?.requests ?? []"
+            :candidate-requests="candidateMetricsQuery.data.value?.requests ?? []"
+            :input-only="compareInputOnly"
+            :has-cached-tokens="compareHasCachedTokens"
+            :uid-prefix="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}`"
+          />
+
           <matched-traces-compare-card
             v-if="activePair && hasMatchedTraces"
             ref="matchedTracesCardRef"
@@ -1167,6 +1225,16 @@ onBeforeUnmount(() => {
             />
           </div>
         </n-card>
+
+        <input-shape-compare-card
+          v-if="activePair && hasInputShapeScaling"
+          ref="inputShapeCardRef"
+          :baseline-requests="baselineMetricsQuery.data.value?.requests ?? []"
+          :candidate-requests="candidateMetricsQuery.data.value?.requests ?? []"
+          :input-only="compareInputOnly"
+          :has-cached-tokens="compareHasCachedTokens"
+          :uid-prefix="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}`"
+        />
 
         <matched-traces-compare-card
           v-if="activePair && hasMatchedTraces"
