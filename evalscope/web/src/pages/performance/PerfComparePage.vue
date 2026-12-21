@@ -702,7 +702,7 @@ const tocSections = computed<TocSection[]>(() => {
           },
           {
             id: 'toc-mt-turns',
-            label: 'Turn Profile',
+            label: 'Turn Line Chart',
             ensureExpanded: () => matchedTracesCardRef.value?.expandSection('turn_profile'),
           },
         ],

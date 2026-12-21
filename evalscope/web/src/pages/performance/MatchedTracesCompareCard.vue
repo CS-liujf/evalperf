@@ -183,8 +183,6 @@ const turnCharts = computed(() =>
     selectedTraceKey.value,
     props.baselineRequests,
     props.candidateRequests,
-    props.baselineInline,
-    props.candidateInline,
     {
       inputOnly: props.inputOnly,
       hasCachedTokens: props.hasCachedTokens,
@@ -239,7 +237,7 @@ const unmatchedTotal = computed(() => props.matched.unmatchedBaseline + props.ma
     <n-collapse v-model:expanded-names="expanded">
       <n-collapse-item id="toc-mt-table" name="per_trace_delta" title="Per-Trace Delta" class="toc-anchor">
         <p class="muted mt-hint">
-          Baseline → Candidate per matched trace (sortable by Δ%). Click any row to filter Trace × Turn Matrix &amp; Turn Profile below; click again to show all.
+          Baseline → Candidate per matched trace (sortable by Δ%). Click any row to filter Trace × Turn Matrix &amp; Turn Line Chart below; click again to show all.
         </p>
         <n-data-table
           size="small"
@@ -277,7 +275,7 @@ const unmatchedTotal = computed(() => props.matched.unmatchedBaseline + props.ma
         v-if="turnCharts.length"
         id="toc-mt-turns"
         name="turn_profile"
-        :title="selectedTrace ? `Turn Profile · ${selectedTrace.displayName}` : 'Turn Profile'"
+        :title="selectedTrace ? `Turn Line Chart · ${selectedTrace.displayName}` : 'Turn Line Chart'"
         class="toc-anchor"
       >
         <n-flex v-if="selectedTrace" align="center" :size="8" class="mt-active-bar">
@@ -291,7 +289,6 @@ const unmatchedTotal = computed(() => props.matched.unmatchedBaseline + props.ma
           <chart-card
             v-for="chart in turnCharts"
             :key="`${selectedTraceKey ?? 'all'}-${chart.id}`"
-            :class="{ 'wide-chart': chart.wide }"
             :title="chart.title"
             :spec="chart.spec"
             :uid="`${uidPrefix}-${selectedTraceKey ?? 'all'}-${chart.id}`"
@@ -351,13 +348,9 @@ const unmatchedTotal = computed(() => props.matched.unmatchedBaseline + props.ma
 
 .charts-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 18px;
   align-items: start;
-}
-
-.charts-grid > .wide-chart {
-  grid-column: 1 / -1;
 }
 
 :deep(.mt-trace-label) {
@@ -437,11 +430,5 @@ const unmatchedTotal = computed(() => props.matched.unmatchedBaseline + props.ma
 
 :deep(.selected-trace-row td) {
   background: rgba(14, 165, 233, 0.09) !important;
-}
-
-@media (max-width: 1000px) {
-  .charts-grid {
-    grid-template-columns: 1fr;
-  }
 }
 </style>
