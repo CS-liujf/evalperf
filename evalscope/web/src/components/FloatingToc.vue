@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { ArrowUpOutline, CloseOutline, ListOutline } from '@vicons/ionicons-v5'
-import { NIcon } from 'naive-ui'
+import { NButton, NCard, NIcon, NTag, useThemeVars } from 'naive-ui'
 import { type CSSProperties, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { dark } from '../state'
 
@@ -33,7 +33,9 @@ const TOP_SAFE = 76 // 64px fixed header + 12px breathing room
 const DRAG_THRESHOLD = 5
 
 const open = ref(false)
+const panelRef = ref<HTMLElement | null>(null)
 const activeId = ref<string>('')
+const themeVars = useThemeVars()
 const pos = ref<{ x: number; y: number }>({ x: 0, y: 0 })
 const panelPos = ref<{ x: number; y: number }>({ x: 0, y: 0 })
 const panelOpenUp = ref(false)
@@ -135,9 +137,26 @@ const panelStyle = computed<CSSProperties>(() => {
   }
 })
 
-const fabStyle = computed<Record<string, string>>(() => ({
+const fabStyle = computed<CSSProperties>(() => ({
   left: `${pos.value.x}px`,
   top: `${pos.value.y}px`,
+}))
+
+const fabThemeOverrides = computed(() => ({
+  color: themeVars.value.cardColor,
+  colorHover: themeVars.value.popoverColor,
+  colorPressed: themeVars.value.cardColor,
+  colorFocus: themeVars.value.cardColor,
+}))
+
+const tocThemeStyle = computed<CSSProperties>(() => ({
+  '--toc-hover': themeVars.value.hoverColor,
+  '--toc-accent': themeVars.value.infoColor,
+  '--toc-accent-bg': dark.value ? 'rgba(112, 192, 232, 0.16)' : 'rgba(32, 128, 240, 0.12)',
+  '--toc-text': themeVars.value.textColor2,
+  '--toc-muted': themeVars.value.textColor3,
+  '--toc-guide': themeVars.value.dividerColor,
+  '--toc-shadow': dark.value ? '0 12px 32px rgba(0, 0, 0, 0.45)' : '0 10px 30px rgba(15, 23, 42, 0.16)',
 }))
 
 function startDrag(event: PointerEvent, mode: 'fab' | 'panel'): void {
@@ -205,6 +224,13 @@ function handleKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && open.value) {
     open.value = false
   }
+}
+
+function handleOutsidePointerDown(event: PointerEvent): void {
+  if (!open.value || dragging.value) return
+  const target = event.target as Node | null
+  if (target && panelRef.value?.contains(target)) return
+  open.value = false
 }
 
 const allIds = computed<string[]>(() => {
@@ -279,6 +305,7 @@ onMounted(() => {
   ;(scrollEl ?? window).addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('resize', handleResize)
   window.addEventListener('keydown', handleKeydown)
+  document.addEventListener('pointerdown', handleOutsidePointerDown, true)
   void nextTick().then(updateActiveSection)
 })
 
@@ -287,154 +314,140 @@ onBeforeUnmount(() => {
   ;(scrollEl ?? window).removeEventListener('scroll', onScroll)
   window.removeEventListener('resize', handleResize)
   window.removeEventListener('keydown', handleKeydown)
+  document.removeEventListener('pointerdown', handleOutsidePointerDown, true)
 })
 </script>
 
 <template>
   <teleport to="body">
-    <div v-if="positioned && sections.length" class="floating-toc-root" :class="{ dark }">
-      <button
+    <div v-if="positioned && sections.length" class="floating-toc-root" :class="{ dark }" :style="tocThemeStyle">
+      <n-button
         v-if="!open"
-        type="button"
+        circle
         class="toc-fab"
         :class="{ 'is-dragging': dragging }"
         :style="fabStyle"
+        :theme-overrides="fabThemeOverrides"
         title="Contents (drag to move, click to open)"
         aria-label="Open page contents"
         @pointerdown="startDrag($event, 'fab')"
       >
-        <n-icon :size="22" :component="ListOutline" />
-      </button>
+        <template #icon>
+          <n-icon :size="22" :component="ListOutline" />
+        </template>
+      </n-button>
 
-      <aside
+      <div
         v-else
-        class="toc-panel"
+        ref="panelRef"
+        class="toc-panel-wrap"
         :class="{ 'is-dragging': dragging }"
         :style="panelStyle"
-        aria-label="Page contents"
       >
-        <div
-          class="toc-header"
-          title="Drag to reposition"
-          @pointerdown="startDrag($event, 'panel')"
+        <n-card
+          size="small"
+          :bordered="true"
+          :segmented="{ content: true }"
+          class="toc-card"
+          aria-label="Page contents"
         >
-          <span class="toc-title">
-            <n-icon :size="15" :component="ListOutline" />
-            <span>Contents</span>
-          </span>
-          <div class="toc-header-actions" @pointerdown.stop>
-            <button
-              type="button"
-              class="toc-icon-btn"
-              title="Back to top"
-              aria-label="Back to top"
-              @click="scrollToTop"
+          <template #header>
+            <div
+              class="toc-header-drag"
+              title="Drag to reposition"
+              @pointerdown="startDrag($event, 'panel')"
             >
-              <n-icon :size="15" :component="ArrowUpOutline" />
-            </button>
-            <button
-              type="button"
-              class="toc-icon-btn"
-              title="Collapse (Esc)"
-              aria-label="Collapse contents"
-              @click="open = false"
-            >
-              <n-icon :size="16" :component="CloseOutline" />
-            </button>
-          </div>
-        </div>
-
-        <nav class="toc-body">
-          <div v-for="section in sections" :key="section.id" class="toc-group">
-            <button
-              type="button"
-              class="toc-item toc-section"
-              :class="{ 'is-active': activeId === section.id }"
-              @click="scrollToId(section.id)"
-            >
-              <span class="toc-label">{{ section.label }}</span>
-              <span v-if="section.badge" class="toc-badge">{{ section.badge }}</span>
-            </button>
-            <div v-if="section.children?.length" class="toc-children">
-              <button
-                v-for="child in section.children"
-                :key="child.id"
-                type="button"
-                class="toc-item toc-child"
-                :class="{ 'is-active': activeId === child.id }"
-                @click="scrollToId(child.id, child.ensureExpanded)"
-              >
-                <span class="toc-label">{{ child.label }}</span>
-              </button>
+              <n-icon :size="15" :component="ListOutline" />
+              <span>Contents</span>
             </div>
-          </div>
-        </nav>
-      </aside>
+          </template>
+          <template #header-extra>
+            <div class="toc-header-actions" @pointerdown.stop>
+              <n-button
+                quaternary
+                circle
+                size="tiny"
+                title="Back to top"
+                aria-label="Back to top"
+                @click="scrollToTop"
+              >
+                <template #icon>
+                  <n-icon :size="15" :component="ArrowUpOutline" />
+                </template>
+              </n-button>
+              <n-button
+                quaternary
+                circle
+                size="tiny"
+                title="Collapse (Esc)"
+                aria-label="Collapse contents"
+                @click="open = false"
+              >
+                <template #icon>
+                  <n-icon :size="16" :component="CloseOutline" />
+                </template>
+              </n-button>
+            </div>
+          </template>
+
+          <nav class="toc-body">
+            <div v-for="section in sections" :key="section.id" class="toc-group">
+              <button
+                type="button"
+                class="toc-item toc-section"
+                :class="{ 'is-active': activeId === section.id }"
+                @click="scrollToId(section.id)"
+              >
+                <span class="toc-label">{{ section.label }}</span>
+                <n-tag
+                  v-if="section.badge"
+                  size="tiny"
+                  round
+                  :bordered="false"
+                  :type="activeId === section.id ? 'info' : 'default'"
+                  class="toc-badge"
+                >
+                  {{ section.badge }}
+                </n-tag>
+              </button>
+              <div v-if="section.children?.length" class="toc-children">
+                <button
+                  v-for="child in section.children"
+                  :key="child.id"
+                  type="button"
+                  class="toc-item toc-child"
+                  :class="{ 'is-active': activeId === child.id }"
+                  @click="scrollToId(child.id, child.ensureExpanded)"
+                >
+                  <span class="toc-label">{{ child.label }}</span>
+                </button>
+              </div>
+            </div>
+          </nav>
+        </n-card>
+      </div>
     </div>
   </teleport>
 </template>
 
 <style scoped>
-.floating-toc-root {
-  --toc-bg: rgba(255, 255, 255, 0.94);
-  --toc-border: rgba(15, 23, 42, 0.12);
-  --toc-text: #202124;
-  --toc-muted: #686e79;
-  --toc-hover: rgba(14, 165, 233, 0.08);
-  --toc-accent: #0284c7;
-  --toc-accent-bg: rgba(14, 165, 233, 0.13);
-  --toc-shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
-  --toc-fab-bg: #ffffff;
-  --toc-fab-hover: #f8fafc;
-  --toc-fab-color: #334155;
-  --toc-fab-border: rgba(15, 23, 42, 0.1);
-  --toc-fab-shadow: 0 4px 16px rgba(15, 23, 42, 0.12), 0 1px 4px rgba(15, 23, 42, 0.08);
-  --toc-fab-hover-shadow: 0 6px 22px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.1);
-  --toc-guide: rgba(15, 23, 42, 0.12);
-  --toc-badge-bg: rgba(15, 23, 42, 0.06);
-}
-
-.floating-toc-root.dark {
-  --toc-bg: rgba(28, 28, 34, 0.94);
-  --toc-border: rgba(255, 255, 255, 0.12);
-  --toc-text: #eeeeef;
-  --toc-muted: #a5a7af;
-  --toc-hover: rgba(56, 189, 248, 0.1);
-  --toc-accent: #38bdf8;
-  --toc-accent-bg: rgba(56, 189, 248, 0.16);
-  --toc-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-  --toc-fab-bg: #26262c;
-  --toc-fab-hover: #303038;
-  --toc-fab-color: #e2e8f0;
-  --toc-fab-border: rgba(255, 255, 255, 0.14);
-  --toc-fab-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.3);
-  --toc-fab-hover-shadow: 0 8px 26px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
-  --toc-guide: rgba(255, 255, 255, 0.12);
-  --toc-badge-bg: rgba(255, 255, 255, 0.09);
-}
-
 .toc-fab {
   position: fixed;
   z-index: 1200;
   width: 48px;
   height: 48px;
-  border-radius: 50%;
-  border: 1px solid var(--toc-fab-border);
-  background: var(--toc-fab-bg);
-  color: var(--toc-fab-color);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   cursor: grab;
   user-select: none;
   touch-action: none;
-  box-shadow: var(--toc-fab-shadow);
-  transition: transform 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.14), 0 1px 4px rgba(15, 23, 42, 0.08);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.floating-toc-root.dark .toc-fab {
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.3);
 }
 
 .toc-fab:hover {
-  background: var(--toc-fab-hover);
-  box-shadow: var(--toc-fab-hover-shadow);
   transform: scale(1.06);
 }
 
@@ -444,48 +457,83 @@ onBeforeUnmount(() => {
   transition: none;
 }
 
-.toc-panel {
+.toc-panel-wrap {
   position: fixed;
   z-index: 1200;
   display: flex;
   flex-direction: column;
-  background: var(--toc-bg);
-  color: var(--toc-text);
-  border: 1px solid var(--toc-border);
-  border-radius: 12px;
+}
+
+.toc-panel-wrap.is-dragging {
+  user-select: none;
+}
+
+.toc-card {
+  width: 100%;
+  max-height: inherit;
   box-shadow: var(--toc-shadow);
-  backdrop-filter: blur(12px);
   overflow: hidden;
-  font-family: v-sans, Inter, -apple-system, 'Segoe UI', sans-serif;
 }
 
-.toc-panel.is-dragging {
-  user-select: none;
-}
-
-.toc-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 10px 10px 14px;
-  border-bottom: 1px solid var(--toc-border);
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
+.toc-card :deep(.n-card-header) {
+  padding: 8px 10px 8px 12px;
   flex-shrink: 0;
 }
 
-.toc-panel.is-dragging .toc-header {
-  cursor: grabbing;
+.toc-card :deep(.n-card-header__main) {
+  min-width: 0;
 }
 
-.toc-title {
-  display: inline-flex;
+.toc-card :deep(.n-card__content) {
+  padding: 6px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: var(--n-scrollbar-size);
+  scrollbar-color: var(--n-scrollbar-color) transparent;
+}
+
+.toc-card :deep(.n-card__content::-webkit-scrollbar) {
+  width: var(--n-scrollbar-size);
+  height: var(--n-scrollbar-size-y);
+}
+
+.toc-card :deep(.n-card__content::-webkit-scrollbar-track),
+.toc-card :deep(.n-card__content::-webkit-scrollbar-corner) {
+  background: transparent;
+}
+
+.toc-card :deep(.n-card__content::-webkit-scrollbar-thumb) {
+  background-color: var(--n-scrollbar-color);
+  border-radius: var(--n-scrollbar-radius);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.toc-card :deep(.n-card__content::-webkit-scrollbar-thumb:hover) {
+  background-color: var(--n-scrollbar-color-hover);
+}
+
+.toc-card :deep(.n-card__content::-webkit-scrollbar-button),
+.toc-card :deep(.n-card__content::-webkit-scrollbar-button:single-button) {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.toc-header-drag {
+  display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
   font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.1px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.toc-panel-wrap.is-dragging .toc-header-drag {
+  cursor: grabbing;
 }
 
 .toc-header-actions {
@@ -494,62 +542,10 @@ onBeforeUnmount(() => {
   gap: 2px;
 }
 
-.toc-icon-btn {
-  width: 26px;
-  height: 26px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--toc-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-.toc-icon-btn:hover {
-  background: var(--toc-hover);
-  color: var(--toc-text);
-}
-
 .toc-body {
-  padding: 8px;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  scrollbar-width: var(--n-scrollbar-size);
-  scrollbar-color: var(--n-scrollbar-color) transparent;
-}
-
-.toc-body::-webkit-scrollbar {
-  width: var(--n-scrollbar-size);
-  height: var(--n-scrollbar-size-y);
-}
-
-.toc-body::-webkit-scrollbar-track,
-.toc-body::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-.toc-body::-webkit-scrollbar-thumb {
-  background-color: var(--n-scrollbar-color);
-  border-radius: var(--n-scrollbar-radius);
-  border: 2px solid transparent;
-  background-clip: padding-box;
-  transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.toc-body::-webkit-scrollbar-thumb:hover {
-  background-color: var(--n-scrollbar-color-hover);
-}
-
-.toc-body::-webkit-scrollbar-button,
-.toc-body::-webkit-scrollbar-button:single-button {
-  display: none;
-  width: 0;
-  height: 0;
 }
 
 .toc-group {
@@ -561,7 +557,7 @@ onBeforeUnmount(() => {
 .toc-item {
   width: 100%;
   border: none;
-  border-radius: 7px;
+  border-radius: 3px;
   background: transparent;
   color: var(--toc-text);
   text-align: left;
@@ -614,15 +610,5 @@ onBeforeUnmount(() => {
 
 .toc-badge {
   flex-shrink: 0;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--toc-muted);
-  background: var(--toc-badge-bg);
-  padding: 1px 6px;
-  border-radius: 999px;
-}
-
-.toc-item.is-active .toc-badge {
-  color: var(--toc-accent);
 }
 </style>
