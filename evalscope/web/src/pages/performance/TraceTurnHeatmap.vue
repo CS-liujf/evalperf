@@ -355,12 +355,23 @@ const echartsOption = computed(() => {
       right: needYZoom.value ? 30 : 8,
       top: 0,
       feature: {
-        saveAsImage: { title: 'Save image' },
+        saveAsImage: {
+          title: 'Save as PNG',
+          backgroundColor: isDark ? '#100c2a' : '#ffffff',
+          pixelRatio: 2,
+        },
       },
     },
     tooltip: {
       trigger: 'item',
       confine: true,
+      ...(isDark
+        ? {}
+        : {
+            backgroundColor: '#ffffff',
+            borderColor: '#e5e7eb',
+            textStyle: { color: '#333333' },
+          }),
       formatter: (params: unknown) => {
         const p = params as { data?: { cellKey?: string; summary?: string } }
         const key = p?.data?.cellKey
