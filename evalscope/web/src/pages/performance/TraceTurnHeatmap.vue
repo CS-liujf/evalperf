@@ -1,8 +1,10 @@
 <script lang="ts" setup>
-import { NEmpty, NFlex, NRadioButton, NRadioGroup, NSwitch } from 'naive-ui'
+import { HelpCircleOutline } from '@vicons/ionicons-v5'
+import { NButton, NEmpty, NFlex, NIcon, NModal, NRadioButton, NRadioGroup, NSwitch } from 'naive-ui'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { format } from '../../api/client'
 import type { PerfAiJudgeResponse, PerfInlineAccuracyResponse, PerfRequestMetrics } from '../../api/generated/contracts'
+import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
 import type { MatchedTraceRow } from '../../domain/perf/compareModel'
 import {
   buildTraceTurnHeatmap,
@@ -54,8 +56,49 @@ const heatmap = computed(() =>
 const metric = ref<HeatmapMetricKey>('ttft')
 const anomaliesOnly = ref(false)
 const selectedCellKey = ref<string | null>(null)
+const helpOpen = ref(false)
+const helpEl = ref<HTMLElement>()
 const chartEl = ref<HTMLElement>()
 const detailHostEl = ref<HTMLElement>()
+
+const HEATMAP_HELP_MD = `### 指标视图（Candidate 相对 Baseline）
+
+- **\`ΔTTFT\`**：单轮首 Token 延迟（Time To First Token）相对变化百分比 \`(Candidate - Baseline) / Baseline\`。绿色（\`< -5%\`）表示更快，红色（\`> +5%\`）表示变慢，灰色（\`±5%\`）为中性波动。
+- **\`ΔTPOT\`**：单轮平均每输出 Token 耗时（Time Per Output Token）相对变化百分比。仅对输出超过 1 token 的轮次有效，单 token 响应记为 \`N/A\`。
+- **\`ΔLatency\`**：单轮端到端总延迟相对变化百分比。
+- **\`ΔCache Hit\`**：单轮 KV Prefix Cache 命中率差值（单位：百分点 \`pp\`，即 \`Candidate% - Baseline%\`）。绿色（\`> +2pp\`）表示缓存复用提升，红色（\`< -2pp\`）表示命中下滑（常见于缓存驱逐或上下文分叉）。
+- **\`ΔSemantic\` / \`ΔRaw IoU\`**：单轮 Inline Accuracy 得分差值（单位：\`pp\`）。绿色表示得分提高，红色表示准确率退化。
+- **\`ΔAI Judge\`**：单轮 AI 裁判打分（\`0/3 ~ 3/3\` 换算百分比）差值（单位：\`pp\`）；仅当对比报告包含 AI Judge 结果时显示。
+- **\`Errors & Integrity\`**：按单轮请求成败与流式输出完整性着色，不比较性能快慢：
+  - **OK（灰）**：Baseline 与 Candidate 均成功，且无流式完整性错误；
+  - **Candidate Failed（红）**：Baseline 成功，但 Candidate 请求失败（非 200 / 超时 / 异常）或该轮缺失（如 trace 提前中断）；
+  - **Both Failed（橙）**：两侧该轮均失败；
+  - **Integrity Warning（黄）**：请求 HTTP 200 成功，但流式接收阶段检测到非法 UTF-8 解码错误（\`decode_errors > 0\`）或 SSE JSON 解析失败（\`sse_parse_errors > 0\`）；
+  - **Fixed in Candidate（绿）**：Baseline 失败但 Candidate 成功跑通。
+
+### 筛选与异常标记
+
+- **\`Anomalies only\`**：仅保留至少包含一轮异常（失败、完整性告警、打分明显下降、延迟尖刺 \`>= +25%\` 或 Cache Hit 下降 \`>= 15pp\`）的 trace 行。
+- **叠加角标（非状态视图）**：\`◇ Fail\` 表示 Candidate 该轮失败或缺失；\`▲ Integrity / Score drop\` 表示该轮存在流式完整性告警、AI Judge 降级（\`>= 1\` 档）、Inline 得分显著下降（\`>= 15pp\`）或 Baseline 失败。
+- **交互**：点击任意格子或顶部 \`Top anomalies\` 胶囊，可在热力图正下方展开该轮的 Baseline vs Candidate 指标表与模型输出 / 上下文对比。`
+
+function renderHelp(): void {
+  void nextTick()
+    .then(
+      () =>
+        helpEl.value &&
+        renderMarkdown(helpEl.value, HEATMAP_HELP_MD, { cdn: '/vditor', theme: dark.value ? 'dark' : 'light' }),
+    )
+    .catch((e) => console.warn('[vditor] heatmap help modal failed:', e))
+}
+
+watch(helpOpen, (open) => {
+  if (open) renderHelp()
+})
+
+watch(dark, () => {
+  if (helpOpen.value) renderHelp()
+})
 
 watch(
   () => heatmap.value.availableMetrics,
@@ -171,7 +214,7 @@ function buildVisualMapPieces(m: HeatmapMetricKey, isDark: boolean, hasFailSenti
       { value: 3, label: 'Candidate Failed', color: isDark ? '#ef4444' : '#dc2626' },
       { value: 2, label: 'Both Failed', color: isDark ? '#f97316' : '#ea580c' },
       { value: 1, label: 'Integrity Warning', color: isDark ? '#f59e0b' : '#d97706' },
-      { value: 0, label: 'OK', color: isDark ? 'rgba(34, 197, 94, 0.26)' : 'rgba(34, 197, 94, 0.24)' },
+      { value: 0, label: 'OK', color: neutral },
       { value: -1, label: 'Fixed in Candidate', color: isDark ? '#22c55e' : '#16a34a' },
     ]
   }
@@ -561,11 +604,22 @@ onBeforeUnmount(() => {
     <!-- Metric Controls & Anomalies Filter -->
     <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="hm-toolbar">
       <n-flex align="center" :size="12" :wrap="true">
-        <n-radio-group v-model:value="metric" size="small">
-          <n-radio-button v-for="opt in heatmap.availableMetrics" :key="opt.key" :value="opt.key">
-            {{ opt.label }}
-          </n-radio-button>
-        </n-radio-group>
+        <n-flex align="center" :size="4" :wrap="false">
+          <n-radio-group v-model:value="metric" size="small">
+            <n-radio-button v-for="opt in heatmap.availableMetrics" :key="opt.key" :value="opt.key">
+              {{ opt.label }}
+            </n-radio-button>
+          </n-radio-group>
+          <n-button
+            quaternary
+            circle
+            size="small"
+            aria-label="Heatmap options explanation"
+            @click="helpOpen = true"
+          >
+            <template #icon><n-icon :component="HelpCircleOutline" :size="18" /></template>
+          </n-button>
+        </n-flex>
         <n-flex v-if="heatmap.rows.length > 1" align="center" :size="6">
           <n-switch v-model:value="anomaliesOnly" size="small" />
           <span class="muted hm-switch-label">Anomalies only</span>
@@ -577,6 +631,16 @@ onBeforeUnmount(() => {
         <span class="marker-item"><span class="m-triangle" />Integrity / Score drop</span>
       </n-flex>
     </n-flex>
+
+    <n-modal
+      v-model:show="helpOpen"
+      preset="card"
+      title="Trace × Turn Matrix — 视图与选项说明"
+      class="hm-help-modal"
+      :style="{ width: '760px', maxWidth: '92vw' }"
+    >
+      <div class="hm-help-md"><div ref="helpEl" /></div>
+    </n-modal>
 
     <!-- Top Anomalies Quick Triage Strip -->
     <div v-if="heatmap.topAnomalies.length" class="anomaly-strip">
@@ -744,5 +808,23 @@ onBeforeUnmount(() => {
 }
 .hm-empty {
   padding: 24px 0;
+}
+</style>
+
+<style>
+.hm-help-modal .hm-help-md {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+.hm-help-modal .vditor-reset {
+  font-size: 13.5px;
+  line-height: 1.7;
+  padding: 0;
+}
+.hm-help-modal .vditor-reset > :first-child {
+  margin-top: 0;
+}
+.hm-help-modal .vditor-reset > :last-child {
+  margin-bottom: 0;
 }
 </style>
