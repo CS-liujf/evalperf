@@ -1,6 +1,7 @@
 <script lang="ts" setup>
-import { NAlert, NButton, NCard, NFlex, NRadioButton, NRadioGroup, NSkeleton, NTag } from 'naive-ui'
-import { computed, onMounted, ref, watch } from 'vue'
+import type { DataTableColumns } from 'naive-ui'
+import { NAlert, NButton, NCard, NDataTable, NFlex, NRadioButton, NRadioGroup, NSkeleton, NTag } from 'naive-ui'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { api, format } from '../../api/client'
 import type {
   PerfAiJudgeTurn,
@@ -137,11 +138,19 @@ const hasAnyRepro = computed(() => Boolean(bConv.value?.has_kv_repro || cConv.va
 
 interface MetricPairItem {
   key: string
-  label: string
+  title: string
+  minWidth: number
   baseline: string
   candidate: string
   deltaText: string
   tone: 'good' | 'bad' | 'neutral'
+}
+
+interface TurnMetricRow {
+  key: string
+  turnLabel: string
+  reqSub: string
+  items: Record<string, MetricPairItem>
 }
 
 function fmtSigned(val: number, digits: number, suffix: string): string {
@@ -149,19 +158,19 @@ function fmtSigned(val: number, digits: number, suffix: string): string {
   return `${sign}${val.toFixed(digits)}${suffix}`
 }
 
-const metricStrip = computed<MetricPairItem[]>(() => {
+const metricItems = computed<MetricPairItem[]>(() => {
   const b = props.cell.baselineReq
   const c = props.cell.candidateReq
   const out: MetricPairItem[] = []
 
   const pushRatio = (
     key: string,
-    label: string,
+    title: string,
     bVal: number | null | undefined,
     cVal: number | null | undefined,
     digits: number,
-    unit: string,
     higherIsBetter: boolean,
+    minWidth = 136,
   ) => {
     const bv = typeof bVal === 'number' && Number.isFinite(bVal) ? bVal : null
     const cv = typeof cVal === 'number' && Number.isFinite(cVal) ? cVal : null
@@ -175,15 +184,24 @@ const metricStrip = computed<MetricPairItem[]>(() => {
     }
     out.push({
       key,
-      label,
-      baseline: bv != null ? `${format(bv, digits)}${unit}` : '—',
-      candidate: cv != null ? `${format(cv, digits)}${unit}` : '—',
+      title,
+      minWidth,
+      baseline: bv != null ? format(bv, digits) : '—',
+      candidate: cv != null ? format(cv, digits) : '—',
       deltaText,
       tone,
     })
   }
 
-  const pushPp = (key: string, label: string, bv: number | null, cv: number | null, digits: number, deadband = 2) => {
+  const pushPp = (
+    key: string,
+    title: string,
+    bv: number | null,
+    cv: number | null,
+    digits: number,
+    deadband = 2,
+    minWidth = 138,
+  ) => {
     if (bv == null && cv == null) return
     let deltaText = '—'
     let tone: 'good' | 'bad' | 'neutral' = 'neutral'
@@ -194,7 +212,8 @@ const metricStrip = computed<MetricPairItem[]>(() => {
     }
     out.push({
       key,
-      label,
+      title,
+      minWidth,
       baseline: bv != null ? `${bv.toFixed(digits)}%` : '—',
       candidate: cv != null ? `${cv.toFixed(digits)}%` : '—',
       deltaText,
@@ -203,11 +222,11 @@ const metricStrip = computed<MetricPairItem[]>(() => {
   }
 
   if (!props.inputOnly) {
-    pushRatio('ttft', 'TTFT', b?.ttft_ms, c?.ttft_ms, 0, ' ms', false)
-    pushRatio('tpot', 'TPOT', b?.tpot_ms, c?.tpot_ms, 1, ' ms', false)
+    pushRatio('ttft', 'TTFT (ms)', b?.ttft_ms, c?.ttft_ms, 0, false)
+    pushRatio('tpot', 'TPOT (ms)', b?.tpot_ms, c?.tpot_ms, 1, false)
   }
-  pushRatio('latency', 'Latency', b?.latency_s, c?.latency_s, 2, ' s', false)
-  pushPp('cache', 'Cache Hit', props.cell.baselineCachePct, props.cell.candidateCachePct, 1)
+  pushRatio('latency', 'Latency (s)', b?.latency_s, c?.latency_s, 2, false)
+  pushPp('cache', 'Cache Hit (%)', props.cell.baselineCachePct, props.cell.candidateCachePct, 1)
 
   if (b || c) {
     const bTok = b ? `${format(b.prompt_tokens, 0)} / ${format(b.completion_tokens, 0)}` : '—'
@@ -218,7 +237,8 @@ const metricStrip = computed<MetricPairItem[]>(() => {
         : null
     out.push({
       key: 'tokens',
-      label: 'Tokens (P / C)',
+      title: 'Tokens (P / C)',
+      minWidth: 176,
       baseline: bTok,
       candidate: cTok,
       deltaText: compDiff != null ? `C ${fmtSigned(compDiff, 0, '%')}` : '—',
@@ -226,7 +246,15 @@ const metricStrip = computed<MetricPairItem[]>(() => {
     })
   }
 
-  pushPp('inline', props.inlineScoreLabel, props.cell.baselineInlinePct, props.cell.candidateInlinePct, 1)
+  pushPp(
+    'inline',
+    `${props.inlineScoreLabel} (%)`,
+    props.cell.baselineInlinePct,
+    props.cell.candidateInlinePct,
+    1,
+    2,
+    144,
+  )
   if (props.cell.baselineAi || props.cell.candidateAi) {
     const bGrade = props.cell.baselineAi?.grade
     const cGrade = props.cell.candidateAi?.grade
@@ -239,7 +267,8 @@ const metricStrip = computed<MetricPairItem[]>(() => {
     }
     out.push({
       key: 'ai',
-      label: 'AI Judge',
+      title: 'AI Judge',
+      minWidth: 120,
       baseline: bGrade != null ? `${bGrade}/3` : '—',
       candidate: cGrade != null ? `${cGrade}/3` : '—',
       deltaText,
@@ -249,6 +278,55 @@ const metricStrip = computed<MetricPairItem[]>(() => {
 
   return out
 })
+
+const metricTableRows = computed<TurnMetricRow[]>(() => {
+  if (!metricItems.value.length) return []
+  const items: Record<string, MetricPairItem> = {}
+  for (const item of metricItems.value) items[item.key] = item
+  const bIdx = props.cell.baselineReq?.index
+  const cIdx = props.cell.candidateReq?.index
+  const reqSub = bIdx != null || cIdx != null ? `Req #${bIdx ?? '—'} → #${cIdx ?? '—'}` : ''
+  return [
+    {
+      key: props.cell.key,
+      turnLabel: `Turn #${props.cell.turn}`,
+      reqSub,
+      items,
+    },
+  ]
+})
+
+const metricTableColumns = computed<DataTableColumns<TurnMetricRow>>(() => [
+  {
+    key: 'turn',
+    title: 'Turn',
+    width: 112,
+    render: (row) =>
+      h('div', { class: 'td-turn-label' }, [
+        h('span', { class: 'td-turn-main' }, row.turnLabel),
+        ...(row.reqSub ? [h('span', { class: 'muted td-turn-sub tabular' }, row.reqSub)] : []),
+      ]),
+  },
+  ...metricItems.value.map((col) => ({
+    key: col.key,
+    title: col.title,
+    minWidth: col.minWidth,
+    align: 'right' as const,
+    render: (row: TurnMetricRow) => {
+      const item = row.items[col.key]
+      if (!item) return '—'
+      const deltaClass = item.tone === 'good' ? 'delta-good' : item.tone === 'bad' ? 'delta-bad' : 'delta-neutral'
+      return h('div', { class: 'td-cell tabular' }, [
+        h('span', { class: 'td-vals' }, `${item.baseline} → ${item.candidate}`),
+        h('span', { class: ['td-pct', deltaClass] }, item.deltaText),
+      ])
+    },
+  })),
+])
+
+const metricTableScrollX = computed(() =>
+  Math.max(720, 112 + metricItems.value.reduce((acc, item) => acc + item.minWidth, 0)),
+)
 
 function aiGradeTag(item?: PerfAiJudgeTurn): { label: string; type: 'success' | 'warning' | 'error' } | null {
   if (!item) return null
@@ -414,23 +492,17 @@ watch(
       </n-flex>
     </template>
 
-    <!-- Compact Per-Turn Metrics Delta Strip -->
-    <div v-if="metricStrip.length" class="metrics-strip">
-      <div v-for="item in metricStrip" :key="item.key" class="metric-chip">
-        <div class="metric-chip-label">{{ item.label }}</div>
-        <div class="metric-chip-vals tabular">
-          <span>{{ item.baseline }}</span>
-          <span class="muted">→</span>
-          <span>{{ item.candidate }}</span>
-        </div>
-        <div
-          class="metric-chip-delta tabular"
-          :class="item.tone === 'good' ? 'delta-good' : item.tone === 'bad' ? 'delta-bad' : 'delta-neutral'"
-        >
-          {{ item.deltaText }}
-        </div>
-      </div>
-    </div>
+    <!-- Per-Turn Metrics Delta Table (matches Per-Trace Delta styling) -->
+    <n-data-table
+      v-if="metricTableRows.length"
+      size="small"
+      :columns="metricTableColumns"
+      :data="metricTableRows"
+      :row-key="(r: TurnMetricRow) => r.key"
+      :bordered="false"
+      :scroll-x="metricTableScrollX"
+      class="metrics-table"
+    />
 
     <!-- Optional Side-by-Side AI Judge Comparison -->
     <div v-if="cell.baselineAi || cell.candidateAi" class="side-grid ai-grid">
@@ -561,55 +633,57 @@ watch(
   font-size: 13.5px;
   font-weight: 600;
 }
-.metrics-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.metrics-table {
   margin-bottom: 12px;
 }
-.metric-chip {
-  flex: 1 1 130px;
-  min-width: 125px;
-  padding: 7px 10px;
-  border-radius: 6px;
-  background: rgba(128, 128, 128, 0.07);
-  border: 1px solid rgba(128, 128, 128, 0.16);
-}
-.metric-chip-label {
-  font-size: 11px;
-  color: var(--muted, #888);
-  margin-bottom: 2px;
-}
-.metric-chip-vals {
+:deep(.td-turn-label) {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12.5px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+:deep(.td-turn-main) {
   font-weight: 500;
   white-space: nowrap;
 }
-.metric-chip-delta {
-  font-size: 11.5px;
-  margin-top: 1px;
+:deep(.td-turn-sub) {
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
 }
-.tabular {
+:deep(.td-cell) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  white-space: nowrap;
+}
+:deep(.td-vals) {
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+:deep(.td-pct) {
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+:deep(.tabular) {
   font-variant-numeric: tabular-nums;
 }
-.delta-good {
+:deep(.delta-good) {
   color: #16a34a;
   font-weight: 600;
 }
-.delta-bad {
+:deep(.delta-bad) {
   color: #dc2626;
   font-weight: 600;
 }
-.delta-neutral {
+:deep(.delta-neutral) {
   color: var(--muted, #888);
 }
-:global(.dark) .delta-good {
+:global(.dark) :deep(.delta-good) {
   color: #4ade80;
 }
-:global(.dark) .delta-bad {
+:global(.dark) :deep(.delta-bad) {
   color: #f87171;
 }
 .side-grid {
