@@ -282,8 +282,8 @@ const echartsOption = computed(() => {
       {
         type: 'slider',
         xAxisIndex: 0,
-        startValue: 0,
-        endValue: Math.min(turns.length - 1, 39),
+        start: 0,
+        end: 100,
         height: 18,
         bottom: 6,
       },
@@ -304,6 +304,9 @@ const echartsOption = computed(() => {
     )
   }
 
+  const tileBorderWidth = turns.length > 80 ? 0.5 : turns.length > 40 ? 1 : 2
+  const tileBorderRadius = turns.length > 80 ? 1 : turns.length > 40 ? 2 : 3
+
   const series: Record<string, unknown>[] = [
     {
       name: activeMetricLabel.value,
@@ -311,8 +314,8 @@ const echartsOption = computed(() => {
       data: heatData,
       itemStyle: {
         borderColor: tileBorder,
-        borderWidth: 2,
-        borderRadius: 3,
+        borderWidth: tileBorderWidth,
+        borderRadius: tileBorderRadius,
       },
       emphasis: {
         itemStyle: {
@@ -465,6 +468,7 @@ const echartsOption = computed(() => {
 let echartsLib: typeof import('echarts') | undefined
 let chart: ReturnType<typeof import('echarts')['init']> | undefined
 let chartTheme: string | undefined
+let lastDimsKey = ''
 let observer: ResizeObserver | undefined
 let disposed = false
 let latest = 0
@@ -481,12 +485,23 @@ async function draw(): Promise<void> {
   if (!visibleRows.value.length || !heatmap.value.turns.length) {
     chart?.dispose()
     chart = undefined
+    lastDimsKey = ''
     return
   }
   const seq = ++latest
   const loaded = await loadECharts()
   await nextTick()
   if (disposed || seq !== latest || !chartEl.value) return
+  const dimsKey = `${visibleRows.value.length}x${heatmap.value.turns.length}`
+  let preservedZoom: Array<{ start?: number; end?: number; xAxisIndex?: unknown; yAxisIndex?: unknown }> | null = null
+  if (chart && chartTheme === theme.value && lastDimsKey === dimsKey) {
+    const prev = chart.getOption() as {
+      dataZoom?: Array<{ start?: number; end?: number; xAxisIndex?: unknown; yAxisIndex?: unknown }>
+    }
+    if (Array.isArray(prev?.dataZoom) && prev.dataZoom.length) {
+      preservedZoom = prev.dataZoom
+    }
+  }
   if (chart && chartTheme !== theme.value) {
     chart.dispose()
     chart = undefined
@@ -500,7 +515,19 @@ async function draw(): Promise<void> {
     })
   }
   chartTheme = theme.value
-  chart.setOption(echartsOption.value, true)
+  lastDimsKey = dimsKey
+  const nextOpt = { ...echartsOption.value }
+  if (preservedZoom && Array.isArray(nextOpt.dataZoom)) {
+    nextOpt.dataZoom = (nextOpt.dataZoom as Array<Record<string, unknown>>).map((dz, idx) => {
+      const prev = preservedZoom![idx]
+      if (prev && typeof prev.start === 'number' && typeof prev.end === 'number') {
+        const { startValue: _sv, endValue: _ev, ...rest } = dz
+        return { ...rest, start: prev.start, end: prev.end }
+      }
+      return dz
+    })
+  }
+  chart.setOption(nextOpt, true)
   chart.resize()
 }
 
