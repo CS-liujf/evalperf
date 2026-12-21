@@ -506,34 +506,73 @@ watch(
 
     <!-- Optional Side-by-Side AI Judge Comparison -->
     <div v-if="cell.baselineAi || cell.candidateAi" class="side-grid ai-grid">
-      <div class="ai-box">
-        <n-flex align="center" :size="6" :wrap="true" class="ai-box-head">
-          <span class="side-label">Baseline AI Judge</span>
-          <n-tag v-if="aiGradeTag(cell.baselineAi)" size="tiny" :type="aiGradeTag(cell.baselineAi)!.type">
-            {{ aiGradeTag(cell.baselineAi)!.label }}
+      <n-card
+        v-for="side in [
+          { key: 'baseline', title: 'Baseline AI Judge', ai: cell.baselineAi },
+          { key: 'candidate', title: 'Candidate AI Judge', ai: cell.candidateAi },
+        ]"
+        :key="side.key"
+        size="small"
+        :title="side.title"
+        :bordered="true"
+        :segmented="{ content: true }"
+        class="side-card"
+      >
+        <template #header-extra>
+          <n-flex align="center" :size="6" :wrap="true">
+            <n-tag v-if="aiGradeTag(side.ai)" size="small" :type="aiGradeTag(side.ai)!.type">
+              {{ aiGradeTag(side.ai)!.label }}
+            </n-tag>
+            <n-tag v-if="side.ai?.source === 'rule'" size="small" :bordered="false">Rule</n-tag>
+            <n-tag v-else-if="side.ai?.judge_model" size="small" :bordered="false">
+              {{ side.ai.judge_model }}
+            </n-tag>
+          </n-flex>
+        </template>
+        <n-flex
+          v-if="
+            side.ai &&
+            (side.ai.intent_aligned != null ||
+              side.ai.executable != null ||
+              side.ai.hallucinated_or_redundant != null)
+          "
+          align="center"
+          :size="6"
+          :wrap="true"
+          class="ai-tags-row"
+        >
+          <n-tag
+            v-if="side.ai.intent_aligned != null"
+            size="small"
+            round
+            :type="side.ai.intent_aligned ? 'success' : 'error'"
+            :bordered="false"
+          >
+            {{ side.ai.intent_aligned ? 'Intent aligned' : 'Intent off-track' }}
           </n-tag>
-          <n-tag v-if="cell.baselineAi?.judge_model" size="tiny" :bordered="false">
-            {{ cell.baselineAi.judge_model }}
+          <n-tag
+            v-if="side.ai.executable != null"
+            size="small"
+            round
+            :type="side.ai.executable ? 'success' : 'error'"
+            :bordered="false"
+          >
+            {{ side.ai.executable ? 'Executable' : 'Not executable' }}
+          </n-tag>
+          <n-tag
+            v-if="side.ai.hallucinated_or_redundant != null"
+            size="small"
+            round
+            :type="side.ai.hallucinated_or_redundant ? 'warning' : 'success'"
+            :bordered="false"
+          >
+            {{ side.ai.hallucinated_or_redundant ? 'Hallucinated / redundant' : 'No hallucination' }}
           </n-tag>
         </n-flex>
-        <p v-if="cell.baselineAi?.reason" class="ai-reason">{{ cell.baselineAi.reason }}</p>
-        <p v-else-if="cell.baselineAi?.error" class="ai-err">{{ cell.baselineAi.error }}</p>
+        <p v-if="side.ai?.reason" class="ai-reason">{{ side.ai.reason }}</p>
+        <p v-else-if="side.ai?.error" class="ai-err">{{ side.ai.error }}</p>
         <p v-else class="muted ai-reason">Not evaluated.</p>
-      </div>
-      <div class="ai-box">
-        <n-flex align="center" :size="6" :wrap="true" class="ai-box-head">
-          <span class="side-label">Candidate AI Judge</span>
-          <n-tag v-if="aiGradeTag(cell.candidateAi)" size="tiny" :type="aiGradeTag(cell.candidateAi)!.type">
-            {{ aiGradeTag(cell.candidateAi)!.label }}
-          </n-tag>
-          <n-tag v-if="cell.candidateAi?.judge_model" size="tiny" :bordered="false">
-            {{ cell.candidateAi.judge_model }}
-          </n-tag>
-        </n-flex>
-        <p v-if="cell.candidateAi?.reason" class="ai-reason">{{ cell.candidateAi.reason }}</p>
-        <p v-else-if="cell.candidateAi?.error" class="ai-err">{{ cell.candidateAi.error }}</p>
-        <p v-else class="muted ai-reason">Not evaluated.</p>
-      </div>
+      </n-card>
     </div>
 
     <!-- Prompt Length Mismatch Notice -->
@@ -694,19 +733,8 @@ watch(
 .ai-grid {
   margin-bottom: 12px;
 }
-.ai-box {
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: rgba(128, 128, 128, 0.06);
-  border: 1px solid rgba(128, 128, 128, 0.16);
-  min-width: 0;
-}
-.ai-box-head {
-  margin-bottom: 4px;
-}
-.side-label {
-  font-size: 12px;
-  font-weight: 600;
+.ai-tags-row {
+  margin-bottom: 6px;
 }
 .ai-reason {
   margin: 0;

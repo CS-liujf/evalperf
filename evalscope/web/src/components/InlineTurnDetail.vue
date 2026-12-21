@@ -95,12 +95,32 @@ watch(
     <n-button size="tiny" quaternary @click="refresh()">Retry</n-button>
   </n-alert>
   <div v-else class="turn-detail-wrap">
-    <n-card v-if="aiJudge" size="small" :bordered="true" class="ai-judge-card">
-      <n-flex align="center" :size="8" :wrap="true" class="ai-judge-head">
-        <span class="ai-judge-title">AI Judge</span>
-        <n-tag v-if="aiGradeMeta" size="small" :type="aiGradeMeta.type">{{ aiGradeMeta.label }}</n-tag>
-        <n-tag v-if="aiJudge.source === 'rule'" size="small" :bordered="false">Rule</n-tag>
-        <n-tag v-else-if="aiJudge.judge_model" size="small" :bordered="false">{{ aiJudge.judge_model }}</n-tag>
+    <n-card
+      v-if="aiJudge"
+      size="small"
+      title="AI Judge"
+      :bordered="true"
+      :segmented="{ content: true }"
+      class="turn-card"
+    >
+      <template #header-extra>
+        <n-flex align="center" :size="6" :wrap="true">
+          <n-tag v-if="aiGradeMeta" size="small" :type="aiGradeMeta.type">{{ aiGradeMeta.label }}</n-tag>
+          <n-tag v-if="aiJudge.source === 'rule'" size="small" :bordered="false">Rule</n-tag>
+          <n-tag v-else-if="aiJudge.judge_model" size="small" :bordered="false">{{ aiJudge.judge_model }}</n-tag>
+        </n-flex>
+      </template>
+      <n-flex
+        v-if="
+          aiJudge.intent_aligned != null ||
+          aiJudge.executable != null ||
+          aiJudge.hallucinated_or_redundant != null
+        "
+        align="center"
+        :size="6"
+        :wrap="true"
+        class="ai-tags-row"
+      >
         <n-tag
           v-if="aiJudge.intent_aligned != null"
           size="small"
@@ -158,25 +178,18 @@ watch(
   gap: 10px;
   padding: 6px 4px;
 }
-.ai-judge-card {
-  min-width: 0;
-}
-.ai-judge-head {
-  margin-bottom: 4px;
-}
-.ai-judge-title {
-  font-size: 13px;
-  font-weight: 600;
+.ai-tags-row {
+  margin-bottom: 6px;
 }
 .ai-judge-reason {
-  margin: 4px 0 0;
-  font-size: 13px;
-  line-height: 1.55;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
   white-space: pre-wrap;
 }
 .ai-judge-error {
-  margin: 4px 0 0;
-  font-size: 12.5px;
+  margin: 0;
+  font-size: 12px;
   color: #dc2626;
   white-space: pre-wrap;
 }
