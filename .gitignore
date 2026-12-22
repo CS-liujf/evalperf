@@ -148,6 +148,7 @@ evalscope/data/
 
 /tmp
 /data*
+!/datasets/
 *.zip
 output/
 /test*.*

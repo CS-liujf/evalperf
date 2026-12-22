@@ -236,6 +236,10 @@ def _model_intent(turn: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+_EDITOR_INSPECT_SUBCMDS = frozenset({'view'})
+_EDITOR_EDIT_SUBCMDS = frozenset({'create', 'str_replace', 'insert', 'undo_edit'})
+
+
 def _bash_actions(turn: Dict[str, Any]) -> List[str]:
     tool_calls = turn.get('tool_calls')
     if not isinstance(tool_calls, (list, tuple)):
@@ -246,8 +250,12 @@ def _bash_actions(turn: Dict[str, Any]) -> List[str]:
         if not isinstance(tool_call, dict):
             continue
         fn = tool_call.get('function') or {}
-        if not isinstance(fn, dict) or fn.get('name') != 'bash':
+        if not isinstance(fn, dict):
             continue
+        raw_name = fn.get('name')
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            continue
+        tool_name = raw_name.strip().lower()
         args = fn.get('arguments')
         if isinstance(args, str):
             try:
@@ -256,6 +264,17 @@ def _bash_actions(turn: Dict[str, Any]) -> List[str]:
                 continue
         if not isinstance(args, dict):
             continue
+
+        if tool_name == 'str_replace_editor':
+            subcmd = str(args.get('command') or '').strip().lower()
+            actions.append(f'editor:{subcmd}' if subcmd else 'editor')
+            continue
+        if tool_name == 'submit':
+            actions.append('submit')
+            continue
+        if tool_name != 'bash':
+            continue
+
         command = args.get('command') or args.get('cmd')
         if not isinstance(command, str):
             continue
@@ -412,6 +431,25 @@ def _extract_coding_semantic(message: Dict[str, Any]) -> Tuple[bool, List[str], 
             continue
 
         tool_name = name.strip().lower()
+        if tool_name == 'str_replace_editor':
+            valid_tc = True
+            subcmd = str(args.get('command') or '').strip().lower()
+            if subcmd in _EDITOR_INSPECT_SUBCMDS:
+                families.add('inspect')
+            elif subcmd in _EDITOR_EDIT_SUBCMDS:
+                families.add('edit')
+            else:
+                families.add('tool:str_replace_editor')
+            raw_path = args.get('path')
+            if isinstance(raw_path, str):
+                norm_path = _normalize_target_path(raw_path)
+                if norm_path:
+                    targets.add(norm_path)
+            continue
+        if tool_name == 'submit':
+            valid_tc = True
+            families.add('submit')
+            continue
         if tool_name != 'bash':
             valid_tc = True
             families.add(f'tool:{tool_name}')
