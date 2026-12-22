@@ -43,7 +43,11 @@ import {
 } from '../../domain/perf/multiTraceCharts'
 import { percentileCharts as describePercentileCharts } from '../../domain/perf/percentileCharts'
 import { resolveProvider } from '../../domain/perf/providerResolution'
-import { requestCharts as describeRequestCharts } from '../../domain/perf/requestCharts'
+import {
+  requestCharts as describeRequestCharts,
+  type TpotColorBy,
+  type TtftColorBy,
+} from '../../domain/perf/requestCharts'
 import { sweepCharts as describeSweepCharts } from '../../domain/perf/sweepCharts'
 import { buildTraceIdentityMap } from '../../domain/perf/traceMatch'
 import { rootPath } from '../../state'
@@ -63,6 +67,8 @@ const status = ref('all')
 const page = ref(1)
 const pageSize = ref(50)
 const selectedTraceId = ref<string | null>(null)
+const ttftColorBy = ref<TtftColorBy>('default')
+const tpotColorBy = ref<TpotColorBy>('default')
 const summaryExpanded = ref<string[]>(['summary_table'])
 const runMetricsExpanded = ref<string[]>(['run_timeline', 'turn_profile', 'percentile_charts', 'percentile_table'])
 const requestsExpanded = ref<string[]>(['request_charts', 'requests_table'])
@@ -322,6 +328,26 @@ const runThroughputStats = computed<RunStatItem[]>(() => {
   return items
 })
 const effectiveParallel = computed(() => metrics.value?.parallel ?? run.value?.parallel ?? 1)
+const hasRunConcurrency = computed(() => effectiveParallel.value > 1 || effectiveParallel.value === -1)
+const ttftColorOptions = computed<Array<{ label: string; value: TtftColorBy }>>(() => {
+  const opts: Array<{ label: string; value: TtftColorBy }> = [{ label: 'Color: Default', value: 'default' }]
+  if (hasRunConcurrency.value) opts.push({ label: 'Color: In-flight', value: 'concurrency' })
+  opts.push({ label: 'Color: Order', value: 'order' }, { label: 'Color: Prompt Len', value: 'prompt_len' })
+  if (metrics.value?.has_cached_tokens) opts.push({ label: 'Color: Cache Hit', value: 'cache_hit' })
+  return opts
+})
+const tpotColorOptions = computed<Array<{ label: string; value: TpotColorBy }>>(() => {
+  const opts: Array<{ label: string; value: TpotColorBy }> = [{ label: 'Color: Default', value: 'default' }]
+  if (hasRunConcurrency.value) opts.push({ label: 'Color: In-flight', value: 'concurrency' })
+  opts.push({ label: 'Color: Order', value: 'order' }, { label: 'Color: Output Len', value: 'output_len' })
+  return opts
+})
+watch(ttftColorOptions, (opts) => {
+  if (!opts.some((o) => o.value === ttftColorBy.value)) ttftColorBy.value = 'default'
+})
+watch(tpotColorOptions, (opts) => {
+  if (!opts.some((o) => o.value === tpotColorBy.value)) tpotColorBy.value = 'default'
+})
 const runTimelineSpec = computed(() => {
   if (!metrics.value?.requests?.length) return undefined
   if (!hasMultipleTraces.value && effectiveParallel.value <= 1) return undefined
@@ -373,6 +399,8 @@ const requestCharts = computed(() =>
     parallel: effectiveParallel.value,
     traces: traces.value,
     selectedTraceId: selectedTraceId.value,
+    ttftColorBy: ttftColorBy.value,
+    tpotColorBy: tpotColorBy.value,
   }),
 )
 const percentileCharts = computed(() => describePercentileCharts(percentileRows.value, inputOnly.value))
@@ -783,7 +811,23 @@ onBeforeUnmount(() => {
                         :class="{ 'wide-chart': chart.wide }" :spec="chart.spec" :note="chart.note" :uid="`${selectedTraceId ?? 'all'}-${chart.id}`"
                         :loading="loadingMetrics" :error="metricsError" :columns="requestColumns" :rows="requestRows"
                         :help-markdown="chart.helpMarkdown"
-                        @retry="metricsQuery.refresh()" /><chart-card v-for="chart in tracePercentileCharts" :key="`${selectedTraceId}-pct-${chart.id}`"
+                        @retry="metricsQuery.refresh()"><template v-if="chart.id === 'ttft_scaling' || chart.id === 'tpot_scaling'" #header-actions><n-select
+                            v-if="chart.id === 'ttft_scaling'"
+                            v-model:value="ttftColorBy"
+                            :options="ttftColorOptions"
+                            size="tiny"
+                            :consistent-menu-width="false"
+                            style="width: 142px"
+                            aria-label="Color TTFT points by"
+                          /><n-select
+                            v-else
+                            v-model:value="tpotColorBy"
+                            :options="tpotColorOptions"
+                            size="tiny"
+                            :consistent-menu-width="false"
+                            style="width: 142px"
+                            aria-label="Color TPOT points by"
+                          /></template></chart-card><chart-card v-for="chart in tracePercentileCharts" :key="`${selectedTraceId}-pct-${chart.id}`"
                         :title="chart.title" :spec="chart.spec" :note="chart.note" :uid="`${selected}-${selectedTraceId}-${chart.id}`"
                         :loading="loadingTracePercentiles" :error="tracePercentilesError" :columns="tracePercentileColumns"
                         :rows="tracePercentileRows" @retry="tracePercentilesQuery.refresh()" /></div>

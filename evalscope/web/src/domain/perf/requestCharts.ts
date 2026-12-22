@@ -9,15 +9,38 @@
 import type { PerfRequestMetrics, PerfTraceItem } from '../../api/generated/contracts'
 import type { ChartDef, ChartSpec, Series, TooltipDetail } from '../../charts/spec'
 import { CHART_COLORS } from '../../charts/spec'
-import { computeInFlightAtStart } from './multiTraceCharts'
+import { computeConcurrencyMap, type RequestConcurrencyInfo } from './multiTraceCharts'
 
 type Requests = PerfRequestMetrics[]
 type Pick = (request: PerfRequestMetrics) => number | null | undefined
+
+export type TtftColorBy = 'default' | 'concurrency' | 'order' | 'prompt_len' | 'cache_hit'
+export type TpotColorBy = 'default' | 'concurrency' | 'order' | 'output_len'
 
 // The two axes of the time charts: TTFT on the left, the per-token timings, an order
 // of magnitude smaller, on the right.
 export const TTFT_AXIS = 'TTFT (ms)'
 export const TOKEN_TIME_AXIS = 'TPOT / ITL (ms)'
+
+/** Markdown guide displayed in the help modal of TTFT vs Uncached Prompt Tokens. */
+export const TTFT_SCALING_GUIDE_MD = `
+### 这张图是干什么用的？
+
+横轴为单次请求实际新计算的提示词长度（\`Uncached Prompt Tokens = Prompt Tokens - Cached Tokens\`；未上报缓存时为 \`Prompt Tokens\`），纵轴为首 Token 延迟（\`TTFT (ms)\`）。
+
+---
+
+### 如何快速判断离群点属于哪类原因？
+
+悬停任意散点查看 Tooltip 中的 **\`Prefill rate (ms/tok)\`**、**\`Prompt / Cached\`** 和 **\`In-flight\`**，并结合右上角 **\`Color\`** 切换快速分流：
+
+| 现象 | 怎么通过着色与 Tooltip 确认 | 常见成因 |
+| --- | --- | --- |
+| **并发排队 / 撞 Prefill** | 切到 \`In-flight\`，高点显示为红（\`Prefill overlap\`）或高并发 | 多个 worker 同时发起 Prefill 或多路 Decode 争抢显存带宽 |
+| **冷启动 / 首次 shape 编译** | 切到 \`Order\`，早期请求偏高、后期同长度明显回落 | Eager Prefill 下首次遇到新 token 长度触发内核/计划编译缓存 |
+| **算子分档断崖** | 观察 Tooltip 中的 \`ms/tok\`，在某长度阈值两侧发生整段倍率跳变 | 底层 MoE / Attention 算子随 batch 大小切换不同实现（如 CU/TU 阈值） |
+| **长上下文历史拖慢** | 切到 \`Prompt Len\`，同 Uncached 下更长 Prompt 明显偏高 | Attention / Indexer 扫描历史 KV Cache 开销随总上下文增长 |
+`.trim()
 
 /** Markdown guide displayed in the help modal of TPOT vs Context Length. */
 export const TPOT_SCALING_GUIDE_MD = `
@@ -35,7 +58,7 @@ export const TPOT_SCALING_GUIDE_MD = `
 | **\`Median ITL\`**（图例可开启） | 客户端相邻两个 SSE chunk 到达时间间隔的中位数 | 客户端实际感知到的**流式输出节奏** |
 
 - 当存在以 \`tool_call\` 作为首个输出 chunk 的请求（即 \`first_output_type = tool_call\`）时，才会按首输出类型拆分为 \`Text / Reasoning first\` 与 \`Tool-call first\` 两种颜色；若每轮都先输出思考或文本（如开启 thinking 时顺序为 \`reasoning → tool_calls\`），则所有点均属于 \`Text / Reasoning first\`，合并显示为单一的 \`TPOT\`；
-- 并发压测（\`Parallel > 1\`）时，Tooltip 会额外显示 \`In-flight at start\`，便于判断高 TPOT 是否由当时并发请求数升高引起。
+- 悬停 Tooltip 会显示实时解码速率（\`tok/s\`）以及并发压测（\`Parallel > 1\`）下的在途请求数（\`In-flight\`）；右上角 **\`Color\`** 下拉框支持按 \`In-flight\`（并发度）、\`Order\`（执行顺序）或 \`Output Len\`（输出长度）着色分流。
 
 ---
 
@@ -364,7 +387,9 @@ function contextSpec(requests: Requests, ctx: SequenceContext, withCacheHit: boo
       }),
     )
   }
-  topSeries.push(line(requests, ctx, 'Avg ITL', (request) => request.avg_itl_ms, CHART_COLORS.purple, right))
+  topSeries.push(
+    line(requests, ctx, 'Avg ITL', (request) => request.avg_itl_ms, CHART_COLORS.purple, { ...right, hidden: true }),
+  )
   return {
     x: sequenceAxis(ctx),
     panels: [
@@ -393,28 +418,165 @@ function contextSpec(requests: Requests, ctx: SequenceContext, withCacheHit: boo
 }
 
 function scatterPointLabel(request: PerfRequestMetrics, fallbackIndex: number, showTrace: boolean): string {
+  const reqNum = request.index + 1
   if (showTrace && request.trace_id) {
     const name = shortTraceLabel(request.trace_id, request.conversation_id)
     const turn = request.turn_index != null ? ` · Turn #${request.turn_index}` : ''
-    return `${name}${turn} (Req #${request.index + 1})`
+    return `${name}${turn} (Req #${reqNum})`
+  }
+  if (request.turn_index != null) {
+    return `Turn #${request.turn_index} (Req #${reqNum})`
   }
   return `Request #${requestNumber(fallbackIndex)}`
+}
+
+interface ColorBucketSpec {
+  key: string
+  name: string
+  light: string
+  dark: string
+}
+
+const CONCURRENCY_BUCKETS: ColorBucketSpec[] = [
+  { key: 'isolated', name: 'Isolated (1)', light: '#10b981', dark: '#34d399' },
+  { key: 'c2', name: '2 in-flight', light: '#0284c7', dark: '#38bdf8' },
+  { key: 'c3_4', name: '3–4 in-flight', light: '#d97706', dark: '#fbbf24' },
+  { key: 'c5p', name: '5+ in-flight', light: '#ea580c', dark: '#fb923c' },
+  { key: 'prefill_overlap', name: 'Prefill overlap', light: '#dc2626', dark: '#f87171' },
+]
+
+const ORDER_BUCKETS: ColorBucketSpec[] = [
+  { key: 'q1', name: 'Early (0–25%)', light: '#7c3aed', dark: '#a78bfa' },
+  { key: 'q2', name: '25–50%', light: '#0284c7', dark: '#38bdf8' },
+  { key: 'q3', name: '50–75%', light: '#0d9488', dark: '#2dd4bf' },
+  { key: 'q4', name: 'Late (75–100%)', light: '#16a34a', dark: '#4ade80' },
+]
+
+const PROMPT_LEN_BUCKETS: ColorBucketSpec[] = [
+  { key: 'p_4k', name: '< 4K prompt', light: '#0284c7', dark: '#38bdf8' },
+  { key: 'p_8k', name: '4K–8K prompt', light: '#0d9488', dark: '#2dd4bf' },
+  { key: 'p_16k', name: '8K–16K prompt', light: '#d97706', dark: '#fbbf24' },
+  { key: 'p_32k', name: '16K–32K prompt', light: '#ea580c', dark: '#fb923c' },
+  { key: 'p_32kp', name: '32K+ prompt', light: '#dc2626', dark: '#f87171' },
+]
+
+const CACHE_HIT_BUCKETS: ColorBucketSpec[] = [
+  { key: 'ch_0', name: '0% (Cold)', light: '#dc2626', dark: '#f87171' },
+  { key: 'ch_low', name: '< 80% cache', light: '#ea580c', dark: '#fb923c' },
+  { key: 'ch_mid', name: '80–95% cache', light: '#0284c7', dark: '#38bdf8' },
+  { key: 'ch_hi', name: '≥ 95% cache', light: '#16a34a', dark: '#4ade80' },
+]
+
+const OUTPUT_LEN_BUCKETS: ColorBucketSpec[] = [
+  { key: 'o_64', name: '< 64 out tok', light: '#7c3aed', dark: '#a78bfa' },
+  { key: 'o_256', name: '64–256 out tok', light: '#0284c7', dark: '#38bdf8' },
+  { key: 'o_1k', name: '256–1K out tok', light: '#0d9488', dark: '#2dd4bf' },
+  { key: 'o_1kp', name: '1K+ out tok', light: '#ea580c', dark: '#fb923c' },
+]
+
+function concurrencyBucketKey(info: RequestConcurrencyInfo | undefined, highlightPrefillOverlap: boolean): string {
+  if (!info) return 'isolated'
+  if (highlightPrefillOverlap && info.concurrentPrefills > 0) return 'prefill_overlap'
+  const n = highlightPrefillOverlap ? info.inFlightAtStart : info.peakInFlight
+  if (n <= 1) return 'isolated'
+  if (n === 2) return 'c2'
+  if (n <= 4) return 'c3_4'
+  return 'c5p'
+}
+
+function orderBucketKey(pos: number, total: number): string {
+  const frac = total <= 1 ? 0 : pos / total
+  if (frac < 0.25) return 'q1'
+  if (frac < 0.5) return 'q2'
+  if (frac < 0.75) return 'q3'
+  return 'q4'
+}
+
+function promptLenBucketKey(promptTokens: number): string {
+  if (promptTokens < 4096) return 'p_4k'
+  if (promptTokens < 8192) return 'p_8k'
+  if (promptTokens < 16384) return 'p_16k'
+  if (promptTokens < 32768) return 'p_32k'
+  return 'p_32kp'
+}
+
+function cacheHitBucketKey(request: PerfRequestMetrics): string {
+  if (request.cached_tokens == null || request.prompt_tokens <= 0 || request.cached_tokens <= 0) return 'ch_0'
+  const pct = (request.cached_tokens / request.prompt_tokens) * 100
+  if (pct < 80) return 'ch_low'
+  if (pct < 95) return 'ch_mid'
+  return 'ch_hi'
+}
+
+function outputLenBucketKey(completionTokens: number): string {
+  if (completionTokens < 64) return 'o_64'
+  if (completionTokens < 256) return 'o_256'
+  if (completionTokens < 1024) return 'o_1k'
+  return 'o_1kp'
+}
+
+function formatTtftInFlightLine(info: RequestConcurrencyInfo): string {
+  if (info.concurrentPrefills > 0) {
+    const noun = info.concurrentPrefills === 1 ? 'concurrent prefill' : 'concurrent prefills'
+    return `In-flight at start: ${info.inFlightAtStart} (${info.concurrentPrefills} ${noun})`
+  }
+  if (info.inFlightAtStart <= 1) return 'In-flight at start: 1 (isolated)'
+  return `In-flight at start: ${info.inFlightAtStart} (others decoding)`
+}
+
+function formatTpotInFlightLine(info: RequestConcurrencyInfo): string {
+  if (info.peakInFlight <= 1 && info.inFlightAtStart <= 1) return 'In-flight: 1 (isolated)'
+  if (info.peakInFlight > info.inFlightAtStart) {
+    return `In-flight: ${info.inFlightAtStart} at start (peak ${info.peakInFlight})`
+  }
+  return `In-flight: ${info.inFlightAtStart}`
+}
+
+function buildBucketedScatterSeries(
+  buckets: ColorBucketSpec[],
+  grouped: Map<string, { points: Array<[number, number]>; labels: string[]; details: string[][] }>,
+  fmt: Partial<Series>,
+): Series[] {
+  const out: Series[] = []
+  for (const spec of buckets) {
+    const data = grouped.get(spec.key)
+    if (!data?.points.length) continue
+    out.push({
+      name: spec.name,
+      kind: 'scatter',
+      color: spec.dark,
+      themeColors: { light: spec.light, dark: spec.dark },
+      ...fmt,
+      points: data.points,
+      labels: data.labels,
+      details: data.details,
+    })
+  }
+  return out
 }
 
 /** Scatter plot of TTFT against uncached prompt tokens (or total prompt tokens when cache data is absent). */
 function ttftScalingSpec(
   requests: Requests,
   withCacheHit: boolean,
-  options: { showTrace: boolean; inFlight?: Array<number | undefined> },
+  options: {
+    showTrace: boolean
+    showConcurrency: boolean
+    concurrencyMap?: Map<PerfRequestMetrics, RequestConcurrencyInfo>
+    colorBy?: TtftColorBy
+  },
 ): ChartSpec | undefined {
-  const hasToolFirst = requests.some((request) => request.first_output_type === 'tool_call')
+  const colorBy = options.colorBy ?? 'default'
+  const hasToolFirst = colorBy === 'default' && requests.some((request) => request.first_output_type === 'tool_call')
   const regularPoints: Array<[number, number]> = []
   const regularLabels: string[] = []
   const regularDetails: string[][] = []
   const toolPoints: Array<[number, number]> = []
   const toolLabels: string[] = []
   const toolDetails: string[][] = []
+  const grouped = new Map<string, { points: Array<[number, number]>; labels: string[]; details: string[][] }>()
 
+  const total = requests.length
   requests.forEach((request, index) => {
     if (request.ttft_ms === null || request.ttft_ms === undefined) return
     const xValue =
@@ -422,9 +584,50 @@ function ttftScalingSpec(
         ? Math.max(request.prompt_tokens - request.cached_tokens, 0)
         : request.prompt_tokens
     const label = scatterPointLabel(request, index, options.showTrace)
-    const detail = [completionDetail(request)]
-    const active = options.inFlight?.[index]
-    if (active != null) detail.push(`In-flight at start: ${active}`)
+    const detail: string[] = []
+    if (xValue > 0 && request.ttft_ms > 0) {
+      const msPerTok = request.ttft_ms / xValue
+      const tokPerSec = (xValue * 1000) / request.ttft_ms
+      detail.push(
+        `Prefill rate: ${msPerTok.toFixed(2)} ms/tok (${Math.round(tokPerSec).toLocaleString('en-US')} tok/s)`,
+      )
+    }
+    if (withCacheHit && request.cached_tokens !== null && request.prompt_tokens > 0) {
+      const hitPct = ((request.cached_tokens / request.prompt_tokens) * 100).toFixed(1)
+      detail.push(
+        `Prompt: ${request.prompt_tokens.toLocaleString('en-US')} tok (Cached: ${request.cached_tokens.toLocaleString('en-US')} · ${hitPct}%)`,
+      )
+    } else if (request.prompt_tokens > 0 && withCacheHit) {
+      detail.push(`Prompt: ${request.prompt_tokens.toLocaleString('en-US')} tok`)
+    }
+    const info = options.concurrencyMap?.get(request)
+    if (options.showConcurrency && info) {
+      detail.push(formatTtftInFlightLine(info))
+    }
+    detail.push(completionDetail(request))
+
+    if (colorBy !== 'default') {
+      const bucketKey =
+        colorBy === 'concurrency'
+          ? concurrencyBucketKey(info, true)
+          : colorBy === 'order'
+            ? options.showTrace && info
+              ? orderBucketKey(info.runOrder - 1, info.runTotal)
+              : orderBucketKey(index, total)
+            : colorBy === 'prompt_len'
+              ? promptLenBucketKey(request.prompt_tokens)
+              : cacheHitBucketKey(request)
+      let entry = grouped.get(bucketKey)
+      if (!entry) {
+        entry = { points: [], labels: [], details: [] }
+        grouped.set(bucketKey, entry)
+      }
+      entry.points.push([xValue, request.ttft_ms])
+      entry.labels.push(label)
+      entry.details.push(detail)
+      return
+    }
+
     if (hasToolFirst && request.first_output_type === 'tool_call') {
       toolPoints.push([xValue, request.ttft_ms])
       toolLabels.push(label)
@@ -436,8 +639,18 @@ function ttftScalingSpec(
     }
   })
 
-  const series: Series[] = []
-  if (hasToolFirst) {
+  let series: Series[] = []
+  if (colorBy !== 'default') {
+    const specs =
+      colorBy === 'concurrency'
+        ? CONCURRENCY_BUCKETS
+        : colorBy === 'order'
+          ? ORDER_BUCKETS
+          : colorBy === 'prompt_len'
+            ? PROMPT_LEN_BUCKETS
+            : CACHE_HIT_BUCKETS
+    series = buildBucketedScatterSeries(specs, grouped, LARGE_MILLISECONDS)
+  } else if (hasToolFirst) {
     if (regularPoints.length) {
       series.push({
         name: 'TTFT (Text / Reasoning first)',
@@ -483,9 +696,15 @@ function ttftScalingSpec(
 /** Scatter plot of TPOT against total context length (prompt + completion tokens). */
 function tpotScalingSpec(
   requests: Requests,
-  options: { showTrace: boolean; inFlight?: Array<number | undefined> },
+  options: {
+    showTrace: boolean
+    showConcurrency: boolean
+    concurrencyMap?: Map<PerfRequestMetrics, RequestConcurrencyInfo>
+    colorBy?: TpotColorBy
+  },
 ): ChartSpec | undefined {
-  const hasToolFirst = requests.some((request) => request.first_output_type === 'tool_call')
+  const colorBy = options.colorBy ?? 'default'
+  const hasToolFirst = colorBy === 'default' && requests.some((request) => request.first_output_type === 'tool_call')
   const regularPoints: Array<[number, number]> = []
   const regularLabels: string[] = []
   const regularDetails: string[][] = []
@@ -495,16 +714,37 @@ function tpotScalingSpec(
   const medianPoints: Array<[number, number]> = []
   const medianLabels: string[] = []
   const medianDetails: string[][] = []
+  const grouped = new Map<string, { points: Array<[number, number]>; labels: string[]; details: string[][] }>()
 
+  const total = requests.length
   requests.forEach((request, index) => {
     const contextLen = request.prompt_tokens + request.completion_tokens
     const label = scatterPointLabel(request, index, options.showTrace)
-    const active = options.inFlight?.[index]
+    const info = options.concurrencyMap?.get(request)
     if (request.tpot_ms !== null && request.tpot_ms !== undefined && request.tpot_ms > 0) {
-      const detail = [completionDetail(request)]
+      const tokPerSec = 1000 / request.tpot_ms
+      const detail: string[] = [`Decode speed: ${tokPerSec.toFixed(1)} tok/s`]
       if (request.median_itl_ms != null) detail.push(`Median ITL: ${request.median_itl_ms.toFixed(1)} ms`)
-      if (active != null) detail.push(`In-flight at start: ${active}`)
-      if (hasToolFirst && request.first_output_type === 'tool_call') {
+      if (options.showConcurrency && info) detail.push(formatTpotInFlightLine(info))
+      detail.push(completionDetail(request))
+      if (colorBy !== 'default') {
+        const bucketKey =
+          colorBy === 'concurrency'
+            ? concurrencyBucketKey(info, false)
+            : colorBy === 'order'
+              ? options.showTrace && info
+                ? orderBucketKey(info.runOrder - 1, info.runTotal)
+                : orderBucketKey(index, total)
+              : outputLenBucketKey(request.completion_tokens)
+        let entry = grouped.get(bucketKey)
+        if (!entry) {
+          entry = { points: [], labels: [], details: [] }
+          grouped.set(bucketKey, entry)
+        }
+        entry.points.push([contextLen, request.tpot_ms])
+        entry.labels.push(label)
+        entry.details.push(detail)
+      } else if (hasToolFirst && request.first_output_type === 'tool_call') {
         toolPoints.push([contextLen, request.tpot_ms])
         toolLabels.push(label)
         toolDetails.push(detail)
@@ -514,18 +754,29 @@ function tpotScalingSpec(
         regularDetails.push(detail)
       }
     }
-    if (request.median_itl_ms != null && request.median_itl_ms > 0) {
-      const detail = [completionDetail(request)]
-      if (request.tpot_ms != null && request.tpot_ms > 0) detail.push(`TPOT: ${request.tpot_ms.toFixed(1)} ms`)
-      if (active != null) detail.push(`In-flight at start: ${active}`)
+    if (colorBy === 'default' && request.median_itl_ms != null && request.median_itl_ms > 0) {
+      const detail: string[] = []
+      if (request.tpot_ms != null && request.tpot_ms > 0) {
+        detail.push(`TPOT: ${request.tpot_ms.toFixed(1)} ms (${(1000 / request.tpot_ms).toFixed(1)} tok/s)`)
+      }
+      if (options.showConcurrency && info) detail.push(formatTpotInFlightLine(info))
+      detail.push(completionDetail(request))
       medianPoints.push([contextLen, request.median_itl_ms])
       medianLabels.push(label)
       medianDetails.push(detail)
     }
   })
 
-  const series: Series[] = []
-  if (hasToolFirst) {
+  let series: Series[] = []
+  if (colorBy !== 'default') {
+    const specs =
+      colorBy === 'concurrency'
+        ? CONCURRENCY_BUCKETS.filter((b) => b.key !== 'prefill_overlap')
+        : colorBy === 'order'
+          ? ORDER_BUCKETS
+          : OUTPUT_LEN_BUCKETS
+    series = buildBucketedScatterSeries(specs, grouped, SMALL_MILLISECONDS)
+  } else if (hasToolFirst) {
     if (regularPoints.length) {
       series.push({
         name: 'TPOT (Text / Reasoning first)',
@@ -561,7 +812,7 @@ function tpotScalingSpec(
       details: regularDetails,
     })
   }
-  if (medianPoints.length) {
+  if (colorBy === 'default' && medianPoints.length) {
     series.push({
       name: 'Median ITL',
       kind: 'scatter',
@@ -587,6 +838,8 @@ export interface RequestChartsOptions {
   parallel?: number | null
   traces?: PerfTraceItem[] | null
   selectedTraceId?: string | null
+  ttftColorBy?: TtftColorBy
+  tpotColorBy?: TpotColorBy
 }
 
 /**
@@ -600,7 +853,6 @@ export interface RequestChartsOptions {
 export function requestCharts(requests: Requests | undefined, options: RequestChartsOptions): ChartDef[] {
   const nTraces = options.traces?.length ?? 0
   const isMultiTrace = nTraces > 1
-  const isConcurrent = (options.parallel ?? 1) > 1
   const selectedTrace = options.selectedTraceId || null
 
   // Loading placeholder: preserve stable layout skeleton.
@@ -620,11 +872,25 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
         {
           id: 'ttft_scaling',
           title: options.hasCachedTokens ? 'TTFT vs Uncached Prompt Tokens' : 'TTFT vs Prompt Tokens',
+          helpMarkdown: TTFT_SCALING_GUIDE_MD,
         },
         { id: 'tpot_scaling', title: 'TPOT vs Context Length', helpMarkdown: TPOT_SCALING_GUIDE_MD },
       )
     }
     return placeholders
+  }
+
+  // Compute global concurrency across the ENTIRE run BEFORE filtering to a single trace,
+  // so drilled-down traces still show true cross-trace in-flight & prefill overlap context.
+  const concurrencyMap = computeConcurrencyMap(requests)
+  let showConcurrency = (options.parallel ?? 1) > 1 || (options.parallel ?? 1) === -1
+  if (!showConcurrency) {
+    for (const info of concurrencyMap.values()) {
+      if (info.inFlightAtStart > 1 || info.peakInFlight > 1) {
+        showConcurrency = true
+        break
+      }
+    }
   }
 
   // Single-trace (either 1x1 run or drilled down into a single trace).
@@ -660,14 +926,25 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
         wide: true,
         spec: contextSpec(scoped, ctx, options.hasCachedTokens),
       })
-      const ttftScaling = ttftScalingSpec(scoped, options.hasCachedTokens, { showTrace: false })
+      const ttftScaling = ttftScalingSpec(scoped, options.hasCachedTokens, {
+        showTrace: false,
+        showConcurrency,
+        concurrencyMap,
+        colorBy: options.ttftColorBy,
+      })
       charts.push({
         id: 'ttft_scaling',
         title: options.hasCachedTokens ? 'TTFT vs Uncached Prompt Tokens' : 'TTFT vs Prompt Tokens',
         spec: ttftScaling,
         note: !ttftScaling ? 'No completed requests with TTFT measurements in this run.' : undefined,
+        helpMarkdown: TTFT_SCALING_GUIDE_MD,
       })
-      const tpotScaling = tpotScalingSpec(scoped, { showTrace: false })
+      const tpotScaling = tpotScalingSpec(scoped, {
+        showTrace: false,
+        showConcurrency,
+        concurrencyMap,
+        colorBy: options.tpotColorBy,
+      })
       charts.push({
         id: 'tpot_scaling',
         title: 'TPOT vs Context Length',
@@ -681,17 +958,27 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
 
   // Multi-trace All-traces scope (unified across Parallel = 1 and Parallel > 1):
   // show cross-trace scaling scatters; users drill down into a trace for per-turn sequence charts.
-  const inFlight = isConcurrent ? computeInFlightAtStart(requests) : undefined
   const charts: ChartDef[] = []
   if (!options.inputOnly) {
-    const ttftScaling = ttftScalingSpec(requests, options.hasCachedTokens, { showTrace: true, inFlight })
+    const ttftScaling = ttftScalingSpec(requests, options.hasCachedTokens, {
+      showTrace: true,
+      showConcurrency,
+      concurrencyMap,
+      colorBy: options.ttftColorBy,
+    })
     charts.push({
       id: 'ttft_scaling',
       title: options.hasCachedTokens ? 'TTFT vs Uncached Prompt Tokens' : 'TTFT vs Prompt Tokens',
       spec: ttftScaling,
       note: !ttftScaling ? 'No completed requests with TTFT measurements in this run.' : undefined,
+      helpMarkdown: TTFT_SCALING_GUIDE_MD,
     })
-    const tpotScaling = tpotScalingSpec(requests, { showTrace: true, inFlight })
+    const tpotScaling = tpotScalingSpec(requests, {
+      showTrace: true,
+      showConcurrency,
+      concurrencyMap,
+      colorBy: options.tpotColorBy,
+    })
     charts.push({
       id: 'tpot_scaling',
       title: 'TPOT vs Context Length',

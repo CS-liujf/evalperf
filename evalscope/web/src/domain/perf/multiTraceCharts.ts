@@ -115,6 +115,110 @@ export function computeInFlightAtStart(requests: PerfRequestMetrics[]): Array<nu
   return out
 }
 
+export interface RequestConcurrencyInfo {
+  /** Number of requests concurrently in-flight across the whole run when this request started (>= 1). */
+  inFlightAtStart: number
+  /** Peak number of requests in-flight across the whole run during this request's lifetime. */
+  peakInFlight: number
+  /** Number of OTHER requests whose prefill interval overlapped this request's prefill window. */
+  concurrentPrefills: number
+  /** 1-based chronological order within the full run (by start_offset_s). */
+  runOrder: number
+  /** Total number of timed requests in the full run. */
+  runTotal: number
+}
+
+/**
+ * Compute per-request global concurrency context across the ENTIRE run (before any
+ * single-trace filtering), so drilled-down single-trace views still reveal cross-trace
+ * queuing, concurrent prefill collisions, and chronological warm-up order.
+ */
+export function computeConcurrencyMap(requests: PerfRequestMetrics[]): Map<PerfRequestMetrics, RequestConcurrencyInfo> {
+  const out = new Map<PerfRequestMetrics, RequestConcurrencyInfo>()
+  interface TimedItem {
+    req: PerfRequestMetrics
+    idx: number
+    start: number
+    end: number
+    prefillEnd: number | null
+  }
+  const timed: TimedItem[] = []
+  for (let i = 0; i < requests.length; i++) {
+    const r = requests[i]
+    if (r.start_offset_s == null) continue
+    const start = r.start_offset_s
+    const end = r.completed_offset_s ?? start + Math.max(r.latency_s ?? 0, 0)
+    if (end <= start) continue
+    const prefillEnd = r.ttft_ms != null && r.ttft_ms > 0 ? Math.min(end, start + r.ttft_ms / 1000) : null
+    timed.push({ req: r, idx: i, start, end, prefillEnd })
+  }
+  if (!timed.length) return out
+
+  // 1. Sort chronologically for runOrder and sweep-line concurrency.
+  timed.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.idx - b.idx))
+
+  const events: Array<{ t: number; delta: number }> = []
+  for (const item of timed) {
+    events.push({ t: item.start, delta: 1 })
+    events.push({ t: item.end, delta: -1 })
+  }
+  events.sort((a, b) => (a.t !== b.t ? a.t - b.t : a.delta - b.delta))
+
+  // Build active count after each event so we can read inFlightAtStart and peakInFlight.
+  const activeAfter = new Int32Array(events.length)
+  let running = 0
+  for (let i = 0; i < events.length; i++) {
+    running += events[i].delta
+    activeAfter[i] = running
+  }
+
+  // 2. Count pairwise overlapping prefill windows (other requests prefilling during [start, prefillEnd]).
+  const concurrentPrefills = new Int32Array(timed.length)
+  const activePrefills: Array<{ pos: number; prefillEnd: number }> = []
+  for (let i = 0; i < timed.length; i++) {
+    const item = timed[i]
+    if (item.prefillEnd == null) continue
+    // Drop prefills that already finished at or before item.start.
+    let write = 0
+    for (let j = 0; j < activePrefills.length; j++) {
+      if (activePrefills[j].prefillEnd > item.start) {
+        activePrefills[write++] = activePrefills[j]
+      }
+    }
+    activePrefills.length = write
+    for (let j = 0; j < activePrefills.length; j++) {
+      concurrentPrefills[i] += 1
+      concurrentPrefills[activePrefills[j].pos] += 1
+    }
+    activePrefills.push({ pos: i, prefillEnd: item.prefillEnd })
+  }
+
+  // 3. Sweep-line for inFlightAtStart + bounded scan for peakInFlight.
+  let cursor = 0
+  const scanPeak = timed.length <= 5000
+  for (let i = 0; i < timed.length; i++) {
+    const item = timed[i]
+    while (cursor < events.length && events[cursor].t <= item.start) {
+      cursor++
+    }
+    const atStart = cursor > 0 ? Math.max(1, activeAfter[cursor - 1]) : 1
+    let peak = atStart
+    if (scanPeak) {
+      for (let k = cursor; k < events.length && events[k].t < item.end; k++) {
+        if (activeAfter[k] > peak) peak = activeAfter[k]
+      }
+    }
+    out.set(item.req, {
+      inFlightAtStart: atStart,
+      peakInFlight: peak,
+      concurrentPrefills: concurrentPrefills[i],
+      runOrder: i + 1,
+      runTotal: timed.length,
+    })
+  }
+  return out
+}
+
 function roundTime(seconds: number): number {
   return seconds >= 100 ? Math.round(seconds) : Math.round(seconds * 10) / 10
 }

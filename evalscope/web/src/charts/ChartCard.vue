@@ -61,6 +61,7 @@ watch(dark, () => {
   <n-card size="small" :title="title" :bordered="true" class="chart-card">
     <template #header-extra>
       <n-flex align="center" :size="8" :wrap="false">
+        <slot v-if="!table" name="header-actions" />
         <n-button
           v-if="helpMarkdown"
           quaternary
