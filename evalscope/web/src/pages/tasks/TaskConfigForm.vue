@@ -99,6 +99,19 @@ const sandboxEngines = [
 
 const datasetGuideOpen = ref(false)
 const datasetGuideEl = ref<HTMLElement>()
+const perfCollapseExpanded = ref<string[]>(['trace'])
+watch(
+  () => [performance.value?.dataset, performance.value?.datasetPath],
+  ([dataset, datasetPath]) => {
+    if (
+      (dataset === 'line_by_line' || Boolean(datasetPath?.trim())) &&
+      !perfCollapseExpanded.value.includes('perf-dataset')
+    ) {
+      perfCollapseExpanded.value = [...perfCollapseExpanded.value, 'perf-dataset']
+    }
+  },
+  { immediate: true },
+)
 function renderDatasetGuide(): void {
   void nextTick()
     .then(
@@ -317,7 +330,7 @@ watch(dark, () => {
         <NFormItem label="Stream responses" :show-feedback="false">
           <NSwitch :value="performance.stream" @update:value="updatePerf({ stream: $event })" />
         </NFormItem>
-        <NCollapse :default-expanded-names="['trace']">
+        <NCollapse v-model:expanded-names="perfCollapseExpanded">
           <NCollapseItem title="Multi-turn conversations" name="trace">
             <NFormItem label="Enable multi-turn mode">
               <NSwitch :value="performance.multiTurn" @update:value="updatePerf({ multiTurn: $event })" />

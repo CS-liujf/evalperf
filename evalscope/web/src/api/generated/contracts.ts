@@ -80,6 +80,7 @@ export interface WebApiContracts {
   perf_inline_accuracy_turn_detail_response: PerfInlineAccuracyTurnDetailResponse;
   perf_inline_accuracy_turns: PerfInlineAccuracyTurns;
   perf_metrics: PerfMetrics;
+  perf_repro_materialize_response: PerfReproMaterializeResponse;
   perf_request_conversation_response: PerfRequestConversationResponse;
   perf_request_metrics: PerfRequestMetrics;
   perf_request_metrics_response: PerfRequestMetricsResponse;
@@ -727,6 +728,23 @@ export interface PerfInlineAccuracyTurnDetailResponse {
   turn: number;
 }
 /**
+ * Server-side materialized (or uploaded) KV-cache repro JSONL ready for line_by_line execution.
+ */
+export interface PerfReproMaterializeResponse {
+  conversation_id?: string | null;
+  file_name: string;
+  file_path: string;
+  level: "l0" | "l1" | "upload";
+  line_count: number;
+  model_stripped?: boolean;
+  source_model?: string | null;
+  stream?: boolean;
+  suggested_alias: string;
+  trace_id?: string | null;
+  turn_index?: number | null;
+  warmup_count?: number;
+}
+/**
  * Conversation window for one request row (last two turns for chat, previous step + reply for agentic).
  */
 export interface PerfRequestConversationResponse {
@@ -828,18 +846,25 @@ export interface PerfTraceItem {
   worker_id?: number | null;
 }
 /**
- * On-demand 2-step KV-cache reproduction payload (warmup + target) for one request.
+ * On-demand L0 (2-step) or L1 (full trace turns 1..k) KV-cache reproduction payload.
  */
 export interface PerfRequestReproResponse {
+  conversation_id?: string | null;
+  has_trace_l1?: boolean;
   has_warmup: boolean;
   index: number;
   jsonl: string;
+  level?: "l0" | "l1";
+  line_count?: number;
   mode: "chat" | "agentic";
   requests: {
     [k: string]: any;
   }[];
   row_id: number;
   target_message_count?: number;
+  trace_id?: string | null;
+  turn_index?: number | null;
+  warmup_count?: number;
   warmup_message_count?: number;
 }
 export interface PerfRequestsResponse {

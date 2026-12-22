@@ -13,6 +13,7 @@ endpoints never pull entire historical request tables into memory.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import os
@@ -101,6 +102,8 @@ def scan_perf_runs(root: str) -> List[str]:
         except OSError:
             return
         for name in entries:
+            if name == '_repro':
+                continue
             entry_path = os.path.join(current, name)
             if not os.path.isdir(entry_path):
                 continue
@@ -639,13 +642,63 @@ def query_request_conversation(root: str, rel_path: str, run_name: str, row_id: 
     return payload
 
 
-def query_request_repro(root: str, rel_path: str, run_name: str, row_id: int) -> dict:
-    """Return an on-demand 2-step KV-cache reproduction JSONL payload for one request."""
+_REPRO_DIR_NAME = '_repro'
+_MAX_UPLOAD_REPRO_BYTES = 50 * 1024 * 1024  # 50 MiB
+
+
+def _safe_slug(raw: Optional[str], fallback: str, max_len: int = 48) -> str:
+    text = re.sub(r'[^A-Za-z0-9._-]+', '_', (raw or '').strip()).strip('._-')
+    return (text[:max_len] or fallback)
+
+
+def _write_repro_file(root: str, filename: str, jsonl_text: str) -> str:
+    """Atomically write *jsonl_text* under ``<root>/_repro/<filename>`` and return its absolute path."""
+    root_abs = os.path.abspath(root or './outputs')
+    repro_dir = os.path.join(root_abs, _REPRO_DIR_NAME)
+    os.makedirs(repro_dir, exist_ok=True)
+    safe_name = os.path.basename(filename)
+    if not safe_name.endswith('.jsonl'):
+        safe_name = f'{safe_name}.jsonl'
+    dest_path = os.path.join(repro_dir, safe_name)
+    # Reject any accidental traversal out of repro_dir.
+    repro_real = os.path.realpath(repro_dir)
+    dest_real = os.path.realpath(dest_path)
+    if not dest_real.startswith(repro_real + os.sep):
+        raise PerfArchiveError('Invalid repro file path', 400)
+    tmp_path = f'{dest_path}.{os.getpid()}.tmp'
+    content = jsonl_text if jsonl_text.endswith('\n') else f'{jsonl_text}\n'
+    try:
+        with open(tmp_path, 'w', encoding='utf-8') as f:
+            f.write(content)
+        os.replace(tmp_path, dest_path)
+    except OSError as exc:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise PerfArchiveError(f'Failed to write repro JSONL: {exc}', 500) from exc
+    return os.path.abspath(dest_path)
+
+
+def _load_request_repro_bundle(
+    root: str,
+    rel_path: str,
+    run_name: str,
+    row_id: int,
+    *,
+    level: str = 'l0',
+    strip_model: bool = False,
+) -> Tuple[dict, dict]:
     from evalscope.perf.utils.report.perf_data import (
         RunLoader,
+        build_kv_repro_l1_requests,
         build_kv_repro_requests,
-        is_agentic_dialogue,
     )
+
+    norm_level = (level or 'l0').strip().lower()
+    if norm_level not in ('l0', 'l1'):
+        raise PerfArchiveError("level must be 'l0' or 'l1'", 400)
 
     run_dir = resolve_run_dir(root, rel_path)
     if run_dir is None:
@@ -656,14 +709,31 @@ def query_request_repro(root: str, rel_path: str, run_name: str, row_id: int) ->
     if not os.path.isdir(sub_dir):
         raise PerfArchiveError(f'Run not found: {run_name}', 404)
 
-    stored = RunLoader.load_request_dialogue(sub_dir, row_id)
+    stored = RunLoader.load_trace_requests_up_to(sub_dir, row_id)
     if stored is None:
-        raise PerfArchiveError(f'The request has no stored conversation: {row_id}', 404)
-
-    repro = build_kv_repro_requests(stored.get('request_body'))
-    if repro is None:
         raise PerfArchiveError(f'The request has no replayable request body: {row_id}', 404)
 
+    if norm_level == 'l1':
+        repro = build_kv_repro_l1_requests(stored['turn_bodies'], strip_model=strip_model)
+    else:
+        repro = build_kv_repro_requests(stored.get('request_body'), strip_model=strip_model)
+    if repro is None:
+        raise PerfArchiveError(f'The request has no replayable request body: {row_id}', 404)
+    return stored, repro
+
+
+def query_request_repro(
+    root: str,
+    rel_path: str,
+    run_name: str,
+    row_id: int,
+    *,
+    level: str = 'l0',
+) -> dict:
+    """Return an on-demand L0 (2-step) or L1 (full trace turns 1..k) KV-cache reproduction payload."""
+    from evalscope.perf.utils.report.perf_data import is_agentic_dialogue
+
+    stored, repro = _load_request_repro_bundle(root, rel_path, run_name, row_id, level=level, strip_model=False)
     mode = (
         'agentic'
         if is_agentic_dialogue(stored['messages'], stored.get('reply_message'), stored.get('request_body'))
@@ -673,7 +743,138 @@ def query_request_repro(root: str, rel_path: str, run_name: str, row_id: int) ->
         'row_id': row_id,
         'index': stored['index'],
         'mode': mode,
+        'trace_id': stored.get('trace_id'),
+        'conversation_id': stored.get('conversation_id'),
+        'turn_index': stored.get('turn_index'),
+        'has_trace_l1': bool(stored.get('has_trace_l1')),
         **repro,
+    }
+
+
+def materialize_request_repro(
+    root: str,
+    rel_path: str,
+    run_name: str,
+    row_id: int,
+    *,
+    level: str = 'l0',
+    strip_model: bool = True,
+) -> dict:
+    """Materialize an L0 or L1 KV-cache repro JSONL to ``<root>/_repro/`` for Tasks execution."""
+    stored, repro = _load_request_repro_bundle(root, rel_path, run_name, row_id, level=level, strip_model=strip_model)
+    target_raw = stored.get('request_body') or {}
+    source_model = target_raw.get('model') if isinstance(target_raw.get('model'), str) else None
+    stream_val = target_raw.get('stream')
+    stream = True if stream_val is None else bool(stream_val)
+
+    conv_or_req = stored.get('conversation_id') or stored.get('trace_id') or f"req{stored['index'] or row_id}"
+    turn_idx = stored.get('turn_index')
+    turn_tag = f'T{turn_idx}' if turn_idx is not None else f"req{stored['index'] or row_id}"
+    norm_level = repro['level']
+    digest = hashlib.sha256(
+        f'{rel_path}|{run_name}|{row_id}|{norm_level}|{int(strip_model)}'.encode('utf-8')
+    ).hexdigest()[:8]
+    safe_conv = _safe_slug(conv_or_req, 'trace', max_len=36)
+    file_name = f'repro_{safe_conv}_{turn_tag}_{norm_level}_{digest}.jsonl'
+    file_path = _write_repro_file(root, file_name, repro['jsonl'])
+
+    alias_target = _safe_slug(conv_or_req, 'req', max_len=28)
+    suggested_alias = f'repro_{alias_target}_{turn_tag}_{norm_level.upper()}'
+    return {
+        'file_path': file_path,
+        'file_name': file_name,
+        'level': norm_level,
+        'line_count': repro['line_count'],
+        'warmup_count': repro['warmup_count'],
+        'stream': stream,
+        'suggested_alias': suggested_alias,
+        'source_model': source_model,
+        'trace_id': stored.get('trace_id'),
+        'conversation_id': stored.get('conversation_id'),
+        'turn_index': turn_idx,
+        'model_stripped': bool(strip_model),
+    }
+
+
+def save_uploaded_repro_jsonl(
+    root: str,
+    filename: str,
+    raw_text: str,
+    *,
+    strip_model: bool = True,
+) -> dict:
+    """Validate and persist an uploaded KV-cache repro JSONL under ``<root>/_repro/``."""
+    raw_bytes = raw_text.encode('utf-8', errors='strict')
+    if len(raw_bytes) > _MAX_UPLOAD_REPRO_BYTES:
+        raise PerfArchiveError('Repro JSONL file exceeds the 50 MB limit.', 400)
+
+    cleaned = raw_text.lstrip('\ufeff')
+    normalized: List[dict] = []
+    source_model: Optional[str] = None
+    for line_no, raw_line in enumerate(cleaned.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise PerfArchiveError(f'Line {line_no}: invalid JSON ({exc.msg})', 400) from exc
+        if not isinstance(obj, dict):
+            raise PerfArchiveError(
+                f'Line {line_no}: expected a JSON request object (e.g. {{"messages": [...]}}).',
+                400,
+            )
+        has_messages = isinstance(obj.get('messages'), list) and len(obj['messages']) > 0
+        has_prompt = (isinstance(obj.get('prompt'), str) and bool(obj['prompt'])) or (
+            isinstance(obj.get('prompt'), list) and len(obj['prompt']) > 0
+        )
+        if not (has_messages or has_prompt):
+            raise PerfArchiveError(
+                f'Line {line_no}: request object must include a non-empty "messages" list or "prompt".',
+                400,
+            )
+        req = dict(obj)
+        req.pop('rid', None)
+        if source_model is None and isinstance(req.get('model'), str) and req['model'].strip():
+            source_model = req['model'].strip()
+        if strip_model:
+            req.pop('model', None)
+        normalized.append(req)
+
+    if not normalized:
+        raise PerfArchiveError('The uploaded JSONL file contains no requests.', 400)
+
+    warmup_count = 0
+    for req in normalized[:-1]:
+        if req.get('max_tokens') == 1 or req.get('max_completion_tokens') == 1:
+            warmup_count += 1
+        else:
+            break
+
+    last_stream = normalized[-1].get('stream')
+    stream = True if last_stream is None else bool(last_stream)
+
+    jsonl = '\n'.join(json.dumps(req, ensure_ascii=False) for req in normalized)
+    digest = hashlib.sha256(jsonl.encode('utf-8')).hexdigest()[:8]
+    stem = os.path.splitext(os.path.basename(filename or 'repro.jsonl'))[0]
+    safe_stem = _safe_slug(stem, 'repro', max_len=40)
+    file_name = f'upload_{safe_stem}_{digest}.jsonl'
+    file_path = _write_repro_file(root, file_name, jsonl)
+
+    suggested_alias = safe_stem if safe_stem.lower().startswith('repro_') else f'repro_{safe_stem}'
+    return {
+        'file_path': file_path,
+        'file_name': file_name,
+        'level': 'upload',
+        'line_count': len(normalized),
+        'warmup_count': warmup_count,
+        'stream': stream,
+        'suggested_alias': suggested_alias,
+        'source_model': source_model,
+        'trace_id': None,
+        'conversation_id': None,
+        'turn_index': None,
+        'model_stripped': bool(strip_model),
     }
 
 

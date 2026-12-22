@@ -1,6 +1,7 @@
 <script lang="ts" setup>
-import { NAlert, NButton, NCard, NFlex, NRadioButton, NRadioGroup, NSkeleton, NTag } from 'naive-ui'
+import { NAlert, NButton, NCard, NFlex, NRadioButton, NRadioGroup, NSkeleton, NTag, useMessage } from 'naive-ui'
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { api, format } from '../api/client'
 import type { PerfRequestConversationResponse, PerfRequestReproResponse } from '../api/generated/contracts'
 import { buildQueryKey, useCachedQuery } from '../api/useCachedQuery'
@@ -8,17 +9,28 @@ import { buildQueryKey, useCachedQuery } from '../api/useCachedQuery'
 // so an expanded row shows highlighted content without a stall.
 import { renderMarkdown } from '../domain/markdown/vditorWarmup'
 import { fenced, formatAssistantMessageMarkdown, formatContextMessagesMarkdown } from '../domain/perf/messageMarkdown'
+import {
+  formatReproSummary,
+  MAX_VDITOR_REPRO_CHARS,
+  materializeRequestRepro,
+  previewReproText,
+  type ReproLevel,
+  storePendingRepro,
+} from '../domain/perf/reproHandoff'
 import { dark } from '../state'
 
-const MAX_VDITOR_REPRO_CHARS = 250_000
-
 const props = defineProps<{ root: string; path: string; run: string; rowId: number }>()
+const router = useRouter()
+const message = useMessage()
 
 const view = ref<'formatted' | 'repro'>('formatted')
+const reproLevel = ref<ReproLevel>('l0')
+const materializing = ref(false)
 watch(
   () => [props.root, props.path, props.run, props.rowId],
   () => {
     view.value = 'formatted'
+    reproLevel.value = 'l0'
   },
 )
 
@@ -47,12 +59,13 @@ const reproQuery = useCachedQuery<PerfRequestReproResponse>(
           path: props.path,
           run: props.run,
           row_id: props.rowId,
+          level: reproLevel.value,
         })
       : null,
   (signal) =>
     api<PerfRequestReproResponse>(
       '/api/v1/perf/request-repro',
-      { root_path: props.root, path: props.path, run: props.run, row_id: props.rowId },
+      { root_path: props.root, path: props.path, run: props.run, row_id: props.rowId, level: reproLevel.value },
       signal,
     ),
 )
@@ -114,13 +127,10 @@ const outputMarkdown = computed(() => {
 })
 
 const reproTooLargeForVditor = computed(() => (repro.value?.jsonl.length ?? 0) > MAX_VDITOR_REPRO_CHARS)
-const reproSummary = computed(() => {
-  if (!repro.value) return ''
-  if (repro.value.has_warmup) {
-    return `2 lines · Line 1: KV warmup (max_tokens=1, ${repro.value.warmup_message_count} msgs) · Line 2: Target (${repro.value.target_message_count} msgs)`
-  }
-  return `1 line · Target (${repro.value.target_message_count} msgs, no prior prefix)`
-})
+const reproSummary = computed(() => formatReproSummary(repro.value))
+const reproPreview = computed(() =>
+  repro.value ? previewReproText(repro.value.jsonl) : { text: '', truncated: false },
+)
 
 async function renderActivePanes(): Promise<void> {
   if (loading.value || !data.value) return
@@ -150,15 +160,44 @@ async function renderActivePanes(): Promise<void> {
 function handleDownloadRepro() {
   const payload = repro.value
   if (!payload) return
+  const level = payload.level ?? reproLevel.value
   const blob = new Blob([`${payload.jsonl}\n`], { type: 'application/x-ndjson;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = `repro_req_${payload.index || props.rowId}.jsonl`
+  link.download = `repro_req_${payload.index || props.rowId}_${level}.jsonl`
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
   URL.revokeObjectURL(url)
+}
+
+async function handleReproduceInTasks() {
+  if (materializing.value) return
+  materializing.value = true
+  try {
+    const res = await materializeRequestRepro({
+      rootPath: props.root,
+      path: props.path,
+      run: props.run,
+      rowId: props.rowId,
+      level: reproLevel.value,
+      stripModel: true,
+    })
+    const tracePart = res.conversation_id || res.trace_id || `Request #${repro.value?.index || props.rowId}`
+    const turnPart = res.turn_index != null ? ` · Turn #${res.turn_index}` : ''
+    storePendingRepro({
+      ...res,
+      sourceLabel: `${tracePart}${turnPart} (${res.level.toUpperCase()})`,
+      reportPath: props.path,
+      reportRun: props.run,
+    })
+    await router.push({ path: '/tasks', query: { repro: '1' } })
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    materializing.value = false
+  }
 }
 
 onMounted(() => {
@@ -243,10 +282,23 @@ watch(
           class="conv-card"
         >
           <template #header-extra>
-            <n-flex align="center" :size="10" :wrap="true">
-              <span v-if="reproSummary" class="muted">{{ reproSummary }}</span>
+            <n-flex align="center" :size="8" :wrap="true">
+              <n-radio-group v-model:value="reproLevel" size="small">
+                <n-radio-button value="l0">L0 · 2-step</n-radio-button>
+                <n-radio-button value="l1">L1 · Turns 1..k</n-radio-button>
+              </n-radio-group>
               <n-button size="small" quaternary type="info" :disabled="!repro" @click="handleDownloadRepro">
                 Download JSONL
+              </n-button>
+              <n-button
+                size="small"
+                secondary
+                type="info"
+                :loading="materializing"
+                :disabled="!repro || reproLoading"
+                @click="handleReproduceInTasks"
+              >
+                Reproduce in Tasks
               </n-button>
             </n-flex>
           </template>
@@ -259,7 +311,8 @@ watch(
             <n-button size="tiny" quaternary @click="reproQuery.refresh()">Retry</n-button>
           </n-alert>
           <template v-else-if="repro">
-            <pre v-if="reproTooLargeForVditor" class="raw-repro"><code>{{ repro.jsonl }}</code></pre>
+            <div v-if="reproSummary" class="repro-summary muted">{{ reproSummary }}</div>
+            <pre v-if="reproTooLargeForVditor" class="raw-repro"><code>{{ reproPreview.text }}</code></pre>
             <div v-else class="pane-body"><div ref="reproEl" /></div>
           </template>
         </n-card>
@@ -367,6 +420,10 @@ watch(
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.repro-summary {
+  font-size: 12px;
+  margin-bottom: 8px;
 }
 .status-alert {
   margin-bottom: 2px;

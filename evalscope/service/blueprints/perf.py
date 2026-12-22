@@ -30,6 +30,7 @@ from evalscope.service.api_models import (
     PerfRequestConversationResponse,
     PerfRequestMetricsResponse,
     PerfRequestReproResponse,
+    PerfReproMaterializeResponse,
     PerfRequestsResponse,
     PerfRunsListResponse,
     PerfTracePercentilesResponse,
@@ -517,26 +518,96 @@ def get_perf_request_conversation():
 
 @bp_perf.route('/request-repro', methods=['GET'])
 def get_perf_request_repro():
-    """Return an on-demand 2-step KV-cache reproduction JSONL payload for one request.
+    """Return an on-demand L0 (2-step) or L1 (full trace turns 1..k) KV-cache repro payload.
 
     Query params:
         root_path (str): output root directory
         path      (str): run directory path relative to root
         run       (str): the run sub-dir name (parallel_*/rate_*)
         row_id    (int): the request's ``_rowid`` from the /requests response
+        level     (str): ``l0`` (default, 2-step warmup + target) or ``l1`` (turns 1..k)
     """
     rel_path = request.args.get('path')
     run_name = request.args.get('run')
     row_id = request.args.get('row_id', type=int)
+    level = request.args.get('level', 'l0')
     if not rel_path or not run_name or row_id is None:
         return jsonify({'error': 'path, run and row_id are required'}), 400
     try:
-        result = perf_archive.query_request_repro(_root_path(), rel_path, run_name, row_id)
+        result = perf_archive.query_request_repro(_root_path(), rel_path, run_name, row_id, level=level)
         return json_response(PerfRequestReproResponse, result)
     except PerfArchiveError as e:
         return jsonify({'error': e.message}), e.status
     except Exception as e:
         logger.error(f'Failed to build repro payload for request {row_id} in {rel_path}/{run_name}: {e}')
+        return jsonify({'error': str(e)}), 500
+
+
+@bp_perf.route('/request-repro/materialize', methods=['POST'])
+def materialize_perf_request_repro():
+    """Write an L0 or L1 KV-cache repro JSONL under ``<root>/_repro/`` for Tasks execution."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    rel_path = data.get('path')
+    run_name = data.get('run')
+    raw_row_id = data.get('row_id')
+    if not rel_path or not run_name or raw_row_id is None:
+        return jsonify({'error': 'path, run and row_id are required'}), 400
+    try:
+        row_id = int(raw_row_id)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'row_id must be an integer'}), 400
+    level = str(data.get('level') or 'l0')
+    strip_model = data.get('strip_model', True) is not False
+    root = data.get('root_path') or _root_path()
+    try:
+        result = perf_archive.materialize_request_repro(
+            root,
+            rel_path,
+            run_name,
+            row_id,
+            level=level,
+            strip_model=strip_model,
+        )
+        return json_response(PerfReproMaterializeResponse, result)
+    except PerfArchiveError as e:
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        logger.error(f'Failed to materialize repro JSONL for request {row_id} in {rel_path}/{run_name}: {e}')
+        return jsonify({'error': str(e)}), 500
+
+
+@bp_perf.route('/repro/upload', methods=['POST'])
+def upload_perf_repro():
+    """Validate and save a local KV-cache repro JSONL under ``<root>/_repro/`` for Tasks execution."""
+    if 'file' in request.files:
+        uploaded = request.files['file']
+        filename = uploaded.filename or 'repro.jsonl'
+        raw_bytes = uploaded.read()
+        try:
+            raw_text = raw_bytes.decode('utf-8')
+        except UnicodeDecodeError:
+            return jsonify({'error': 'Uploaded file must be valid UTF-8 text'}), 400
+        strip_raw = request.form.get('strip_model', 'true').strip().lower()
+        strip_model = strip_raw not in ('0', 'false', 'no')
+        root = request.form.get('root_path') or _root_path()
+    else:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get('content'), str):
+            return jsonify({'error': 'Upload a "file" (multipart/form-data) or JSON with "content"'}), 400
+        filename = str(data.get('filename') or 'repro.jsonl')
+        raw_text = data['content']
+        strip_model = data.get('strip_model', True) is not False
+        root = data.get('root_path') or _root_path()
+
+    try:
+        result = perf_archive.save_uploaded_repro_jsonl(root, filename, raw_text, strip_model=strip_model)
+        return json_response(PerfReproMaterializeResponse, result)
+    except PerfArchiveError as e:
+        return jsonify({'error': e.message}), e.status
+    except Exception as e:
+        logger.error(f'Failed to save uploaded repro JSONL {filename}: {e}')
         return jsonify({'error': str(e)}), 500
 
 

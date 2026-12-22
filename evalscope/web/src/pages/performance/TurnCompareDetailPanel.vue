@@ -1,7 +1,19 @@
 <script lang="ts" setup>
 import type { DataTableColumns } from 'naive-ui'
-import { NAlert, NButton, NCard, NDataTable, NFlex, NRadioButton, NRadioGroup, NSkeleton, NTag } from 'naive-ui'
+import {
+  NAlert,
+  NButton,
+  NCard,
+  NDataTable,
+  NFlex,
+  NRadioButton,
+  NRadioGroup,
+  NSkeleton,
+  NTag,
+  useMessage,
+} from 'naive-ui'
 import { computed, h, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { api, format } from '../../api/client'
 import type {
   PerfAiJudgeTurn,
@@ -15,10 +27,16 @@ import {
   formatAssistantMessageMarkdown,
   formatContextMessagesMarkdown,
 } from '../../domain/perf/messageMarkdown'
+import {
+  formatReproSummary,
+  MAX_VDITOR_REPRO_CHARS,
+  materializeRequestRepro,
+  previewReproText,
+  type ReproLevel,
+  storePendingRepro,
+} from '../../domain/perf/reproHandoff'
 import type { HeatmapCell } from '../../domain/perf/traceHeatmap'
 import { dark } from '../../state'
-
-const MAX_VDITOR_REPRO_CHARS = 250_000
 
 const props = defineProps<{
   cell: HeatmapCell
@@ -39,11 +57,16 @@ const emit = defineEmits<{
   close: []
 }>()
 
+const router = useRouter()
+const message = useMessage()
 const view = ref<'output' | 'context' | 'repro'>('output')
+const reproLevel = ref<ReproLevel>('l0')
+const materializingSide = ref<'baseline' | 'candidate' | null>(null)
 watch(
   () => props.cell.key,
   () => {
     if (view.value === 'repro') view.value = 'output'
+    reproLevel.value = 'l0'
   },
 )
 
@@ -94,12 +117,19 @@ const bReproQuery = useCachedQuery<PerfRequestReproResponse>(
           path: props.baselinePath,
           run: props.baselineRun,
           row_id: bRowId.value,
+          level: reproLevel.value,
         })
       : null,
   (signal) =>
     api<PerfRequestReproResponse>(
       '/api/v1/perf/request-repro',
-      { root_path: props.root, path: props.baselinePath, run: props.baselineRun, row_id: bRowId.value! },
+      {
+        root_path: props.root,
+        path: props.baselinePath,
+        run: props.baselineRun,
+        row_id: bRowId.value!,
+        level: reproLevel.value,
+      },
       signal,
     ),
 )
@@ -112,12 +142,19 @@ const cReproQuery = useCachedQuery<PerfRequestReproResponse>(
           path: props.candidatePath,
           run: props.candidateRun,
           row_id: cRowId.value,
+          level: reproLevel.value,
         })
       : null,
   (signal) =>
     api<PerfRequestReproResponse>(
       '/api/v1/perf/request-repro',
-      { root_path: props.root, path: props.candidatePath, run: props.candidateRun, row_id: cRowId.value! },
+      {
+        root_path: props.root,
+        path: props.candidatePath,
+        run: props.candidateRun,
+        row_id: cRowId.value!,
+        level: reproLevel.value,
+      },
       signal,
     ),
 )
@@ -380,6 +417,14 @@ const cContextMd = computed(() => contextMdOf(cConv.value, cRowId.value == null)
 
 const bReproTooLarge = computed(() => (bRepro.value?.jsonl.length ?? 0) > MAX_VDITOR_REPRO_CHARS)
 const cReproTooLarge = computed(() => (cRepro.value?.jsonl.length ?? 0) > MAX_VDITOR_REPRO_CHARS)
+const bReproSummary = computed(() => formatReproSummary(bRepro.value))
+const cReproSummary = computed(() => formatReproSummary(cRepro.value))
+const bReproPreview = computed(() =>
+  bRepro.value ? previewReproText(bRepro.value.jsonl) : { text: '', truncated: false },
+)
+const cReproPreview = computed(() =>
+  cRepro.value ? previewReproText(cRepro.value.jsonl) : { text: '', truncated: false },
+)
 
 const promptTokenMismatch = computed(() => {
   const bp = props.cell.baselineReq?.prompt_tokens
@@ -425,15 +470,47 @@ async function renderPanes(): Promise<void> {
 
 function downloadRepro(side: 'baseline' | 'candidate', payload: PerfRequestReproResponse | undefined): void {
   if (!payload) return
+  const level = payload.level ?? reproLevel.value
   const blob = new Blob([`${payload.jsonl}\n`], { type: 'application/x-ndjson;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = `repro_${side}_turn_${props.cell.turn}_req_${payload.index || payload.row_id}.jsonl`
+  link.download = `repro_${side}_turn_${props.cell.turn}_req_${payload.index || payload.row_id}_${level}.jsonl`
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
   URL.revokeObjectURL(url)
+}
+
+async function reproduceSideInTasks(side: 'baseline' | 'candidate'): Promise<void> {
+  if (materializingSide.value) return
+  const rowId = side === 'baseline' ? bRowId.value : cRowId.value
+  if (rowId == null) return
+  const reportPath = side === 'baseline' ? props.baselinePath : props.candidatePath
+  const reportRun = side === 'baseline' ? props.baselineRun : props.candidateRun
+  materializingSide.value = side
+  try {
+    const res = await materializeRequestRepro({
+      rootPath: props.root,
+      path: reportPath,
+      run: reportRun,
+      rowId,
+      level: reproLevel.value,
+      stripModel: true,
+    })
+    const sideLabel = side === 'baseline' ? 'Baseline' : 'Candidate'
+    storePendingRepro({
+      ...res,
+      sourceLabel: `${sideLabel} · ${props.cell.traceDisplayName} · Turn #${props.cell.turn} (${res.level.toUpperCase()})`,
+      reportPath,
+      reportRun,
+    })
+    await router.push({ path: '/tasks', query: { repro: '1' } })
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    materializingSide.value = null
+  }
 }
 
 onMounted(() => {
@@ -630,37 +707,74 @@ watch(
       </n-card>
     </div>
 
-    <div v-else class="side-grid">
-      <n-card size="small" title="Baseline KV Repro (JSONL)" :bordered="true" :segmented="{ content: true }" class="side-card">
-        <template #header-extra>
-          <n-button size="tiny" quaternary type="info" :disabled="!bRepro" @click="downloadRepro('baseline', bRepro)">
-            Download JSONL
-          </n-button>
-        </template>
-        <div v-if="bReproQuery.loading.value" class="skeleton-body"><n-skeleton text :repeat="3" /></div>
-        <n-alert v-else-if="bReproQuery.error.value" type="error">{{ bReproQuery.error.value }}</n-alert>
-        <template v-else-if="bRepro">
-          <pre v-if="bReproTooLarge" class="raw-repro"><code>{{ bRepro.jsonl }}</code></pre>
-          <div v-else class="pane-body"><div ref="bReproEl" /></div>
-        </template>
-        <span v-else class="muted">Unavailable.</span>
-      </n-card>
+    <template v-else>
+      <n-flex align="center" justify="space-between" :size="10" :wrap="true" class="repro-level-bar">
+        <n-radio-group v-model:value="reproLevel" size="small">
+          <n-radio-button value="l0">L0 · 2-step warmup</n-radio-button>
+          <n-radio-button value="l1">L1 · Full trace (Turns 1..{{ cell.turn }})</n-radio-button>
+        </n-radio-group>
+        <span class="muted repro-level-hint">
+          Prior turns use <code>max_tokens=1</code>; target Turn #{{ cell.turn }} keeps original parameters.
+        </span>
+      </n-flex>
+      <div class="side-grid">
+        <n-card size="small" title="Baseline KV Repro (JSONL)" :bordered="true" :segmented="{ content: true }" class="side-card">
+          <template #header-extra>
+            <n-flex align="center" :size="6" :wrap="false">
+              <n-button size="tiny" quaternary type="info" :disabled="!bRepro" @click="downloadRepro('baseline', bRepro)">
+                Download JSONL
+              </n-button>
+              <n-button
+                size="tiny"
+                secondary
+                type="info"
+                :loading="materializingSide === 'baseline'"
+                :disabled="!bRepro || bReproQuery.loading.value"
+                @click="reproduceSideInTasks('baseline')"
+              >
+                Reproduce in Tasks
+              </n-button>
+            </n-flex>
+          </template>
+          <div v-if="bReproQuery.loading.value" class="skeleton-body"><n-skeleton text :repeat="3" /></div>
+          <n-alert v-else-if="bReproQuery.error.value" type="error">{{ bReproQuery.error.value }}</n-alert>
+          <template v-else-if="bRepro">
+            <div v-if="bReproSummary" class="repro-summary muted">{{ bReproSummary }}</div>
+            <pre v-if="bReproTooLarge" class="raw-repro"><code>{{ bReproPreview.text }}</code></pre>
+            <div v-else class="pane-body"><div ref="bReproEl" /></div>
+          </template>
+          <span v-else class="muted">Unavailable.</span>
+        </n-card>
 
-      <n-card size="small" title="Candidate KV Repro (JSONL)" :bordered="true" :segmented="{ content: true }" class="side-card">
-        <template #header-extra>
-          <n-button size="tiny" quaternary type="info" :disabled="!cRepro" @click="downloadRepro('candidate', cRepro)">
-            Download JSONL
-          </n-button>
-        </template>
-        <div v-if="cReproQuery.loading.value" class="skeleton-body"><n-skeleton text :repeat="3" /></div>
-        <n-alert v-else-if="cReproQuery.error.value" type="error">{{ cReproQuery.error.value }}</n-alert>
-        <template v-else-if="cRepro">
-          <pre v-if="cReproTooLarge" class="raw-repro"><code>{{ cRepro.jsonl }}</code></pre>
-          <div v-else class="pane-body"><div ref="cReproEl" /></div>
-        </template>
-        <span v-else class="muted">Unavailable.</span>
-      </n-card>
-    </div>
+        <n-card size="small" title="Candidate KV Repro (JSONL)" :bordered="true" :segmented="{ content: true }" class="side-card">
+          <template #header-extra>
+            <n-flex align="center" :size="6" :wrap="false">
+              <n-button size="tiny" quaternary type="info" :disabled="!cRepro" @click="downloadRepro('candidate', cRepro)">
+                Download JSONL
+              </n-button>
+              <n-button
+                size="tiny"
+                secondary
+                type="info"
+                :loading="materializingSide === 'candidate'"
+                :disabled="!cRepro || cReproQuery.loading.value"
+                @click="reproduceSideInTasks('candidate')"
+              >
+                Reproduce in Tasks
+              </n-button>
+            </n-flex>
+          </template>
+          <div v-if="cReproQuery.loading.value" class="skeleton-body"><n-skeleton text :repeat="3" /></div>
+          <n-alert v-else-if="cReproQuery.error.value" type="error">{{ cReproQuery.error.value }}</n-alert>
+          <template v-else-if="cRepro">
+            <div v-if="cReproSummary" class="repro-summary muted">{{ cReproSummary }}</div>
+            <pre v-if="cReproTooLarge" class="raw-repro"><code>{{ cReproPreview.text }}</code></pre>
+            <div v-else class="pane-body"><div ref="cReproEl" /></div>
+          </template>
+          <span v-else class="muted">Unavailable.</span>
+        </n-card>
+      </div>
+    </template>
   </n-card>
 </template>
 
@@ -810,6 +924,16 @@ watch(
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.repro-level-bar {
+  margin-bottom: 10px;
+}
+.repro-level-hint {
+  font-size: 12px;
+}
+.repro-summary {
+  font-size: 12px;
+  margin-bottom: 8px;
 }
 @media (max-width: 960px) {
   .side-grid {

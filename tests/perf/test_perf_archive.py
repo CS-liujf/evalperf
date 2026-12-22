@@ -687,6 +687,161 @@ class TestPerfArchive(unittest.TestCase):
         self.assertEqual(res.status_code, 409)
         self.assertTrue(os.path.isdir(os.path.join(self.tmp, self.svc_rel)))
 
+    def test_request_repro_l1_materialize_and_upload(self):
+        import io
+        from evalscope.perf.arguments import Arguments
+        from evalscope.perf.plugin.api.openai_api import OpenaiPlugin
+        from evalscope.perf.plugin.datasets.line_by_line import LineByLineDatasetPlugin
+        from evalscope.perf.utils.benchmark_util import BenchmarkData
+        from evalscope.perf.utils.db_util import create_result_table, insert_benchmark_data
+
+        rel = os.path.join('20260107_100000', 'repro-l1-model')
+        sub_name = 'parallel_2_number_2'
+        _make_run(os.path.join(self.tmp, rel), with_html=False, sub_name=sub_name)
+        sub_dir = os.path.join(self.tmp, rel, sub_name)
+        db_path = os.path.join(sub_dir, 'benchmark_data.db')
+
+        tools = [{'type': 'function', 'function': {'name': 'bash', 'parameters': {'type': 'object'}}}]
+        t1_msgs = [{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': 'turn 1'}]
+        t2_msgs = [*t1_msgs, {'role': 'assistant', 'content': 'a1'}, {'role': 'user', 'content': 'turn 2'}]
+        t3_msgs = [*t2_msgs, {'role': 'assistant', 'content': 'a2'}, {'role': 'user', 'content': 'turn 3'}]
+        other_msgs = [{'role': 'user', 'content': 'unrelated trace'}]
+
+        def make_req(msgs, max_tokens, rid):
+            return {
+                'model': 'old-model-v1',
+                'messages': msgs,
+                'tools': tools,
+                'max_tokens': max_tokens,
+                'temperature': 0.0,
+                'stream': True,
+                'rid': rid,
+            }
+
+        with sqlite3.connect(db_path) as conn:
+            cur = conn.cursor()
+            create_result_table(cur)
+            rows = [
+                # rowid 1: trace_a turn 1
+                ('trace_a', 'sympy__1', 1, make_req(t1_msgs, 512, 'r1'), 1.0, 2.0),
+                # rowid 2: trace_b turn 1 (interleaved, must be excluded from trace_a L1)
+                ('trace_b', 'django__2', 1, make_req(other_msgs, 256, 'r2'), 1.2, 2.5),
+                # rowid 3: trace_a turn 2
+                ('trace_a', 'sympy__1', 2, make_req(t2_msgs, 512, 'r3'), 3.0, 4.0),
+                # rowid 4: trace_a turn 3 (target)
+                ('trace_a', 'sympy__1', 3, make_req(t3_msgs, 1024, 'r4'), 5.0, 7.0),
+            ]
+            for tid, cid, turn, req, st, et in rows:
+                bd = BenchmarkData(
+                    request=json.dumps(req),
+                    start_time=st,
+                    completed_time=et,
+                    query_latency=et - st,
+                    first_chunk_latency=0.3,
+                    prompt_tokens=100 * turn,
+                    completion_tokens=20,
+                    real_cached_tokens=50 * (turn - 1),
+                    success=True,
+                    is_stream=True,
+                    trace_id=tid,
+                    conversation_id=cid,
+                    input_num_turns=turn,
+                )
+                insert_benchmark_data(cur, bd)
+            conn.commit()
+
+        base = {'root_path': self.tmp, 'path': rel, 'run': sub_name}
+
+        # L0 on rowid 4 -> 2 lines (prefix up to last assistant + target)
+        l0 = self.client.get('/api/v1/perf/request-repro', query_string={**base, 'row_id': 4, 'level': 'l0'}).get_json()
+        self.assertEqual(l0['level'], 'l0')
+        self.assertEqual(l0['line_count'], 2)
+        self.assertEqual(l0['warmup_count'], 1)
+        self.assertTrue(l0['has_trace_l1'])
+        self.assertEqual(l0['conversation_id'], 'sympy__1')
+        self.assertEqual(l0['turn_index'], 3)
+
+        # L1 on rowid 4 -> 3 lines (Turns 1, 2 with max_tokens=1 + Turn 3 with max_tokens=1024; trace_b excluded)
+        l1_res = self.client.get('/api/v1/perf/request-repro', query_string={**base, 'row_id': 4, 'level': 'l1'})
+        self.assertEqual(l1_res.status_code, 200)
+        l1 = l1_res.get_json()
+        self.assertEqual(l1['level'], 'l1')
+        self.assertEqual(l1['line_count'], 3)
+        self.assertEqual(l1['warmup_count'], 2)
+        l1_lines = [json.loads(line) for line in l1['jsonl'].splitlines()]
+        self.assertEqual([x['messages'] for x in l1_lines], [t1_msgs, t2_msgs, t3_msgs])
+        self.assertEqual([x['max_tokens'] for x in l1_lines], [1, 1, 1024])
+        self.assertTrue(all('rid' not in x for x in l1_lines))
+
+        # Invalid level rejected
+        bad = self.client.get('/api/v1/perf/request-repro', query_string={**base, 'row_id': 4, 'level': 'l9'})
+        self.assertEqual(bad.status_code, 400)
+
+        # Materialize L1 to disk with strip_model=True
+        mat_res = self.client.post(
+            '/api/v1/perf/request-repro/materialize',
+            json={**base, 'row_id': 4, 'level': 'l1', 'strip_model': True},
+        )
+        self.assertEqual(mat_res.status_code, 200)
+        mat = mat_res.get_json()
+        self.assertTrue(os.path.isfile(mat['file_path']))
+        self.assertIn(os.sep + '_repro' + os.sep, mat['file_path'])
+        self.assertEqual(mat['line_count'], 3)
+        self.assertEqual(mat['warmup_count'], 2)
+        self.assertEqual(mat['source_model'], 'old-model-v1')
+        self.assertTrue(mat['model_stripped'])
+
+        # _repro directory is ignored by perf run discovery
+        listed = self.client.get('/api/v1/perf/list', query_string={'root_path': self.tmp}).get_json()['runs']
+        self.assertTrue(all('_repro' not in r['path'] for r in listed))
+
+        # Feed materialized JSONL into LineByLineDatasetPlugin + OpenaiPlugin with a DIFFERENT model name
+        args = Arguments(
+            model='new-model-v2',
+            url='http://127.0.0.1:8000/v1/chat/completions',
+            dataset='line_by_line',
+            dataset_path=mat['file_path'],
+            parallel=1,
+            number=mat['line_count'],
+            max_output_tokens=2048,
+        )
+        plugin = LineByLineDatasetPlugin(args)
+        api = OpenaiPlugin(args)
+        built = [api.build_request(item) for item in plugin.build_messages()]
+        self.assertEqual(len(built), 3)
+        self.assertEqual([req['model'] for req in built], ['new-model-v2', 'new-model-v2', 'new-model-v2'])
+        self.assertEqual([req['max_tokens'] for req in built], [1, 1, 1024])
+        self.assertEqual([req['messages'] for req in built], [t1_msgs, t2_msgs, t3_msgs])
+
+        # Upload endpoint (multipart/form-data) strips model & rid and detects warmup count
+        upload_res = self.client.post(
+            '/api/v1/perf/repro/upload',
+            data={
+                'root_path': self.tmp,
+                'strip_model': 'true',
+                'file': (io.BytesIO(l1['jsonl'].encode('utf-8')), 'colleague_trace.jsonl'),
+            },
+            content_type='multipart/form-data',
+        )
+        self.assertEqual(upload_res.status_code, 200)
+        up = upload_res.get_json()
+        self.assertEqual(up['level'], 'upload')
+        self.assertEqual(up['line_count'], 3)
+        self.assertEqual(up['warmup_count'], 2)
+        self.assertEqual(up['source_model'], 'old-model-v1')
+        self.assertTrue(os.path.isfile(up['file_path']))
+        with open(up['file_path'], 'r', encoding='utf-8') as f:
+            saved_lines = [json.loads(line) for line in f if line.strip()]
+        self.assertTrue(all('model' not in x and 'rid' not in x for x in saved_lines))
+        self.assertEqual([x['max_tokens'] for x in saved_lines], [1, 1, 1024])
+
+        # Invalid upload rejected with 400
+        bad_up = self.client.post(
+            '/api/v1/perf/repro/upload',
+            json={'root_path': self.tmp, 'filename': 'bad.jsonl', 'content': '{"not_messages": 1}\n'},
+        )
+        self.assertEqual(bad_up.status_code, 400)
+
 
 if __name__ == '__main__':
     unittest.main()

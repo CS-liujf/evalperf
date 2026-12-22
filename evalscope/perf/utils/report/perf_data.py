@@ -631,6 +631,9 @@ class RunLoader:
                     'status_code',
                     'decode_errors',
                     'sse_parse_errors',
+                    'trace_id',
+                    'conversation_id',
+                    'turn_index',
                 ):
                     if opt_col in columns:
                         select_cols.append(opt_col)
@@ -687,6 +690,88 @@ class RunLoader:
             'status_code': int(row['status_code']) if 'status_code' in row_keys and row['status_code'] is not None else None,
             'decode_errors': int(row['decode_errors']) if 'decode_errors' in row_keys and row['decode_errors'] else 0,
             'sse_parse_errors': int(row['sse_parse_errors']) if 'sse_parse_errors' in row_keys and row['sse_parse_errors'] else 0,
+            'trace_id': row['trace_id'] if 'trace_id' in row_keys and isinstance(row['trace_id'], str) and row['trace_id'] else None,
+            'conversation_id': (
+                row['conversation_id']
+                if 'conversation_id' in row_keys and isinstance(row['conversation_id'], str) and row['conversation_id']
+                else None
+            ),
+            'turn_index': int(row['turn_index']) if 'turn_index' in row_keys and row['turn_index'] is not None else None,
+        }
+
+    @staticmethod
+    def load_trace_requests_up_to(run_dir: str, rowid: int) -> Optional[Dict[str, Any]]:
+        """Load the target request dialogue plus all preceding request bodies of its trace (L1).
+
+        When ``trace_id`` is recorded on the target row, every stored turn of that trace
+        up to and including ``rowid`` is returned verbatim in turn/sent order. When the DB
+        predates ``trace_id``, multi-turn progressive prefixes are synthesized from the
+        target's ``messages`` list so L1 still works seamlessly.
+        """
+        stored = RunLoader.load_request_dialogue(run_dir, rowid)
+        if stored is None:
+            return None
+        target_body = stored.get('request_body')
+        if not isinstance(target_body, dict) or not isinstance(target_body.get('messages'), list):
+            return None
+
+        turn_bodies: List[Dict[str, Any]] = []
+        trace_id = stored.get('trace_id')
+        db_path = os.path.join(run_dir, 'benchmark_data.db')
+
+        if trace_id and os.path.exists(db_path):
+            try:
+                with sqlite3.connect(db_path) as conn:
+                    conn.row_factory = sqlite3.Row
+                    cursor = conn.cursor()
+                    columns = {row[1] for row in cursor.execute('PRAGMA table_info(result)')}
+                    if {'request', 'trace_id'} <= columns:
+                        order_parts: List[str] = []
+                        if 'turn_index' in columns:
+                            order_parts.append('CASE WHEN turn_index IS NULL THEN 1 ELSE 0 END')
+                            order_parts.append('turn_index')
+                        if 'start_time' in columns:
+                            order_parts.append('start_time')
+                        order_parts.append('rowid')
+                        order_sql = ', '.join(order_parts)
+                        cursor.execute(
+                            f'SELECT rowid, request FROM result WHERE trace_id = ? ORDER BY {order_sql}',
+                            (trace_id,),
+                        )
+                        reached_target = False
+                        for row in cursor.fetchall():
+                            try:
+                                body = json.loads(row['request']) if row['request'] else None
+                            except (json.JSONDecodeError, TypeError):
+                                body = None
+                            if isinstance(body, dict) and isinstance(body.get('messages'), list):
+                                turn_bodies.append(body)
+                            if int(row['rowid']) == int(rowid):
+                                reached_target = True
+                                break
+                        if not reached_target:
+                            turn_bodies = []
+            except Exception as exc:
+                logger.warning(f'Failed to read trace requests for row {rowid} from {db_path}: {exc}')
+                turn_bodies = []
+
+        if not turn_bodies:
+            # Fallback for single-turn or legacy DBs without trace_id: reconstruct progressive
+            # prefixes at every assistant boundary inside target_body['messages'].
+            msgs = target_body['messages']
+            assistant_indices = [i for i, m in enumerate(msgs) if isinstance(m, dict) and m.get('role') == 'assistant']
+            for cutoff in assistant_indices:
+                if cutoff <= 0:
+                    continue
+                prefix_body = copy.deepcopy(target_body)
+                prefix_body['messages'] = msgs[:cutoff]
+                turn_bodies.append(prefix_body)
+            turn_bodies.append(target_body)
+
+        return {
+            **stored,
+            'turn_bodies': turn_bodies,
+            'has_trace_l1': len(turn_bodies) > 1,
         }
 
 
@@ -982,8 +1067,31 @@ def agentic_previous_step(messages: List[Any]) -> Tuple[List[Dict[str, Any]], in
     return step_messages, step_index, omitted
 
 
-def build_kv_repro_requests(request_body: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Build a 2-step OpenAI JSONL reproduction payload (KV-cache warmup + target).
+def _sanitize_repro_request(
+    body: Dict[str, Any],
+    *,
+    strip_model: bool = False,
+    force_one_token: bool = False,
+) -> Dict[str, Any]:
+    """Normalize a stored OpenAI request body for KV-cache reproduction."""
+    req = copy.deepcopy(body)
+    # Strip EvalScope's internal request tracking id so strict OpenAI servers accept the body.
+    req.pop('rid', None)
+    if strip_model:
+        req.pop('model', None)
+    if force_one_token:
+        req['max_tokens'] = 1
+        if 'max_completion_tokens' in req:
+            req['max_completion_tokens'] = 1
+    return req
+
+
+def build_kv_repro_requests(
+    request_body: Optional[Dict[str, Any]],
+    *,
+    strip_model: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Build an L0 2-step OpenAI JSONL reproduction payload (KV-cache warmup + target).
 
     Line 1 (warmup, omitted on step 1) sends the exact message prefix up to the
     last historical assistant message with identical ``tools`` / template kwargs
@@ -993,30 +1101,67 @@ def build_kv_repro_requests(request_body: Optional[Dict[str, Any]]) -> Optional[
     if not isinstance(request_body, dict) or not isinstance(request_body.get('messages'), list):
         return None
 
-    target = copy.deepcopy(request_body)
-    # Strip EvalScope's internal request tracking id so strict OpenAI servers accept the body.
-    target.pop('rid', None)
+    target = _sanitize_repro_request(request_body, strip_model=strip_model, force_one_token=False)
     msgs = target['messages']
     assistant_indices = [i for i, m in enumerate(msgs) if isinstance(m, dict) and m.get('role') == 'assistant']
 
     requests: List[Dict[str, Any]] = []
     warmup_count = 0
+    warmup_message_count = 0
     if assistant_indices and assistant_indices[-1] > 0:
         cutoff = assistant_indices[-1]
-        warmup = copy.deepcopy(target)
-        warmup['messages'] = msgs[:cutoff]
-        warmup['max_tokens'] = 1
-        if 'max_completion_tokens' in warmup:
-            warmup['max_completion_tokens'] = 1
+        warmup = _sanitize_repro_request(request_body, strip_model=strip_model, force_one_token=True)
+        warmup['messages'] = copy.deepcopy(msgs[:cutoff])
         requests.append(warmup)
-        warmup_count = len(warmup['messages'])
+        warmup_count = 1
+        warmup_message_count = len(warmup['messages'])
 
     requests.append(target)
     jsonl = '\n'.join(json.dumps(req, ensure_ascii=False) for req in requests)
     return {
+        'level': 'l0',
         'has_warmup': warmup_count > 0,
-        'warmup_message_count': warmup_count,
+        'warmup_count': warmup_count,
+        'warmup_message_count': warmup_message_count,
         'target_message_count': len(msgs),
+        'line_count': len(requests),
+        'requests': requests,
+        'jsonl': jsonl,
+    }
+
+
+def build_kv_repro_l1_requests(
+    turn_bodies: List[Dict[str, Any]],
+    *,
+    strip_model: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Build an L1 full-trace OpenAI JSONL reproduction payload (Turns 1..k).
+
+    Turns ``1..k-1`` are replayed sequentially with ``max_tokens=1`` so the server
+    builds prefix KV / Mamba state through the exact same per-turn incremental
+    prefill shapes as the original run. Turn ``k`` (the last entry) keeps its
+    original generation parameters untouched.
+    """
+    valid = [b for b in turn_bodies if isinstance(b, dict) and isinstance(b.get('messages'), list)]
+    if not valid:
+        return None
+
+    requests: List[Dict[str, Any]] = []
+    for idx, body in enumerate(valid):
+        is_target = idx == len(valid) - 1
+        requests.append(_sanitize_repro_request(body, strip_model=strip_model, force_one_token=not is_target))
+
+    warmup_count = max(0, len(requests) - 1)
+    warmup_message_count = len(requests[-2]['messages']) if len(requests) > 1 else 0
+    target_message_count = len(requests[-1]['messages'])
+    jsonl = '\n'.join(json.dumps(req, ensure_ascii=False) for req in requests)
+    return {
+        'level': 'l1',
+        'has_warmup': warmup_count > 0,
+        'warmup_count': warmup_count,
+        'warmup_message_count': warmup_message_count,
+        'target_message_count': target_message_count,
+        'line_count': len(requests),
         'requests': requests,
         'jsonl': jsonl,
     }

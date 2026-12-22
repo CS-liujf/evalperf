@@ -25,7 +25,7 @@ export const PERF_DATASET_GUIDE_MD = `
 | 选项 | 需要 Tokenizer | \`Dataset path\` | 用途 |
 | --- | :---: | :---: | --- |
 | \`custom\` | 否 | 必填 | 按行读取本地纯文本文件，每行作为一条 prompt。 |
-| \`line_by_line\` | 否 | 必填 | 增强版按行读取，每行支持纯文本、OpenAI \`messages\` JSON 数组，或完整请求体 JSON 对象（可自带每条独立的 \`temperature\` / \`max_tokens\`）。 |
+| \`line_by_line\` | 否 | 必填 | 增强版按行读取，每行支持纯文本、OpenAI \`messages\` JSON 数组，或完整请求体 JSON 对象（可自带每条独立的 \`temperature\` / \`max_tokens\`）。**KV Repro（L0 / L1）** 也基于此数据集串行回放（\`Parallel = 1\`、\`Request count = 行数\`、关闭 \`Multi-turn\`、留空 \`Max output tokens\`）。 |
 | \`workload_trace\` | 否 | 必填 | 回放线上录制的生产流量 JSONL，按原始到达时间模式发压（支持 \`dataset_args\` 配倍速 \`speed\`、按录制长度复现输出 \`match_output_length\` 等）。 |
 
 ### 4. 多轮对话 & Agent 轨迹（配合 \`Multi-turn\` 使用）

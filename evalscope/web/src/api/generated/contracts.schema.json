@@ -2655,6 +2655,96 @@
       ],
       "type": "object"
     },
+    "PerfReproMaterializeResponse": {
+      "additionalProperties": false,
+      "description": "Server-side materialized (or uploaded) KV-cache repro JSONL ready for line_by_line execution.",
+      "properties": {
+        "conversation_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "file_name": {
+          "type": "string"
+        },
+        "file_path": {
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "l0",
+            "l1",
+            "upload"
+          ],
+          "type": "string"
+        },
+        "line_count": {
+          "type": "integer"
+        },
+        "model_stripped": {
+          "default": true,
+          "type": "boolean"
+        },
+        "source_model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stream": {
+          "default": true,
+          "type": "boolean"
+        },
+        "suggested_alias": {
+          "type": "string"
+        },
+        "trace_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "turn_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "warmup_count": {
+          "default": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file_path",
+        "file_name",
+        "level",
+        "line_count",
+        "suggested_alias"
+      ],
+      "type": "object"
+    },
     "PerfRequestConversationResponse": {
       "additionalProperties": false,
       "description": "Conversation window for one request row (last two turns for chat, previous step + reply for agentic).",
@@ -3155,8 +3245,23 @@
     },
     "PerfRequestReproResponse": {
       "additionalProperties": false,
-      "description": "On-demand 2-step KV-cache reproduction payload (warmup + target) for one request.",
+      "description": "On-demand L0 (2-step) or L1 (full trace turns 1..k) KV-cache reproduction payload.",
       "properties": {
+        "conversation_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "has_trace_l1": {
+          "default": false,
+          "type": "boolean"
+        },
         "has_warmup": {
           "type": "boolean"
         },
@@ -3165,6 +3270,18 @@
         },
         "jsonl": {
           "type": "string"
+        },
+        "level": {
+          "default": "l0",
+          "enum": [
+            "l0",
+            "l1"
+          ],
+          "type": "string"
+        },
+        "line_count": {
+          "default": 1,
+          "type": "integer"
         },
         "mode": {
           "enum": [
@@ -3184,6 +3301,32 @@
           "type": "integer"
         },
         "target_message_count": {
+          "default": 0,
+          "type": "integer"
+        },
+        "trace_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "turn_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "warmup_count": {
           "default": 0,
           "type": "integer"
         },
@@ -5095,6 +5238,9 @@
     "perf_metrics": {
       "$ref": "#/$defs/PerfMetrics"
     },
+    "perf_repro_materialize_response": {
+      "$ref": "#/$defs/PerfReproMaterializeResponse"
+    },
     "perf_request_conversation_response": {
       "$ref": "#/$defs/PerfRequestConversationResponse"
     },
@@ -5198,6 +5344,7 @@
     "perf_conversation_message",
     "perf_request_conversation_response",
     "perf_request_repro_response",
+    "perf_repro_materialize_response",
     "perf_request_metrics",
     "perf_trace_item",
     "perf_trace_summary_row",

@@ -127,7 +127,8 @@ class OpenaiPlugin(DefaultApiPlugin):
         if param.model is not None:
             _set('model', param.model)
         if param.max_output_tokens is not None:
-            _set('max_tokens', _sample_int_or_range(param.max_output_tokens))
+            if not (preserve_existing and 'max_completion_tokens' in payload):
+                _set('max_tokens', _sample_int_or_range(param.max_output_tokens))
         if param.min_output_tokens is not None:
             _set('min_tokens', param.min_output_tokens)
         if param.frequency_penalty is not None:

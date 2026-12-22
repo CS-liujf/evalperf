@@ -24,7 +24,7 @@ import {
   useNotification,
 } from 'naive-ui'
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api/client'
 import type {
   ActiveTaskInfo,
@@ -37,7 +37,8 @@ import { buildQueryKey, useCachedQuery } from '../../api/useCachedQuery'
 // Imported for its warm-up: the markdown engine starts loading as soon as the Tasks page does,
 // so a payload preview opens already highlighted. It is the pipeline the benchmark pages use.
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
-import { dark } from '../../state'
+import { consumePendingRepro, type PendingReproHandoff, uploadReproJsonl } from '../../domain/perf/reproHandoff'
+import { dark, rootPath } from '../../state'
 import TaskConfigForm from './TaskConfigForm.vue'
 import { activeTasks, submitTask, TaskHttpError } from './taskApi'
 import {
@@ -99,6 +100,7 @@ const CONFIGS_KEY = 'veval-task-configs-v2'
 const LEGACY_PRESETS_KEY = 'veval-task-presets-v1'
 
 const route = useRoute()
+const router = useRouter()
 const message = useMessage()
 // What comes of starting a task is said with a notification: it stays long enough to
 // be read, unlike a message.
@@ -146,8 +148,11 @@ const taskLogQuery = useCachedQuery<string>(
 const { data: expandedLogText, error: expandedLogError } = taskLogQuery
 const submitting = ref<Record<TaskKind, boolean>>({ eval: false, perf: false })
 const fileInput = ref<HTMLInputElement>()
+const reproFileInput = ref<HTMLInputElement>()
 const evalFileInput = ref<HTMLInputElement>()
 const connectionFileInput = ref<HTMLInputElement>()
+const uploadingRepro = ref(false)
+const reproBanner = ref<PendingReproHandoff | null>(null)
 const preview = ref(false)
 const payloadText = ref('')
 const payloadEl = ref<HTMLElement>()
@@ -333,6 +338,82 @@ if (typeof route.query.model === 'string') connection.value.model = route.query.
 if (typeof route.query.dataset === 'string') {
   evaluation.value.datasets = route.query.dataset
 }
+
+function applyReproHandoff(repro: PendingReproHandoff): void {
+  const warmupCount = repro.warmup_count ?? 0
+  const levelLabel = repro.level === 'upload' ? 'Uploaded JSONL' : repro.level.toUpperCase()
+  const countDesc =
+    warmupCount > 0
+      ? `${repro.line_count} requests (${warmupCount} warmup max_tokens=1 + 1 target)`
+      : `${repro.line_count} request`
+  const originSuffix = repro.reportPath
+    ? ` · from ${repro.reportPath}${repro.reportRun ? `/${repro.reportRun}` : ''}`
+    : ''
+  configTab.value = 'perf'
+  editing.value.perf = true
+  selectedConfig.value.perf = null
+  validationError.value.perf = ''
+  performance.value = {
+    ...createPerfDraft(),
+    alias: repro.suggested_alias,
+    description: `KV Repro (${levelLabel}): ${repro.sourceLabel || repro.file_name} · ${countDesc}${originSuffix}`,
+    dataset: 'line_by_line',
+    datasetPath: repro.file_path,
+    parallel: '1',
+    number: String(repro.line_count),
+    rate: '',
+    maxTokens: '',
+    minTokens: '',
+    maxPromptLen: '',
+    minPromptLen: '',
+    stream: repro.stream ?? true,
+    multiTurn: false,
+  }
+  if (!connection.value.model.trim() && repro.source_model) {
+    connection.value.model = repro.source_model
+  }
+  reproBanner.value = repro
+}
+
+const reproBannerTitle = computed(() => {
+  if (!reproBanner.value) return ''
+  return `KV Repro loaded · ${reproBanner.value.sourceLabel || reproBanner.value.file_name}`
+})
+
+const reproBannerDetail = computed(() => {
+  const item = reproBanner.value
+  if (!item) return ''
+  const warmup = item.warmup_count ?? 0
+  const seq =
+    warmup > 0
+      ? `${item.line_count} sequential requests (${warmup} warmup max_tokens=1 + 1 target)`
+      : `${item.line_count} request`
+  const modelNote = item.model_stripped
+    ? item.source_model
+      ? `Original "model" (${item.source_model}) was stripped so your active Model connection is used.`
+      : 'Top-level "model" field is stripped so your active Model connection is used.'
+    : ''
+  return `${seq} via line_by_line (Parallel = 1, Multi-turn = Off, Max output tokens = empty). ${modelNote} Verify Model connection on the left and click Start task.`
+})
+
+function consumeReproFromStorage(): void {
+  const pending = consumePendingRepro()
+  if (!pending) return
+  applyReproHandoff(pending)
+  if ('repro' in route.query) {
+    const nextQuery = { ...route.query }
+    delete nextQuery.repro
+    void router.replace({ path: route.path, query: nextQuery })
+  }
+}
+
+consumeReproFromStorage()
+watch(
+  () => route.query.repro,
+  (flag) => {
+    if (flag) consumeReproFromStorage()
+  },
+)
 watch([connection, evaluation, performance, rememberKey], persistWorkspace, { deep: true })
 
 async function loadDatasets() {
@@ -786,6 +867,26 @@ async function importConfig(kind: TaskKind, event: Event) {
     message.error(e instanceof Error ? e.message : String(e))
   }
 }
+async function handleUploadReproJsonl(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (file.size > 50 * 1024 * 1024) {
+    message.error('Repro JSONL file must be smaller than 50 MB')
+    return
+  }
+  uploadingRepro.value = true
+  try {
+    const res = await uploadReproJsonl({ file, rootPath: rootPath.value, stripModel: true })
+    applyReproHandoff({ ...res, sourceLabel: file.name })
+    message.success(`Loaded ${res.line_count} request(s) from ${file.name}`)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e))
+  } finally {
+    uploadingRepro.value = false
+  }
+}
 function exportConnections() {
   // Connection exports never include API keys, even when remember-key is on.
   const strip = (c: SavedConnection): SavedConnection => ({
@@ -980,15 +1081,23 @@ onBeforeUnmount(() => {
                   class="library-select" @update:value="value => value && loadConfig('perf', value)" />
                 <n-button quaternary type="info" :disabled="perfLocked" @click="fileInput?.click()">Import
                   JSON</n-button>
+                <n-button quaternary type="info" :loading="uploadingRepro" :disabled="perfLocked || uploadingRepro"
+                  @click="reproFileInput?.click()">Load Repro JSONL</n-button>
                 <n-button type="error" secondary :disabled="!selectedConfig.perf || perfLocked"
                   @click="deleteConfig('perf')">Delete</n-button>
                 <input ref="fileInput" type="file" accept=".json,application/json" hidden
                   @change="importConfig('perf', $event)" />
+                <input ref="reproFileInput" type="file" accept=".jsonl,.ndjson,application/x-ndjson,text/plain" hidden
+                  @change="handleUploadReproJsonl" />
               </n-flex>
               <n-card size="small">
                 <task-config-form kind="perf" v-model="performance" :perf-datasets="perfDatasets"
                   :disabled="perfLocked" />
-                <n-alert v-if="validationError.perf" type="error">{{ validationError.perf }}</n-alert>
+                <n-alert v-if="validationError.perf" type="error" class="form-alert">{{ validationError.perf }}</n-alert>
+                <n-alert v-if="reproBanner" type="info" closable :title="reproBannerTitle" class="form-alert"
+                  @close="reproBanner = null">
+                  {{ reproBannerDetail }}
+                </n-alert>
                 <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
                   <n-flex :size="12">
                     <n-popconfirm placement="bottom" :style="{ maxWidth: '360px', overflowWrap: 'anywhere' }"
@@ -1093,6 +1202,10 @@ p {
 .library-select {
   flex: 1;
   min-width: 220px;
+}
+
+.form-alert {
+  margin-top: 12px;
 }
 
 .form-actions {
