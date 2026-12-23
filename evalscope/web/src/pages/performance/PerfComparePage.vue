@@ -89,6 +89,7 @@ const selectedPairKey = ref('')
 const showDiffOnly = ref(true)
 const deltaExpanded = ref<string[]>(['delta_core', 'delta_inline'])
 const scalingExpanded = ref<string[]>(['charts_sweep_latency', 'charts_sweep_throughput'])
+const percentileExpanded = ref<string[]>(['pct_time', 'pct_throughput', 'pct_tokens'])
 const inputShapeCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
 const matchedTracesCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
 
@@ -503,7 +504,9 @@ const sweepCharts = computed(() => {
 const hasSweepCharts = computed(() => sweepCharts.value.latency.length > 0 || sweepCharts.value.throughput.length > 0)
 
 const percentileCharts = computed(() => {
-  if (!baselineReport.value || !candidateReport.value || !activePair.value || alerts.value?.modeConflict) return []
+  if (!baselineReport.value || !candidateReport.value || !activePair.value || alerts.value?.modeConflict) {
+    return { time: [], throughput: [], tokens: [] }
+  }
   const inputOnly = isInputOnlyDetail(baselineReport.value.detail)
   return buildPercentileCompareCharts(
     baselineRun.value,
@@ -513,6 +516,13 @@ const percentileCharts = computed(() => {
     CANDIDATE_SERIES_NAME,
   )
 })
+
+const hasPercentileCharts = computed(
+  () =>
+    percentileCharts.value.time.length > 0 ||
+    percentileCharts.value.throughput.length > 0 ||
+    percentileCharts.value.tokens.length > 0,
+)
 
 function specToTable(spec?: ChartSpec): { columns: string[]; rows: Record<string, unknown>[] } {
   if (!spec?.panels.length) return { columns: [], rows: [] }
@@ -717,10 +727,33 @@ const tocSections = computed<TocSection[]>(() => {
     }
     sections.push({ id: 'toc-compare-deltas', label: 'Key Metrics Delta', children: deltaChildren })
 
-    if (percentileCharts.value.length) {
+    if (hasPercentileCharts.value) {
+      const pctChildren: TocSubItem[] = []
+      if (percentileCharts.value.time.length) {
+        pctChildren.push({
+          id: 'toc-pct-time',
+          label: 'Time',
+          ensureExpanded: () => ensureExpanded(percentileExpanded, 'pct_time'),
+        })
+      }
+      if (percentileCharts.value.throughput.length) {
+        pctChildren.push({
+          id: 'toc-pct-throughput',
+          label: 'Throughput',
+          ensureExpanded: () => ensureExpanded(percentileExpanded, 'pct_throughput'),
+        })
+      }
+      if (percentileCharts.value.tokens.length) {
+        pctChildren.push({
+          id: 'toc-pct-tokens',
+          label: 'Tokens',
+          ensureExpanded: () => ensureExpanded(percentileExpanded, 'pct_tokens'),
+        })
+      }
       sections.push({
         id: 'toc-compare-percentiles',
         label: 'Percentile Distributions',
+        children: pctChildren,
       })
     }
 
@@ -1096,23 +1129,73 @@ onBeforeUnmount(() => {
           </n-card>
 
           <n-card
-            v-if="activePair && percentileCharts.length"
+            v-if="activePair && hasPercentileCharts"
             id="toc-compare-percentiles"
             title="Percentile Distributions"
             :bordered="false"
             class="section toc-anchor"
           >
-            <div class="charts-grid">
-              <chart-card
-                v-for="chart in percentileCharts"
-                :key="chart.id"
-                :title="chart.title"
-                :spec="chart.spec"
-                :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
-                :columns="specToTable(chart.spec).columns"
-                :rows="specToTable(chart.spec).rows"
-              />
-            </div>
+            <n-collapse v-model:expanded-names="percentileExpanded">
+              <n-collapse-item
+                v-if="percentileCharts.time.length"
+                id="toc-pct-time"
+                name="pct_time"
+                title="Time"
+                class="toc-anchor"
+              >
+                <div class="charts-grid">
+                  <chart-card
+                    v-for="chart in percentileCharts.time"
+                    :key="chart.id"
+                    :title="chart.title"
+                    :spec="chart.spec"
+                    :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
+                    :columns="specToTable(chart.spec).columns"
+                    :rows="specToTable(chart.spec).rows"
+                  />
+                </div>
+              </n-collapse-item>
+
+              <n-collapse-item
+                v-if="percentileCharts.throughput.length"
+                id="toc-pct-throughput"
+                name="pct_throughput"
+                title="Throughput"
+                class="toc-anchor"
+              >
+                <div class="charts-grid">
+                  <chart-card
+                    v-for="chart in percentileCharts.throughput"
+                    :key="chart.id"
+                    :title="chart.title"
+                    :spec="chart.spec"
+                    :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
+                    :columns="specToTable(chart.spec).columns"
+                    :rows="specToTable(chart.spec).rows"
+                  />
+                </div>
+              </n-collapse-item>
+
+              <n-collapse-item
+                v-if="percentileCharts.tokens.length"
+                id="toc-pct-tokens"
+                name="pct_tokens"
+                title="Tokens"
+                class="toc-anchor"
+              >
+                <div class="charts-grid">
+                  <chart-card
+                    v-for="chart in percentileCharts.tokens"
+                    :key="chart.id"
+                    :title="chart.title"
+                    :spec="chart.spec"
+                    :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
+                    :columns="specToTable(chart.spec).columns"
+                    :rows="specToTable(chart.spec).rows"
+                  />
+                </div>
+              </n-collapse-item>
+            </n-collapse>
           </n-card>
 
           <input-shape-compare-card
@@ -1207,23 +1290,73 @@ onBeforeUnmount(() => {
         </n-card>
 
         <n-card
-          v-if="activePair && percentileCharts.length"
+          v-if="activePair && hasPercentileCharts"
           id="toc-compare-percentiles"
           title="Percentile Distributions"
           :bordered="false"
           class="section toc-anchor"
         >
-          <div class="charts-grid">
-            <chart-card
-              v-for="chart in percentileCharts"
-              :key="chart.id"
-              :title="chart.title"
-              :spec="chart.spec"
-              :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
-              :columns="specToTable(chart.spec).columns"
-              :rows="specToTable(chart.spec).rows"
-            />
-          </div>
+          <n-collapse v-model:expanded-names="percentileExpanded">
+            <n-collapse-item
+              v-if="percentileCharts.time.length"
+              id="toc-pct-time"
+              name="pct_time"
+              title="Time"
+              class="toc-anchor"
+            >
+              <div class="charts-grid">
+                <chart-card
+                  v-for="chart in percentileCharts.time"
+                  :key="chart.id"
+                  :title="chart.title"
+                  :spec="chart.spec"
+                  :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
+                  :columns="specToTable(chart.spec).columns"
+                  :rows="specToTable(chart.spec).rows"
+                />
+              </div>
+            </n-collapse-item>
+
+            <n-collapse-item
+              v-if="percentileCharts.throughput.length"
+              id="toc-pct-throughput"
+              name="pct_throughput"
+              title="Throughput"
+              class="toc-anchor"
+            >
+              <div class="charts-grid">
+                <chart-card
+                  v-for="chart in percentileCharts.throughput"
+                  :key="chart.id"
+                  :title="chart.title"
+                  :spec="chart.spec"
+                  :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
+                  :columns="specToTable(chart.spec).columns"
+                  :rows="specToTable(chart.spec).rows"
+                />
+              </div>
+            </n-collapse-item>
+
+            <n-collapse-item
+              v-if="percentileCharts.tokens.length"
+              id="toc-pct-tokens"
+              name="pct_tokens"
+              title="Tokens"
+              class="toc-anchor"
+            >
+              <div class="charts-grid">
+                <chart-card
+                  v-for="chart in percentileCharts.tokens"
+                  :key="chart.id"
+                  :title="chart.title"
+                  :spec="chart.spec"
+                  :uid="`${baselineReport.path}-${candidateReport.path}-${baselineRunIdx}-${candidateRunIdx}-${chart.id}`"
+                  :columns="specToTable(chart.spec).columns"
+                  :rows="specToTable(chart.spec).rows"
+                />
+              </div>
+            </n-collapse-item>
+          </n-collapse>
         </n-card>
 
         <input-shape-compare-card

@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { ArrowUpOutline, CloseOutline, ListOutline } from '@vicons/ionicons-v5'
-import { NButton, NCard, NIcon, NTag, useThemeVars } from 'naive-ui'
+import { NButton, NCard, NIcon, NScrollbar, NTag, useThemeVars } from 'naive-ui'
 import { type CSSProperties, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { dark } from '../state'
 
@@ -28,6 +28,7 @@ const STORAGE_KEY = 'veval.floatingToc.pos'
 const FAB_SIZE = 48
 const PANEL_WIDTH = 272
 const PANEL_MAX_HEIGHT = 480
+const PANEL_HEADER_HEIGHT = 42
 const EDGE_MARGIN = 14
 const TOP_SAFE = 76 // 64px fixed header + 12px breathing room
 const DRAG_THRESHOLD = 5
@@ -114,28 +115,34 @@ function openPanel(): void {
   updateActiveSection()
 }
 
-/** Position the expanded panel near the circle while keeping it strictly inside the viewport. */
-const panelStyle = computed<CSSProperties>(() => {
+const panelMaxHeight = computed<number>(() => {
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800
   const maxH = Math.min(PANEL_MAX_HEIGHT, Math.max(220, vh - TOP_SAFE - EDGE_MARGIN))
-
   if (panelOpenUp.value) {
-    const bottom = panelPos.value.y
+    return Math.round(Math.min(maxH, vh - panelPos.value.y - TOP_SAFE))
+  }
+  return Math.round(Math.min(maxH, vh - panelPos.value.y - EDGE_MARGIN))
+})
+
+/** Position the expanded panel near the circle while keeping it strictly inside the viewport. */
+const panelStyle = computed<CSSProperties>(() => {
+  if (panelOpenUp.value) {
     return {
       left: `${panelPos.value.x}px`,
-      bottom: `${bottom}px`,
+      bottom: `${panelPos.value.y}px`,
       width: `${PANEL_WIDTH}px`,
-      maxHeight: `${Math.round(Math.min(maxH, vh - bottom - TOP_SAFE))}px`,
     }
   }
-  const top = panelPos.value.y
   return {
     left: `${panelPos.value.x}px`,
-    top: `${top}px`,
+    top: `${panelPos.value.y}px`,
     width: `${PANEL_WIDTH}px`,
-    maxHeight: `${Math.round(Math.min(maxH, vh - top - EDGE_MARGIN))}px`,
   }
 })
+
+const bodyScrollStyle = computed<CSSProperties>(() => ({
+  maxHeight: `${Math.max(120, panelMaxHeight.value - PANEL_HEADER_HEIGHT)}px`,
+}))
 
 const fabStyle = computed<CSSProperties>(() => ({
   left: `${pos.value.x}px`,
@@ -348,6 +355,7 @@ onBeforeUnmount(() => {
           size="small"
           :bordered="true"
           :segmented="{ content: true }"
+          :content-style="{ padding: 0 }"
           class="toc-card"
           aria-label="Page contents"
         >
@@ -390,40 +398,42 @@ onBeforeUnmount(() => {
             </div>
           </template>
 
-          <nav class="toc-body">
-            <div v-for="section in sections" :key="section.id" class="toc-group">
-              <button
-                type="button"
-                class="toc-item toc-section"
-                :class="{ 'is-active': activeId === section.id }"
-                @click="scrollToId(section.id)"
-              >
-                <span class="toc-label">{{ section.label }}</span>
-                <n-tag
-                  v-if="section.badge"
-                  size="tiny"
-                  round
-                  :bordered="false"
-                  :type="activeId === section.id ? 'info' : 'default'"
-                  class="toc-badge"
-                >
-                  {{ section.badge }}
-                </n-tag>
-              </button>
-              <div v-if="section.children?.length" class="toc-children">
+          <n-scrollbar :style="bodyScrollStyle" content-style="padding: 6px">
+            <nav class="toc-body">
+              <div v-for="section in sections" :key="section.id" class="toc-group">
                 <button
-                  v-for="child in section.children"
-                  :key="child.id"
                   type="button"
-                  class="toc-item toc-child"
-                  :class="{ 'is-active': activeId === child.id }"
-                  @click="scrollToId(child.id, child.ensureExpanded)"
+                  class="toc-item toc-section"
+                  :class="{ 'is-active': activeId === section.id }"
+                  @click="scrollToId(section.id)"
                 >
-                  <span class="toc-label">{{ child.label }}</span>
+                  <span class="toc-label">{{ section.label }}</span>
+                  <n-tag
+                    v-if="section.badge"
+                    size="tiny"
+                    round
+                    :bordered="false"
+                    :type="activeId === section.id ? 'info' : 'default'"
+                    class="toc-badge"
+                  >
+                    {{ section.badge }}
+                  </n-tag>
                 </button>
+                <div v-if="section.children?.length" class="toc-children">
+                  <button
+                    v-for="child in section.children"
+                    :key="child.id"
+                    type="button"
+                    class="toc-item toc-child"
+                    :class="{ 'is-active': activeId === child.id }"
+                    @click="scrollToId(child.id, child.ensureExpanded)"
+                  >
+                    <span class="toc-label">{{ child.label }}</span>
+                  </button>
+                </div>
               </div>
-            </div>
-          </nav>
+            </nav>
+          </n-scrollbar>
         </n-card>
       </div>
     </div>
@@ -470,9 +480,7 @@ onBeforeUnmount(() => {
 
 .toc-card {
   width: 100%;
-  max-height: inherit;
   box-shadow: var(--toc-shadow);
-  overflow: hidden;
 }
 
 .toc-card :deep(.n-card-header) {
@@ -482,42 +490,6 @@ onBeforeUnmount(() => {
 
 .toc-card :deep(.n-card-header__main) {
   min-width: 0;
-}
-
-.toc-card :deep(.n-card__content) {
-  padding: 6px;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: var(--n-scrollbar-size);
-  scrollbar-color: var(--n-scrollbar-color) transparent;
-}
-
-.toc-card :deep(.n-card__content::-webkit-scrollbar) {
-  width: var(--n-scrollbar-size);
-  height: var(--n-scrollbar-size-y);
-}
-
-.toc-card :deep(.n-card__content::-webkit-scrollbar-track),
-.toc-card :deep(.n-card__content::-webkit-scrollbar-corner) {
-  background: transparent;
-}
-
-.toc-card :deep(.n-card__content::-webkit-scrollbar-thumb) {
-  background-color: var(--n-scrollbar-color);
-  border-radius: var(--n-scrollbar-radius);
-  border: 2px solid transparent;
-  background-clip: padding-box;
-}
-
-.toc-card :deep(.n-card__content::-webkit-scrollbar-thumb:hover) {
-  background-color: var(--n-scrollbar-color-hover);
-}
-
-.toc-card :deep(.n-card__content::-webkit-scrollbar-button),
-.toc-card :deep(.n-card__content::-webkit-scrollbar-button:single-button) {
-  display: none;
-  width: 0;
-  height: 0;
 }
 
 .toc-header-drag {

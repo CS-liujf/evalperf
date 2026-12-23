@@ -263,9 +263,15 @@ function buildPercentileOverlay(
   }
 }
 
+export interface PercentileCompareChartGroups {
+  time: ChartDef[]
+  throughput: ChartDef[]
+  tokens: ChartDef[]
+}
+
 /**
- * Overlaid Percentile distribution charts (Latency, TTFT, TPOT, ITL, Throughput, Token Lengths)
- * comparing the selected Baseline run and Candidate run.
+ * Overlaid Percentile distribution charts grouped into Time (Latency, TTFT, TPOT, ITL),
+ * Throughput, and Tokens, comparing the selected Baseline run and Candidate run.
  */
 export function buildPercentileCompareCharts(
   baselineRun: PerfRunItem | undefined,
@@ -273,30 +279,41 @@ export function buildPercentileCompareCharts(
   inputOnly: boolean,
   baselineName: string,
   candidateName: string,
-): ChartDef[] {
+): PercentileCompareChartGroups {
   const bMap = percentileMapOf(baselineRun)
   const cMap = percentileMapOf(candidateRun)
   const levels = [...new Set([...bMap.keys(), ...cMap.keys()])]
-  if (!levels.length) return []
+  if (!levels.length) return { time: [], throughput: [], tokens: [] }
 
   const make = (id: string, title: string, yLabel: string, col: string, fmt: Partial<Series>) =>
     buildPercentileOverlay(id, title, yLabel, col, levels, bMap, cMap, baselineName, candidateName, fmt)
 
-  const charts = [
+  const compact = (items: Array<ChartDef | undefined>): ChartDef[] =>
+    items.filter((c): c is ChartDef => c !== undefined)
+
+  const time = compact([
     make('cmp_pct_latency', 'Latency Percentiles', 'Latency (s)', 'Latency (s)', SECONDS),
     ...(inputOnly
-      ? [make('cmp_pct_inp_tps', 'Input Throughput Percentiles', 'Throughput (tok/s)', 'Input (tok/s)', TOK_S_FMT)]
+      ? []
       : [
           make('cmp_pct_ttft', 'TTFT Percentiles', 'TTFT (ms)', 'TTFT (ms)', LARGE_MILLISECONDS),
           make('cmp_pct_tpot', 'TPOT Percentiles', 'TPOT (ms)', 'TPOT (ms)', SMALL_MILLISECONDS),
           make('cmp_pct_itl', 'ITL Percentiles', 'ITL (ms)', 'ITL (ms)', SMALL_MILLISECONDS),
-          make('cmp_pct_out_tps', 'Output Throughput Percentiles', 'Throughput (tok/s)', 'Output (tok/s)', TOK_S_FMT),
         ]),
+  ])
+
+  const throughput = compact(
+    inputOnly
+      ? [make('cmp_pct_inp_tps', 'Input Throughput Percentiles', 'Throughput (tok/s)', 'Input (tok/s)', TOK_S_FMT)]
+      : [make('cmp_pct_out_tps', 'Output Throughput Percentiles', 'Throughput (tok/s)', 'Output (tok/s)', TOK_S_FMT)],
+  )
+
+  const tokens = compact([
     make('cmp_pct_inp_tok', 'Input Tokens Percentiles', 'Tokens', 'Input tokens', TOKENS),
     ...(inputOnly ? [] : [make('cmp_pct_out_tok', 'Output Tokens Percentiles', 'Tokens', 'Output tokens', TOKENS)]),
-  ].filter((c): c is ChartDef => c !== undefined)
+  ])
 
-  return charts
+  return { time, throughput, tokens }
 }
 
 // ---------------------------------------------------------------------------
