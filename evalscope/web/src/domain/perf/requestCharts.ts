@@ -850,6 +850,8 @@ export interface RequestChartsOptions {
  * - Multi-trace run in All traces scope (both Parallel = 1 and Parallel > 1): unified
  *   cross-trace scaling scatters.
  */
+const SCALING_SCATTER_HEIGHT = Math.round(335 * 1.5)
+
 export function requestCharts(requests: Requests | undefined, options: RequestChartsOptions): ChartDef[] {
   const nTraces = options.traces?.length ?? 0
   const isMultiTrace = nTraces > 1
@@ -872,9 +874,17 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
         {
           id: 'ttft_scaling',
           title: options.hasCachedTokens ? 'TTFT vs Uncached Prompt Tokens' : 'TTFT vs Prompt Tokens',
+          wide: true,
+          height: SCALING_SCATTER_HEIGHT,
           helpMarkdown: TTFT_SCALING_GUIDE_MD,
         },
-        { id: 'tpot_scaling', title: 'TPOT vs Context Length', helpMarkdown: TPOT_SCALING_GUIDE_MD },
+        {
+          id: 'tpot_scaling',
+          title: 'TPOT vs Context Length',
+          wide: true,
+          height: SCALING_SCATTER_HEIGHT,
+          helpMarkdown: TPOT_SCALING_GUIDE_MD,
+        },
       )
     }
     return placeholders
@@ -935,6 +945,8 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
       charts.push({
         id: 'ttft_scaling',
         title: options.hasCachedTokens ? 'TTFT vs Uncached Prompt Tokens' : 'TTFT vs Prompt Tokens',
+        wide: true,
+        height: SCALING_SCATTER_HEIGHT,
         spec: ttftScaling,
         note: !ttftScaling ? 'No completed requests with TTFT measurements in this run.' : undefined,
         helpMarkdown: TTFT_SCALING_GUIDE_MD,
@@ -948,6 +960,8 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
       charts.push({
         id: 'tpot_scaling',
         title: 'TPOT vs Context Length',
+        wide: true,
+        height: SCALING_SCATTER_HEIGHT,
         spec: tpotScaling,
         note: !tpotScaling ? 'No completed requests with TPOT measurements in this run.' : undefined,
         helpMarkdown: TPOT_SCALING_GUIDE_MD,
@@ -969,6 +983,8 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
     charts.push({
       id: 'ttft_scaling',
       title: options.hasCachedTokens ? 'TTFT vs Uncached Prompt Tokens' : 'TTFT vs Prompt Tokens',
+      wide: true,
+      height: SCALING_SCATTER_HEIGHT,
       spec: ttftScaling,
       note: !ttftScaling ? 'No completed requests with TTFT measurements in this run.' : undefined,
       helpMarkdown: TTFT_SCALING_GUIDE_MD,
@@ -982,6 +998,8 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
     charts.push({
       id: 'tpot_scaling',
       title: 'TPOT vs Context Length',
+      wide: true,
+      height: SCALING_SCATTER_HEIGHT,
       spec: tpotScaling,
       note: !tpotScaling ? 'No completed requests with TPOT measurements in this run.' : undefined,
       helpMarkdown: TPOT_SCALING_GUIDE_MD,

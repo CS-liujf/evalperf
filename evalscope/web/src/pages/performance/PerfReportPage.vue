@@ -808,7 +808,7 @@ onBeforeUnmount(() => {
                 <n-collapse v-model:expanded-names="requestsExpanded">
                   <n-collapse-item v-if="requestCharts.length || tracePercentileCharts.length" id="toc-req-charts" name="request_charts" title="Charts" class="toc-anchor">
                     <div class="charts-grid"><chart-card v-for="chart in requestCharts" :key="`${selectedTraceId ?? 'all'}-${chart.id}`" :title="chart.title"
-                        :class="{ 'wide-chart': chart.wide }" :spec="chart.spec" :note="chart.note" :uid="`${selectedTraceId ?? 'all'}-${chart.id}`"
+                        :class="{ 'wide-chart': chart.wide }" :spec="chart.spec" :note="chart.note" :height="chart.height" :uid="`${selectedTraceId ?? 'all'}-${chart.id}`"
                         :loading="loadingMetrics" :error="metricsError" :columns="requestColumns" :rows="requestRows"
                         :help-markdown="chart.helpMarkdown"
                         @retry="metricsQuery.refresh()"><template v-if="chart.id === 'ttft_scaling' || chart.id === 'tpot_scaling'" #header-actions><n-select

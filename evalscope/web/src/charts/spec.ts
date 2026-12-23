@@ -109,6 +109,8 @@ export interface ChartDef {
   note?: string
   /** The card takes the whole row instead of sharing it with another card. */
   wide?: boolean
+  /** Optional chart height override in pixels (defaults to ChartCard's 335 / 560 px). */
+  height?: number
   /** Optional Markdown guide shown in a help modal on the chart card header. */
   helpMarkdown?: string
 }
