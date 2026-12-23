@@ -140,21 +140,23 @@ class PerfRequestConversationResponse(ApiResponseModel):
 
 
 class PerfRequestReproResponse(ApiResponseModel):
-    """On-demand L0 (2-step) or L1 (full trace turns 1..k) KV-cache reproduction payload."""
+    """On-demand L0 (2-step), L1 (full trace turns 1..k), or L2 (turns 1..k + recorded M_i) KV-cache reproduction payload."""
 
     row_id: int
     index: int
     mode: Literal['chat', 'agentic']
-    level: Literal['l0', 'l1'] = 'l0'
+    level: Literal['l0', 'l1', 'l2'] = 'l0'
     has_warmup: bool
     warmup_count: int = 0
     warmup_message_count: int = 0
     target_message_count: int = 0
     line_count: int = 1
+    seeded_reply_count: int = 0
     trace_id: Optional[str] = None
     conversation_id: Optional[str] = None
     turn_index: Optional[int] = None
     has_trace_l1: bool = False
+    has_trace_l2: bool = False
     requests: List[Dict[str, Any]]
     jsonl: str
 
@@ -164,7 +166,7 @@ class PerfReproMaterializeResponse(ApiResponseModel):
 
     file_path: str
     file_name: str
-    level: Literal['l0', 'l1', 'upload']
+    level: Literal['l0', 'l1', 'l2', 'upload']
     line_count: int
     warmup_count: int = 0
     stream: bool = True

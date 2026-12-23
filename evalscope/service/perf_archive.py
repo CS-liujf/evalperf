@@ -693,12 +693,13 @@ def _load_request_repro_bundle(
     from evalscope.perf.utils.report.perf_data import (
         RunLoader,
         build_kv_repro_l1_requests,
+        build_kv_repro_l2_requests,
         build_kv_repro_requests,
     )
 
     norm_level = (level or 'l0').strip().lower()
-    if norm_level not in ('l0', 'l1'):
-        raise PerfArchiveError("level must be 'l0' or 'l1'", 400)
+    if norm_level not in ('l0', 'l1', 'l2'):
+        raise PerfArchiveError("level must be 'l0', 'l1', or 'l2'", 400)
 
     run_dir = resolve_run_dir(root, rel_path)
     if run_dir is None:
@@ -713,7 +714,13 @@ def _load_request_repro_bundle(
     if stored is None:
         raise PerfArchiveError(f'The request has no replayable request body: {row_id}', 404)
 
-    if norm_level == 'l1':
+    if norm_level == 'l2':
+        repro = build_kv_repro_l2_requests(
+            stored['turn_bodies'],
+            stored.get('turn_replies') or [],
+            strip_model=strip_model,
+        )
+    elif norm_level == 'l1':
         repro = build_kv_repro_l1_requests(stored['turn_bodies'], strip_model=strip_model)
     else:
         repro = build_kv_repro_requests(stored.get('request_body'), strip_model=strip_model)
@@ -747,6 +754,7 @@ def query_request_repro(
         'conversation_id': stored.get('conversation_id'),
         'turn_index': stored.get('turn_index'),
         'has_trace_l1': bool(stored.get('has_trace_l1')),
+        'has_trace_l2': bool(stored.get('has_trace_l2')),
         **repro,
     }
 

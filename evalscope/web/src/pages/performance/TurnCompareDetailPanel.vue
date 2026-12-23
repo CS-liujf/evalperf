@@ -712,6 +712,7 @@ watch(
         <n-radio-group v-model:value="reproLevel" size="small">
           <n-radio-button value="l0">L0 · 2-step warmup</n-radio-button>
           <n-radio-button value="l1">L1 · Full trace (Turns 1..{{ cell.turn }})</n-radio-button>
+          <n-radio-button value="l2">L2 · Full trace + M (Turns 1..{{ cell.turn }})</n-radio-button>
         </n-radio-group>
         <span class="muted repro-level-hint">
           Prior turns use <code>max_tokens=1</code>; target Turn #{{ cell.turn }} keeps original parameters.

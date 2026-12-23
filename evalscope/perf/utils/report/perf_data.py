@@ -716,6 +716,7 @@ class RunLoader:
             return None
 
         turn_bodies: List[Dict[str, Any]] = []
+        turn_replies: List[Optional[Dict[str, Any]]] = []
         trace_id = stored.get('trace_id')
         db_path = os.path.join(run_dir, 'benchmark_data.db')
 
@@ -726,6 +727,7 @@ class RunLoader:
                     cursor = conn.cursor()
                     columns = {row[1] for row in cursor.execute('PRAGMA table_info(result)')}
                     if {'request', 'trace_id'} <= columns:
+                        has_resp_col = 'response_messages' in columns
                         order_parts: List[str] = []
                         if 'turn_index' in columns:
                             order_parts.append('CASE WHEN turn_index IS NULL THEN 1 ELSE 0 END')
@@ -734,8 +736,9 @@ class RunLoader:
                             order_parts.append('start_time')
                         order_parts.append('rowid')
                         order_sql = ', '.join(order_parts)
+                        sel_cols = 'rowid, request, response_messages' if has_resp_col else 'rowid, request'
                         cursor.execute(
-                            f'SELECT rowid, request FROM result WHERE trace_id = ? ORDER BY {order_sql}',
+                            f'SELECT {sel_cols} FROM result WHERE trace_id = ? ORDER BY {order_sql}',
                             (trace_id,),
                         )
                         reached_target = False
@@ -746,14 +749,18 @@ class RunLoader:
                                 body = None
                             if isinstance(body, dict) and isinstance(body.get('messages'), list):
                                 turn_bodies.append(body)
+                                reply_msg = _reply_message(row['response_messages']) if has_resp_col else None
+                                turn_replies.append(reply_msg)
                             if int(row['rowid']) == int(rowid):
                                 reached_target = True
                                 break
                         if not reached_target:
                             turn_bodies = []
+                            turn_replies = []
             except Exception as exc:
                 logger.warning(f'Failed to read trace requests for row {rowid} from {db_path}: {exc}')
                 turn_bodies = []
+                turn_replies = []
 
         if not turn_bodies:
             # Fallback for single-turn or legacy DBs without trace_id: reconstruct progressive
@@ -766,12 +773,16 @@ class RunLoader:
                 prefix_body = copy.deepcopy(target_body)
                 prefix_body['messages'] = msgs[:cutoff]
                 turn_bodies.append(prefix_body)
+                turn_replies.append(None)
             turn_bodies.append(target_body)
+            turn_replies.append(stored.get('reply_message'))
 
         return {
             **stored,
             'turn_bodies': turn_bodies,
+            'turn_replies': turn_replies,
             'has_trace_l1': len(turn_bodies) > 1,
+            'has_trace_l2': any(isinstance(r, dict) for r in turn_replies[:-1]),
         }
 
 
@@ -1162,6 +1173,56 @@ def build_kv_repro_l1_requests(
         'warmup_message_count': warmup_message_count,
         'target_message_count': target_message_count,
         'line_count': len(requests),
+        'seeded_reply_count': 0,
+        'requests': requests,
+        'jsonl': jsonl,
+    }
+
+
+def build_kv_repro_l2_requests(
+    turn_bodies: List[Dict[str, Any]],
+    turn_replies: List[Optional[Dict[str, Any]]],
+    *,
+    strip_model: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Build an L2 full-trace + side-branch OpenAI JSONL reproduction payload (Turns 1..k + M).
+
+    For each preceding turn ``i`` in ``1..k-1``, appends the turn's actual recorded
+    assistant reply ``M_i`` to ``messages`` with ``max_tokens=1`` so the server seeds
+    both the shared prefix trunk AND each turn's diverged ``M_i`` KV-cache side branch
+    via fast prefill without waiting for full decode. Turn ``k`` (the target) keeps its
+    original ``messages`` and generation parameters untouched.
+    """
+    valid_pairs: List[Tuple[Dict[str, Any], Optional[Dict[str, Any]]]] = []
+    for idx, body in enumerate(turn_bodies):
+        if isinstance(body, dict) and isinstance(body.get('messages'), list):
+            reply = turn_replies[idx] if idx < len(turn_replies) else None
+            valid_pairs.append((body, reply if isinstance(reply, dict) else None))
+    if not valid_pairs:
+        return None
+
+    requests: List[Dict[str, Any]] = []
+    seeded_reply_count = 0
+    for idx, (body, reply) in enumerate(valid_pairs):
+        is_target = idx == len(valid_pairs) - 1
+        req = _sanitize_repro_request(body, strip_model=strip_model, force_one_token=not is_target)
+        if not is_target and reply is not None:
+            req['messages'].append(copy.deepcopy(reply))
+            seeded_reply_count += 1
+        requests.append(req)
+
+    warmup_count = max(0, len(requests) - 1)
+    warmup_message_count = len(requests[-2]['messages']) if len(requests) > 1 else 0
+    target_message_count = len(requests[-1]['messages'])
+    jsonl = '\n'.join(json.dumps(req, ensure_ascii=False) for req in requests)
+    return {
+        'level': 'l2',
+        'has_warmup': warmup_count > 0,
+        'warmup_count': warmup_count,
+        'warmup_message_count': warmup_message_count,
+        'target_message_count': target_message_count,
+        'line_count': len(requests),
+        'seeded_reply_count': seeded_reply_count,
         'requests': requests,
         'jsonl': jsonl,
     }

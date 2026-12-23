@@ -286,6 +286,7 @@ watch(
               <n-radio-group v-model:value="reproLevel" size="small">
                 <n-radio-button value="l0">L0 · 2-step</n-radio-button>
                 <n-radio-button value="l1">L1 · Turns 1..k</n-radio-button>
+                <n-radio-button value="l2">L2 · Turns 1..k + M</n-radio-button>
               </n-radio-group>
               <n-button size="small" quaternary type="info" :disabled="!repro" @click="handleDownloadRepro">
                 Download JSONL

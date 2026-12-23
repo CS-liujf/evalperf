@@ -518,14 +518,14 @@ def get_perf_request_conversation():
 
 @bp_perf.route('/request-repro', methods=['GET'])
 def get_perf_request_repro():
-    """Return an on-demand L0 (2-step) or L1 (full trace turns 1..k) KV-cache repro payload.
+    """Return an on-demand L0 (2-step), L1 (turns 1..k), or L2 (turns 1..k + recorded M_i) KV-cache repro payload.
 
     Query params:
         root_path (str): output root directory
         path      (str): run directory path relative to root
         run       (str): the run sub-dir name (parallel_*/rate_*)
         row_id    (int): the request's ``_rowid`` from the /requests response
-        level     (str): ``l0`` (default, 2-step warmup + target) or ``l1`` (turns 1..k)
+        level     (str): ``l0`` (default, 2-step warmup + target), ``l1`` (turns 1..k), or ``l2`` (turns 1..k + M_i)
     """
     rel_path = request.args.get('path')
     run_name = request.args.get('run')

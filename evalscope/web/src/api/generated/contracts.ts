@@ -734,7 +734,7 @@ export interface PerfReproMaterializeResponse {
   conversation_id?: string | null;
   file_name: string;
   file_path: string;
-  level: "l0" | "l1" | "upload";
+  level: "l0" | "l1" | "l2" | "upload";
   line_count: number;
   model_stripped?: boolean;
   source_model?: string | null;
@@ -851,16 +851,18 @@ export interface PerfTraceItem {
 export interface PerfRequestReproResponse {
   conversation_id?: string | null;
   has_trace_l1?: boolean;
+  has_trace_l2?: boolean;
   has_warmup: boolean;
   index: number;
   jsonl: string;
-  level?: "l0" | "l1";
+  level?: "l0" | "l1" | "l2";
   line_count?: number;
   mode: "chat" | "agentic";
   requests: {
     [k: string]: any;
   }[];
   row_id: number;
+  seeded_reply_count?: number;
   target_message_count?: number;
   trace_id?: string | null;
   turn_index?: number | null;

@@ -1,6 +1,6 @@
 import type { PerfReproMaterializeResponse, PerfRequestReproResponse } from '../../api/generated/contracts'
 
-export type ReproLevel = 'l0' | 'l1'
+export type ReproLevel = 'l0' | 'l1' | 'l2'
 
 export interface PendingReproHandoff extends PerfReproMaterializeResponse {
   /** Human-readable origin label shown in the Tasks page banner. */
@@ -85,6 +85,13 @@ export function formatReproSummary(repro: PerfRequestReproResponse | undefined |
   const lineCount = repro.line_count ?? (repro.jsonl ? repro.jsonl.split('\n').length : 1)
   const warmupCount = repro.warmup_count ?? (repro.has_warmup ? Math.max(0, lineCount - 1) : 0)
   const level = repro.level ?? 'l0'
+  if (level === 'l2') {
+    if (warmupCount > 0) {
+      const seeded = repro.seeded_reply_count ?? 0
+      return `L2 · ${lineCount} lines (${warmupCount} prior turns + ${seeded} recorded M_i max_tokens=1 + 1 target, ${repro.target_message_count ?? 0} msgs)`
+    }
+    return `L2 · 1 line (Turn 1 target, ${repro.target_message_count ?? 0} msgs)`
+  }
   if (level === 'l1') {
     if (warmupCount > 0) {
       return `L1 · ${lineCount} lines (${warmupCount} prior turns max_tokens=1 + 1 target, ${repro.target_message_count ?? 0} msgs)`

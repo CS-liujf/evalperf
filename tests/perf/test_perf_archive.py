@@ -721,19 +721,32 @@ class TestPerfArchive(unittest.TestCase):
         with sqlite3.connect(db_path) as conn:
             cur = conn.cursor()
             create_result_table(cur)
+            def make_resp(content: str, reasoning: str = '', tool_name: str = ''):
+                delta = {}
+                if content:
+                    delta['content'] = content
+                if reasoning:
+                    delta['reasoning_content'] = reasoning
+                if tool_name:
+                    delta['tool_calls'] = [
+                        {'index': 0, 'id': 'call_m1', 'type': 'function', 'function': {'name': tool_name, 'arguments': '{"cmd":"ls"}'}}
+                    ]
+                return [{'choices': [{'delta': delta}]}]
+
             rows = [
-                # rowid 1: trace_a turn 1
-                ('trace_a', 'sympy__1', 1, make_req(t1_msgs, 512, 'r1'), 1.0, 2.0),
-                # rowid 2: trace_b turn 1 (interleaved, must be excluded from trace_a L1)
-                ('trace_b', 'django__2', 1, make_req(other_msgs, 256, 'r2'), 1.2, 2.5),
-                # rowid 3: trace_a turn 2
-                ('trace_a', 'sympy__1', 2, make_req(t2_msgs, 512, 'r3'), 3.0, 4.0),
+                # rowid 1: trace_a turn 1 (actual model output M1 with reasoning + tool_call)
+                ('trace_a', 'sympy__1', 1, make_req(t1_msgs, 512, 'r1'), make_resp('M1 text', 'M1 think', 'bash'), 1.0, 2.0),
+                # rowid 2: trace_b turn 1 (interleaved, must be excluded from trace_a L1/L2)
+                ('trace_b', 'django__2', 1, make_req(other_msgs, 256, 'r2'), make_resp('other M'), 1.2, 2.5),
+                # rowid 3: trace_a turn 2 (actual model output M2)
+                ('trace_a', 'sympy__1', 2, make_req(t2_msgs, 512, 'r3'), make_resp('M2 actual output'), 3.0, 4.0),
                 # rowid 4: trace_a turn 3 (target)
-                ('trace_a', 'sympy__1', 3, make_req(t3_msgs, 1024, 'r4'), 5.0, 7.0),
+                ('trace_a', 'sympy__1', 3, make_req(t3_msgs, 1024, 'r4'), make_resp('M3 target output'), 5.0, 7.0),
             ]
-            for tid, cid, turn, req, st, et in rows:
+            for tid, cid, turn, req, resp_chunks, st, et in rows:
                 bd = BenchmarkData(
                     request=json.dumps(req),
+                    response_messages=resp_chunks,
                     start_time=st,
                     completed_time=et,
                     query_latency=et - st,
@@ -772,6 +785,36 @@ class TestPerfArchive(unittest.TestCase):
         self.assertEqual([x['messages'] for x in l1_lines], [t1_msgs, t2_msgs, t3_msgs])
         self.assertEqual([x['max_tokens'] for x in l1_lines], [1, 1, 1024])
         self.assertTrue(all('rid' not in x for x in l1_lines))
+
+        # L2 on rowid 4 -> 3 lines: prior turns append recorded M1 / M2 with max_tokens=1; target Turn 3 untouched
+        l2_res = self.client.get('/api/v1/perf/request-repro', query_string={**base, 'row_id': 4, 'level': 'l2'})
+        self.assertEqual(l2_res.status_code, 200)
+        l2 = l2_res.get_json()
+        self.assertEqual(l2['level'], 'l2')
+        self.assertEqual(l2['line_count'], 3)
+        self.assertEqual(l2['warmup_count'], 2)
+        self.assertEqual(l2['seeded_reply_count'], 2)
+        self.assertTrue(l2['has_trace_l2'])
+        l2_lines = [json.loads(line) for line in l2['jsonl'].splitlines()]
+        self.assertEqual([x['max_tokens'] for x in l2_lines], [1, 1, 1024])
+        self.assertEqual(l2_lines[0]['messages'][:-1], t1_msgs)
+        self.assertEqual(l2_lines[0]['messages'][-1]['role'], 'assistant')
+        self.assertEqual(l2_lines[0]['messages'][-1]['content'], 'M1 text')
+        self.assertEqual(l2_lines[0]['messages'][-1]['reasoning_content'], 'M1 think')
+        self.assertEqual(l2_lines[0]['messages'][-1]['tool_calls'][0]['function']['name'], 'bash')
+        self.assertEqual(l2_lines[1]['messages'], t2_msgs + [{'role': 'assistant', 'content': 'M2 actual output'}])
+        self.assertEqual(l2_lines[2]['messages'], t3_msgs)
+
+        # Materialize L2 to disk with strip_model=True
+        mat_l2_res = self.client.post(
+            '/api/v1/perf/request-repro/materialize',
+            json={**base, 'row_id': 4, 'level': 'l2', 'strip_model': True},
+        )
+        self.assertEqual(mat_l2_res.status_code, 200)
+        mat_l2 = mat_l2_res.get_json()
+        self.assertEqual(mat_l2['level'], 'l2')
+        self.assertEqual(mat_l2['line_count'], 3)
+        self.assertTrue(os.path.isfile(mat_l2['file_path']))
 
         # Invalid level rejected
         bad = self.client.get('/api/v1/perf/request-repro', query_string={**base, 'row_id': 4, 'level': 'l9'})
