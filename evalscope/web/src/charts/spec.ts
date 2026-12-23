@@ -42,6 +42,10 @@ export interface Series {
   details?: string[][]
   /** Start hidden in the legend (clickable to show); ignored for tooltipOnly series. */
   hidden?: boolean
+  /** Draw a line series with a dashed stroke. */
+  dashed?: boolean
+  /** Non-interactive reference/trend line (no markers, silent hover, keeps scatter item tooltips). */
+  reference?: boolean
   /** The axis of the panel the series is scaled against; the left one when omitted. */
   side?: AxisSide
   /** What the values are measured in, e.g. 'ms'; shown next to a value in a tooltip. */

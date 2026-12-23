@@ -555,6 +555,80 @@ function buildBucketedScatterSeries(
   return out
 }
 
+const TREND_LINE_COLORS = { light: '#334155', dark: '#cbd5e1' }
+
+export interface LinearFitResult {
+  slope: number
+  intercept: number
+  /** Clamped segment endpoints [[xMin, yMin], [xMax, yMax]] for plotting. */
+  endpoints: Array<[number, number]>
+}
+
+/**
+ * Theil–Sen robust linear regression (median of pairwise slopes, median intercept).
+ * Tolerates up to ~29.3% extreme outliers (cold-start spikes, occasional pauses)
+ * without tilting the trend line. Returns undefined when fewer than 3 distinct-x points exist.
+ */
+export function theilSenLinearFit(points: Array<[number, number]>, clampMinZero = true): LinearFitResult | undefined {
+  const valid = points.filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y))
+  if (valid.length < 3) return undefined
+  const sorted = [...valid].sort((a, b) => a[0] - b[0])
+  const xMin = sorted[0][0]
+  const xMax = sorted[sorted.length - 1][0]
+  if (xMax <= xMin) return undefined
+
+  const MAX_SAMPLE = 250
+  let sample = sorted
+  if (sorted.length > MAX_SAMPLE) {
+    sample = []
+    for (let i = 0; i < MAX_SAMPLE; i++) {
+      const idx = Math.min(sorted.length - 1, Math.round((i * (sorted.length - 1)) / (MAX_SAMPLE - 1)))
+      sample.push(sorted[idx])
+    }
+  }
+
+  const slopes: number[] = []
+  for (let i = 0; i < sample.length; i++) {
+    const [xi, yi] = sample[i]
+    for (let j = i + 1; j < sample.length; j++) {
+      const dx = sample[j][0] - xi
+      if (dx <= 0) continue
+      slopes.push((sample[j][1] - yi) / dx)
+    }
+  }
+  if (!slopes.length) return undefined
+  slopes.sort((a, b) => a - b)
+  const midS = slopes.length >> 1
+  const slope = slopes.length % 2 === 1 ? slopes[midS] : 0.5 * (slopes[midS - 1] + slopes[midS])
+
+  const intercepts = valid.map(([x, y]) => y - slope * x).sort((a, b) => a - b)
+  const midI = intercepts.length >> 1
+  const intercept = intercepts.length % 2 === 1 ? intercepts[midI] : 0.5 * (intercepts[midI - 1] + intercepts[midI])
+
+  let p0x = xMin
+  let p0y = slope * p0x + intercept
+  let p1x = xMax
+  let p1y = slope * p1x + intercept
+  if (clampMinZero) {
+    if (p0y < 0 && p1y < 0) return undefined
+    if (p0y < 0 && slope > 0) {
+      p0x = -intercept / slope
+      p0y = 0
+    } else if (p1y < 0 && slope < 0) {
+      p1x = -intercept / slope
+      p1y = 0
+    }
+  }
+  return {
+    slope,
+    intercept,
+    endpoints: [
+      [p0x, p0y],
+      [p1x, p1y],
+    ],
+  }
+}
+
 /** Scatter plot of TTFT against uncached prompt tokens (or total prompt tokens when cache data is absent). */
 function ttftScalingSpec(
   requests: Requests,
@@ -562,6 +636,7 @@ function ttftScalingSpec(
   options: {
     showTrace: boolean
     showConcurrency: boolean
+    showTrendLine?: boolean
     concurrencyMap?: Map<PerfRequestMetrics, RequestConcurrencyInfo>
     colorBy?: TtftColorBy
   },
@@ -574,6 +649,7 @@ function ttftScalingSpec(
   const toolPoints: Array<[number, number]> = []
   const toolLabels: string[] = []
   const toolDetails: string[][] = []
+  const allPoints: Array<[number, number]> = []
   const grouped = new Map<string, { points: Array<[number, number]>; labels: string[]; details: string[][] }>()
 
   const total = requests.length
@@ -583,6 +659,7 @@ function ttftScalingSpec(
       withCacheHit && request.cached_tokens !== null
         ? Math.max(request.prompt_tokens - request.cached_tokens, 0)
         : request.prompt_tokens
+    allPoints.push([xValue, request.ttft_ms])
     const label = scatterPointLabel(request, index, options.showTrace)
     const detail: string[] = []
     if (xValue > 0 && request.ttft_ms > 0) {
@@ -687,6 +764,24 @@ function ttftScalingSpec(
     })
   }
   if (!series.length) return undefined
+  if (options.showTrendLine) {
+    const fit = theilSenLinearFit(allPoints, true)
+    if (fit) {
+      const sign = fit.intercept >= 0 ? '+' : '−'
+      const absB = Math.round(Math.abs(fit.intercept))
+      const tokPerSec = fit.slope > 0 ? ` (${Math.round(1000 / fit.slope).toLocaleString('en-US')} tok/s)` : ''
+      series.push({
+        name: `Linear fit: ${fit.slope.toFixed(2)} ms/tok${tokPerSec} ${sign} ${absB} ms`,
+        kind: 'line',
+        color: TREND_LINE_COLORS.dark,
+        themeColors: TREND_LINE_COLORS,
+        dashed: true,
+        reference: true,
+        ...LARGE_MILLISECONDS,
+        points: fit.endpoints,
+      })
+    }
+  }
   return {
     x: { label: withCacheHit ? 'Uncached Prompt Tokens' : 'Prompt Tokens', unit: 'tokens', decimals: 0 },
     panels: [{ left: TTFT_AXIS, fromZero: true, series }],
@@ -699,6 +794,7 @@ function tpotScalingSpec(
   options: {
     showTrace: boolean
     showConcurrency: boolean
+    showTrendLine?: boolean
     concurrencyMap?: Map<PerfRequestMetrics, RequestConcurrencyInfo>
     colorBy?: TpotColorBy
   },
@@ -711,6 +807,7 @@ function tpotScalingSpec(
   const toolPoints: Array<[number, number]> = []
   const toolLabels: string[] = []
   const toolDetails: string[][] = []
+  const allTpotPoints: Array<[number, number]> = []
   const medianPoints: Array<[number, number]> = []
   const medianLabels: string[] = []
   const medianDetails: string[][] = []
@@ -722,6 +819,7 @@ function tpotScalingSpec(
     const label = scatterPointLabel(request, index, options.showTrace)
     const info = options.concurrencyMap?.get(request)
     if (request.tpot_ms !== null && request.tpot_ms !== undefined && request.tpot_ms > 0) {
+      allTpotPoints.push([contextLen, request.tpot_ms])
       const tokPerSec = 1000 / request.tpot_ms
       const detail: string[] = [`Decode speed: ${tokPerSec.toFixed(1)} tok/s`]
       if (request.median_itl_ms != null) detail.push(`Median ITL: ${request.median_itl_ms.toFixed(1)} ms`)
@@ -826,6 +924,24 @@ function tpotScalingSpec(
     })
   }
   if (!series.length) return undefined
+  if (options.showTrendLine) {
+    const fit = theilSenLinearFit(allTpotPoints, true)
+    if (fit) {
+      const per1k = fit.slope * 1000
+      const slopeSign = per1k >= 0 ? '+' : '−'
+      const interceptSign = fit.intercept >= 0 ? '+' : '−'
+      series.push({
+        name: `Linear fit: ${slopeSign}${Math.abs(per1k).toFixed(2)} ms/1K tok ${interceptSign} ${Math.abs(fit.intercept).toFixed(1)} ms`,
+        kind: 'line',
+        color: TREND_LINE_COLORS.dark,
+        themeColors: TREND_LINE_COLORS,
+        dashed: true,
+        reference: true,
+        ...SMALL_MILLISECONDS,
+        points: fit.endpoints,
+      })
+    }
+  }
   return {
     x: { label: 'Context Length (Prompt + Completion)', unit: 'tokens', decimals: 0 },
     panels: [{ left: 'TPOT / ITL (ms)', series }],
@@ -902,6 +1018,7 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
       }
     }
   }
+  const showTrendLine = (options.parallel ?? 1) === 1 && !showConcurrency
 
   // Single-trace (either 1x1 run or drilled down into a single trace).
   if (!isMultiTrace || selectedTrace) {
@@ -939,6 +1056,7 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
       const ttftScaling = ttftScalingSpec(scoped, options.hasCachedTokens, {
         showTrace: false,
         showConcurrency,
+        showTrendLine,
         concurrencyMap,
         colorBy: options.ttftColorBy,
       })
@@ -954,6 +1072,7 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
       const tpotScaling = tpotScalingSpec(scoped, {
         showTrace: false,
         showConcurrency,
+        showTrendLine,
         concurrencyMap,
         colorBy: options.tpotColorBy,
       })
@@ -977,6 +1096,7 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
     const ttftScaling = ttftScalingSpec(requests, options.hasCachedTokens, {
       showTrace: true,
       showConcurrency,
+      showTrendLine,
       concurrencyMap,
       colorBy: options.ttftColorBy,
     })
@@ -992,6 +1112,7 @@ export function requestCharts(requests: Requests | undefined, options: RequestCh
     const tpotScaling = tpotScalingSpec(requests, {
       showTrace: true,
       showConcurrency,
+      showTrendLine,
       concurrencyMap,
       colorBy: options.tpotColorBy,
     })

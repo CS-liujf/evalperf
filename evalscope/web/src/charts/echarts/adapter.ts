@@ -215,6 +215,14 @@ function drawn(
       ...common,
     }
   if (description.kind === 'scatter') return { type: 'scatter', symbolSize: 7, ...common }
+  const lineStyle =
+    description.dashed || description.reference
+      ? {
+          type: description.dashed ? ('dashed' as const) : ('solid' as const),
+          width: description.reference ? 1.8 : 2,
+          ...(explicitColor ? { color: explicitColor } : {}),
+        }
+      : undefined
   return {
     type: 'line',
     ...common,
@@ -224,7 +232,9 @@ function drawn(
     // A missing value leaves a gap in the line.
     connectNulls: false,
     ...(description.step ? { step: description.step } : {}),
-    showSymbol: description.markers !== false,
+    ...(description.reference ? { silent: true, symbol: 'none', z: 4 } : {}),
+    ...(lineStyle ? { lineStyle } : {}),
+    showSymbol: description.reference ? false : description.markers !== false,
     // The fill under an area is light, so that the grid lines stay visible through it.
     ...(description.kind === 'area' ? { areaStyle: { opacity: 0.15 } } : {}),
   }
@@ -261,7 +271,9 @@ export function toECharts(spec: ChartSpec, height: number, theme: ChartTheme): E
   const panels = spec.panels
   const continuous = !spec.x.ticks || spec.x.ticks.every((tick) => typeof tick === 'number')
   const scatterOnly = panels.every((panel) =>
-    panel.series.every((description) => description.tooltipOnly || description.kind === 'scatter'),
+    panel.series.every(
+      (description) => description.tooltipOnly || description.reference || description.kind === 'scatter',
+    ),
   )
   const last = panels.length - 1
 
