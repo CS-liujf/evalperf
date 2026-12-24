@@ -661,6 +661,7 @@ def start_ai_judge(
     api_key: Optional[str] = None,
     conversation_id: Optional[str] = None,
     repeat: Optional[int] = None,
+    turn: Optional[int] = None,
     concurrency: int = DEFAULT_CONCURRENCY,
     include_reasoning: bool = False,
     timeout_s: float = DEFAULT_TIMEOUT_S,
@@ -697,6 +698,12 @@ def start_ai_judge(
             rep_filter = int(repeat)
         except (TypeError, ValueError) as exc:
             raise PerfArchiveError('repeat must be an integer', 400) from exc
+    turn_filter: Optional[int] = None
+    if turn is not None:
+        try:
+            turn_filter = int(turn)
+        except (TypeError, ValueError) as exc:
+            raise PerfArchiveError('turn must be an integer', 400) from exc
 
     if conv_filter is not None:
         if rep_filter is not None:
@@ -712,6 +719,11 @@ def start_ai_judge(
             raise PerfArchiveError(f'No scored coding turns found for conversation: {conv_filter}', 404)
     else:
         target_turns = list(coding_turns)
+
+    if turn_filter is not None:
+        target_turns = [t for t in target_turns if int(t.get('turn') or 0) == turn_filter]
+        if not target_turns:
+            raise PerfArchiveError(f'No scored coding turn #{turn_filter} found in the selected scope.', 404)
 
     job_key = os.path.realpath(sub_dir)
     with _JOBS_LOCK:
@@ -740,7 +752,7 @@ def start_ai_judge(
         job.order_keys = [_turn_key(t) for t in coding_turns]
 
         target_key_set = {_turn_key(t) for t in target_turns}
-        if same_config and persisted is not None:
+        if (same_config or turn_filter is not None) and persisted is not None:
             for item in persisted.get('per_turn') or []:
                 if not isinstance(item, dict):
                     continue

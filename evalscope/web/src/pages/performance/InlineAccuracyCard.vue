@@ -12,6 +12,7 @@ import {
   NFlex,
   NIcon,
   NInput,
+  NPopconfirm,
   NPopover,
   NProgress,
   NRadioButton,
@@ -33,7 +34,11 @@ import type {
   PerfTraceItem,
 } from '../../api/generated/contracts'
 import ChartCard from '../../charts/ChartCard.vue'
-import AiJudgeModal, { type AiJudgeStartPayload, type AiJudgeTraceOption } from '../../components/AiJudgeModal.vue'
+import AiJudgeModal, {
+  type AiJudgeSingleTurnTarget,
+  type AiJudgeStartPayload,
+  type AiJudgeTraceOption,
+} from '../../components/AiJudgeModal.vue'
 import DataGrid from '../../components/DataGrid.vue'
 import InlineTurnDetail from '../../components/InlineTurnDetail.vue'
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
@@ -95,12 +100,35 @@ const turnsTableEl = ref<HTMLElement>()
 
 const aiJudgeState = ref<PerfAiJudgeResponse | null>(null)
 const aiModalOpen = ref(false)
+const aiTargetTurn = ref<AiJudgeSingleTurnTarget | null>(null)
 const aiSubmitting = ref(false)
 const aiSubmitError = ref('')
 const aiCancelling = ref(false)
 let aiPollTimer: number | null = null
 let aiAbort: AbortController | null = null
 let lastAiStatus: string | null = null
+
+function openFullAiJudgeModal(): void {
+  aiTargetTurn.value = null
+  aiSubmitError.value = ''
+  aiModalOpen.value = true
+}
+
+function openSingleTurnRejudge(row: TurnRow): void {
+  const rep = row.repeat ?? 1
+  aiTargetTurn.value = {
+    conversationId: row.conversation_id,
+    repeat: rep,
+    turn: row.turn,
+    traceLabel: rep > 1 ? `${row.conversation_id} (rep ${rep})` : row.conversation_id,
+  }
+  aiSubmitError.value = ''
+  aiModalOpen.value = true
+}
+
+watch(aiModalOpen, (open) => {
+  if (!open) aiTargetTurn.value = null
+})
 
 const aiJudgeRunning = computed(() => aiJudgeState.value?.status === 'running')
 const aiTurnMap = computed(() => {
@@ -181,6 +209,9 @@ async function handleStartAiJudge(payload: AiJudgeStartPayload): Promise<void> {
       body.conversation_id = payload.conversationId
       body.repeat = payload.repeat
     }
+    if (payload.turn != null) {
+      body.turn = payload.turn
+    }
     const response = await fetch('/api/v1/perf/ai-judge', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -192,6 +223,7 @@ async function handleStartAiJudge(payload: AiJudgeStartPayload): Promise<void> {
     lastAiStatus = next.status
     aiJudgeState.value = next
     aiModalOpen.value = false
+    aiTargetTurn.value = null
     if (next.status === 'running') {
       ensureAiPolling()
     } else {
@@ -1131,18 +1163,36 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
     sorter: (a, b) => (scoreFor(a) ?? -1) - (scoreFor(b) ?? -1),
     render: (row) => {
       if (mode === 'ai') {
-        if (row.aiJudge?.source === 'error') {
-          return h(NTag, { size: 'small', type: 'error' }, () => 'ERR')
-        }
+        const isErr = row.aiJudge?.source === 'error'
         const aiGrade = row.ai_grade
         const aiScore = row.ai_score
-        if (aiGrade == null || aiScore == null) {
+        if (!isErr && (aiGrade == null || aiScore == null)) {
           return h('span', { class: 'muted' }, '—')
         }
+        const tagType = isErr ? 'error' : scoreTagType(aiScore ?? 0)
+        const tagText = isErr ? 'ERR' : `${aiGrade}/3 · ${((aiScore ?? 0) * 100).toFixed(0)}%`
+        const canRejudge = row.domain === 'coding' && !aiJudgeRunning.value
+        if (!canRejudge) {
+          return h(NTag, { size: 'small', type: tagType }, () => tagText)
+        }
         return h(
-          NTag,
-          { size: 'small', type: scoreTagType(aiScore) },
-          () => `${aiGrade}/3 · ${(aiScore * 100).toFixed(0)}%`,
+          NPopconfirm,
+          {
+            onPositiveClick: () => openSingleTurnRejudge(row),
+          },
+          {
+            trigger: () =>
+              h(
+                NTag,
+                {
+                  size: 'small',
+                  type: tagType,
+                  class: 'ai-score-rejudge-tag',
+                },
+                () => tagText,
+              ),
+            default: () => `是否对第 ${row.turn} 轮重新进行 AI 评分？`,
+          },
         )
       }
       const s = scoreFor(row) ?? 0
@@ -1313,7 +1363,7 @@ function exportCsv() {
           :loading="aiJudgeRunning"
           :disabled="aiJudgeRunning"
           class="ai-judge-btn"
-          @click="aiModalOpen = true"
+          @click="openFullAiJudgeModal"
         >
           <template #icon><n-icon :component="ColorWandOutline" /></template>
           {{ aiJudgeRunning && aiJudgeState ? `AI Judge (${aiJudgeState.done}/${aiJudgeState.total})` : 'AI Judge' }}
@@ -1532,6 +1582,7 @@ function exportCsv() {
       :total-coding-count="totalCodingCount"
       :trace-options="aiJudgeTraceOptions"
       :default-trace-id="selectedTraceId"
+      :target-turn="aiTargetTurn"
       :existing-model="aiJudgeState?.judge_model"
       :existing-api-format="aiJudgeState?.api_format"
       :existing-endpoint="aiJudgeState?.endpoint"
@@ -1603,6 +1654,9 @@ function exportCsv() {
 }
 :deep(.ai-err-inline) {
   color: #dc2626;
+}
+:deep(.ai-score-rejudge-tag) {
+  cursor: pointer;
 }
 @media (max-width: 760px) {
   .header-controls {

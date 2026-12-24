@@ -749,6 +749,7 @@ def start_perf_ai_judge():
             api_key=data.get('api_key') if isinstance(data.get('api_key'), str) else None,
             conversation_id=data.get('conversation_id') if isinstance(data.get('conversation_id'), str) else None,
             repeat=data.get('repeat'),
+            turn=data.get('turn'),
             concurrency=data.get('concurrency', ai_judge.DEFAULT_CONCURRENCY),
             include_reasoning=bool(data.get('include_reasoning', False)),
             timeout_s=data.get('timeout_s', ai_judge.DEFAULT_TIMEOUT_S),

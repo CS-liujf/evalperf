@@ -39,6 +39,13 @@ export interface AiJudgeTraceOption {
   codingCount: number
 }
 
+export interface AiJudgeSingleTurnTarget {
+  conversationId: string
+  repeat: number
+  turn: number
+  traceLabel: string
+}
+
 export interface AiJudgeStartPayload {
   model: string
   apiFormat: AiJudgeApiFormat
@@ -48,6 +55,7 @@ export interface AiJudgeStartPayload {
   includeReasoning: boolean
   conversationId?: string
   repeat?: number
+  turn?: number
 }
 
 interface SavedAiJudgeConfig {
@@ -71,6 +79,7 @@ const props = defineProps<{
   totalCodingCount: number
   traceOptions: AiJudgeTraceOption[]
   defaultTraceId?: string | null
+  targetTurn?: AiJudgeSingleTurnTarget | null
   existingModel?: string | null
   existingApiFormat?: AiJudgeApiFormat | null
   existingEndpoint?: string | null
@@ -400,7 +409,12 @@ const scopeOptions = computed(() => [
 const selectedTrace = computed(() =>
   scope.value === ALL_SCOPE ? null : (props.traceOptions.find((t) => t.id === scope.value) ?? null),
 )
+const isSingleTurnMode = computed(() => props.targetTurn != null)
+const modalTitle = computed(() =>
+  props.targetTurn ? `AI Judge · Re-judge Turn #${props.targetTurn.turn}` : 'AI Judge',
+)
 const willOverwrite = computed(() => {
+  if (isSingleTurnMode.value) return false
   if (!props.existingExists || !props.existingModel) return false
   const nextModel = form.value.model.trim()
   if (!nextModel) return false
@@ -414,14 +428,28 @@ const endpointPlaceholder = computed(() =>
 const canStart = computed(
   () =>
     Boolean(form.value.model.trim() && form.value.url.trim()) &&
-    props.totalCodingCount > 0 &&
-    (scope.value === ALL_SCOPE || (selectedTrace.value?.codingCount ?? 0) > 0) &&
+    (isSingleTurnMode.value ||
+      (props.totalCodingCount > 0 && (scope.value === ALL_SCOPE || (selectedTrace.value?.codingCount ?? 0) > 0))) &&
     !props.submitting,
 )
 
 function handleStart(): void {
   if (!canStart.value) return
   persistWorkspace()
+  if (props.targetTurn) {
+    emit('start', {
+      model: form.value.model.trim(),
+      apiFormat: form.value.apiFormat,
+      baseUrl: form.value.url.trim(),
+      apiKey: form.value.apiKey,
+      concurrency: 1,
+      includeReasoning: form.value.includeReasoning,
+      conversationId: props.targetTurn.conversationId,
+      repeat: props.targetTurn.repeat,
+      turn: props.targetTurn.turn,
+    })
+    return
+  }
   const target = selectedTrace.value
   emit('start', {
     model: form.value.model.trim(),
@@ -440,7 +468,7 @@ function handleStart(): void {
   <n-modal
     :show="show"
     preset="card"
-    title="AI Judge"
+    :title="modalTitle"
     :style="{ width: '660px', maxWidth: '94vw' }"
     :mask-closable="!submitting"
     @update:show="emit('update:show', $event)"
@@ -533,7 +561,13 @@ function handleStart(): void {
       </n-card>
 
       <n-card size="small" title="Scope">
-        <n-select v-model:value="scope" :options="scopeOptions" filterable />
+        <div v-if="targetTurn" class="single-turn-scope">
+          <span>
+            Re-judge single turn: <strong>{{ targetTurn.traceLabel }}</strong> · <strong>Turn #{{ targetTurn.turn }}</strong>
+          </span>
+          <span class="muted hint-text">Other judged turns in <code>inline_ai_judge.json</code> will be preserved.</span>
+        </div>
+        <n-select v-else v-model:value="scope" :options="scopeOptions" filterable />
       </n-card>
 
       <n-alert v-if="willOverwrite" type="warning">
@@ -568,7 +602,7 @@ function handleStart(): void {
         <n-flex :size="10">
           <n-button :disabled="submitting" @click="emit('update:show', false)">Cancel</n-button>
           <n-button type="primary" :loading="submitting" :disabled="!canStart" @click="handleStart">
-            Start AI Judge
+            {{ isSingleTurnMode ? `Re-judge Turn #${targetTurn?.turn}` : 'Start AI Judge' }}
           </n-button>
         </n-flex>
       </n-flex>
@@ -601,5 +635,11 @@ function handleStart(): void {
 }
 .hint-text {
   font-size: 12px;
+}
+.single-turn-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
 }
 </style>
