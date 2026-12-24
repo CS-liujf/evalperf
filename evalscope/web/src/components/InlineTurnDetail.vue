@@ -153,7 +153,7 @@ watch(
       <p v-else-if="aiJudge.error" class="ai-judge-error">{{ aiJudge.error }}</p>
     </n-card>
     <div class="turn-detail-grid">
-      <n-card size="small" title="Expected (Reference)" :bordered="true" :segmented="{ content: true }" class="turn-card">
+      <n-card size="small" title="Trace" :bordered="true" :segmented="{ content: true }" class="turn-card">
         <div v-if="loading" class="skeleton-body">
           <n-skeleton text :repeat="3" />
           <n-skeleton text style="width: 60%" />

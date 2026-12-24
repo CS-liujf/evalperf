@@ -999,7 +999,7 @@ function renderOslCell(row: TurnRow) {
 
 function renderSemanticExpectedHeader() {
   return h('span', { class: 'header-with-help' }, [
-    h('span', 'Expected (Semantic + Path)'),
+    h('span', 'Trace Actions'),
     h(
       NPopover,
       {
@@ -1094,7 +1094,7 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
   if (mode !== 'ai') {
     cols.push({
       key: `expected_${mode}`,
-      title: showSemCols ? () => renderSemanticExpectedHeader() : 'Expected Actions',
+      title: showSemCols ? () => renderSemanticExpectedHeader() : 'Trace Actions',
       minWidth: 210,
       render: (row) => renderActionCell('expected', row, mode),
     })
@@ -1102,7 +1102,7 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
 
   cols.push({
     key: `model_${mode}`,
-    title: showSemCols ? 'Model (Semantic + Path)' : 'Model Actions',
+    title: 'Model Actions',
     minWidth: 205,
     render: (row) => renderActionCell('model', row, mode),
   })
