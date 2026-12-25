@@ -107,7 +107,30 @@ Both the CLI (`evalperf analyze request <ref> --row-id <id> --repro /tmp/repro.j
 | --- | --- | --- |
 | **L0** (`l0`, default) | 2 lines: prefix warmup up to previous assistant (`max_tokens=1`) + target turn | Fastest isolated check for single-turn TTFT, prefix-cache hit, or shape cold-start |
 | **L1** (`l1`) | `k` lines: trace turns `1..k`, with turns `1..k-1` capped at `max_tokens=1` and turn `k` full | Reproducing multi-turn progressive prefix growth and paged KV-cache layout without paying full decode time for earlier turns |
-| **L2** (`l2`) | `k` lines: trace turns `1..k`, appending each preceding turn's recorded model reply `M_i` with `max_tokens=1`, and turn `k` full | Seeding both the shared prefix trunk AND each turn's diverged `M_i` KV-cache side branch via fast prefill (without waiting for full decode) to reproduce real KV-cache footprint and eviction |
+| **L2** (`l2`) | `k` lines: trace turns `1..k`, appending each preceding turn's recorded model reply `M_i` with `max_tokens=1`, and turn `k` full | **`agentic_replay_verified` (fixed-history replay) only**: seeds both the shared prefix trunk AND each turn's diverged `M_i` KV-cache side branch via fast prefill without waiting for full decode. *(Live-append multi-turn datasets like `trie_*` or `*_multi_turn` already carry `M_i` in the next turn's prompt, so they have no side branches — use L0 or L1.)* |
+
+**Concrete 3-turn example** (suppose a fixed-history trace has user/tool inputs `U_i`, reference assistant turns `A_i`, and actual model replies `M_i`, and we want to reproduce Turn 3):
+
+```text
+Prefix tree produced during the original 3-turn replay:
+U1 ── M1
+   └── A1 ── U2 ── M2
+                 └── A2 ── U3
+
+L0 (2 lines):
+  Line 1 (max_tokens=1):    [U1, A1, U2]
+  Line 2 (original params): [U1, A1, U2, A2, U3]
+
+L1 (3 lines — trunk turns 1..k):
+  Line 1 (max_tokens=1):    [U1]
+  Line 2 (max_tokens=1):    [U1, A1, U2]
+  Line 3 (original params): [U1, A1, U2, A2, U3]
+
+L2 (3 lines — trunk turns 1..k + M_i side branches):
+  Line 1 (max_tokens=1):    [U1, M1]
+  Line 2 (max_tokens=1):    [U1, A1, U2, M2]
+  Line 3 (original params): [U1, A1, U2, A2, U3]
+```
 
 **How to replay**:
 - **Web UI**: Click **Reproduce in Tasks** to materialize the JSONL into `outputs/_repro/` and pre-fill a `line_by_line` task (`--parallel 1`, `--number <lines>`).

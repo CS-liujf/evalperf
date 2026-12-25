@@ -156,7 +156,7 @@ Inspect `Automated Findings`, `Configuration Diff`, `Sample confidence`, Prefill
   - Pass `--repro /tmp/repro_row25.jsonl [--repro-level l0|l1|l2]` to export an OpenAI JSONL reproduction sequence:
     - `l0` *(default)*: 2-step prefix warmup (`max_tokens=1`) + target turn — fastest check for prefix-cache hit / single-turn TTFT.
     - `l1`: Trace turns `1..k` with warmup turns capped at `max_tokens=1` — reproduces progressive prefix-cache growth without waiting for prior decodes.
-    - `l2`: Trace turns `1..k` with each preceding turn's recorded model reply `M_i` appended (`max_tokens=1`) — seeds both the shared prefix trunk and diverged `M_i` KV-cache side branches via fast prefill without waiting for full decode.
+    - `l2`: (`agentic_replay_verified` only) Trace turns `1..k` with each preceding turn's recorded model reply `M_i` appended (`max_tokens=1`) — seeds both the shared prefix trunk and diverged `M_i` KV-cache side branches via fast prefill without waiting for full decode.
 
 #### Step 4 — Synthesize root causes & actionable next steps
 
