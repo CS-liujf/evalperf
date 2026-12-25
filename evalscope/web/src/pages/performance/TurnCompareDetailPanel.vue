@@ -172,6 +172,13 @@ const bReproEl = ref<HTMLElement>()
 const cReproEl = ref<HTMLElement>()
 
 const hasAnyRepro = computed(() => Boolean(bConv.value?.has_kv_repro || cConv.value?.has_kv_repro))
+const showL2 = computed(() => Boolean(bRepro.value?.has_trace_l2 || cRepro.value?.has_trace_l2))
+
+watch([showL2, bReproQuery.loading, cReproQuery.loading], ([allowed, bLoading, cLoading]) => {
+  if (!bLoading && !cLoading && (bRepro.value || cRepro.value) && !allowed && reproLevel.value === 'l2') {
+    reproLevel.value = 'l0'
+  }
+})
 
 interface MetricPairItem {
   key: string
@@ -712,7 +719,7 @@ watch(
         <n-radio-group v-model:value="reproLevel" size="small">
           <n-radio-button value="l0">L0 · 2-step warmup</n-radio-button>
           <n-radio-button value="l1">L1 · Full trace (Turns 1..{{ cell.turn }})</n-radio-button>
-          <n-radio-button value="l2">L2 · Full trace + M (Turns 1..{{ cell.turn }})</n-radio-button>
+          <n-radio-button v-if="showL2" value="l2">L2 · Full trace + M (Turns 1..{{ cell.turn }})</n-radio-button>
         </n-radio-group>
         <span class="muted repro-level-hint">
           Prior turns use <code>max_tokens=1</code>; target Turn #{{ cell.turn }} keeps original parameters.

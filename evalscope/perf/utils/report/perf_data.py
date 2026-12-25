@@ -777,12 +777,16 @@ class RunLoader:
             turn_bodies.append(target_body)
             turn_replies.append(stored.get('reply_message'))
 
+        args = RunLoader._load_json(os.path.join(run_dir, 'benchmark_args.json')) or {}
+        dataset_name = str(args.get('dataset') or '').strip().lower()
+        is_fixed_history = dataset_name == 'agentic_replay_verified'
+
         return {
             **stored,
             'turn_bodies': turn_bodies,
             'turn_replies': turn_replies,
             'has_trace_l1': len(turn_bodies) > 1,
-            'has_trace_l2': any(isinstance(r, dict) for r in turn_replies[:-1]),
+            'has_trace_l2': is_fixed_history and any(isinstance(r, dict) for r in turn_replies[:-1]),
         }
 
 

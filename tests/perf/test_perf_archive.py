@@ -32,6 +32,7 @@ def _make_run(
     with_tokens: bool = True,
     with_pd: bool = False,
     sub_name: str = 'parallel_1_number_2',
+    dataset: str = 'openqa',
 ) -> None:
     """Create a minimal perf-run directory with one parallel_* sub-run."""
     sub = os.path.join(run_dir, sub_name)
@@ -56,7 +57,7 @@ def _make_run(
         os.path.join(sub, 'benchmark_args.json'), {
             'model': 'my-model',
             'api': 'openai',
-            'dataset': 'openqa',
+            'dataset': dataset,
             'url': 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
         }
     )
@@ -697,7 +698,12 @@ class TestPerfArchive(unittest.TestCase):
 
         rel = os.path.join('20260107_100000', 'repro-l1-model')
         sub_name = 'parallel_2_number_2'
-        _make_run(os.path.join(self.tmp, rel), with_html=False, sub_name=sub_name)
+        _make_run(
+            os.path.join(self.tmp, rel),
+            with_html=False,
+            sub_name=sub_name,
+            dataset='agentic_replay_verified',
+        )
         sub_dir = os.path.join(self.tmp, rel, sub_name)
         db_path = os.path.join(sub_dir, 'benchmark_data.db')
 
@@ -819,6 +825,16 @@ class TestPerfArchive(unittest.TestCase):
         # Invalid level rejected
         bad = self.client.get('/api/v1/perf/request-repro', query_string={**base, 'row_id': 4, 'level': 'l9'})
         self.assertEqual(bad.status_code, 400)
+
+        # Non-fixed-history dataset (e.g. trie_agentic_coding) must report has_trace_l2=False
+        args_path = os.path.join(sub_dir, 'benchmark_args.json')
+        with open(args_path, encoding='utf-8') as f:
+            args_obj = json.load(f)
+        args_obj['dataset'] = 'trie_agentic_coding'
+        _write_json(args_path, args_obj)
+        trie_l0 = self.client.get('/api/v1/perf/request-repro', query_string={**base, 'row_id': 4, 'level': 'l0'}).get_json()
+        self.assertTrue(trie_l0['has_trace_l1'])
+        self.assertFalse(trie_l0['has_trace_l2'])
 
         # Materialize L1 to disk with strip_model=True
         mat_res = self.client.post(

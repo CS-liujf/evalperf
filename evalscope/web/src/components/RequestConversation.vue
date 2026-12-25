@@ -78,6 +78,13 @@ const reproEl = ref<HTMLElement>()
 
 const isAgentic = computed(() => data.value?.mode === 'agentic')
 const hasKvRepro = computed(() => Boolean(data.value?.has_kv_repro))
+const showL2 = computed(() => Boolean(repro.value?.has_trace_l2))
+
+watch([showL2, reproLoading], ([allowed, isLoading]) => {
+  if (!isLoading && repro.value && !allowed && reproLevel.value === 'l2') {
+    reproLevel.value = 'l0'
+  }
+})
 
 const cacheHitText = computed(() => {
   const pt = data.value?.prompt_tokens
@@ -286,7 +293,7 @@ watch(
               <n-radio-group v-model:value="reproLevel" size="small">
                 <n-radio-button value="l0">L0 · 2-step</n-radio-button>
                 <n-radio-button value="l1">L1 · Turns 1..k</n-radio-button>
-                <n-radio-button value="l2">L2 · Turns 1..k + M</n-radio-button>
+                <n-radio-button v-if="showL2" value="l2">L2 · Turns 1..k + M</n-radio-button>
               </n-radio-group>
               <n-button size="small" quaternary type="info" :disabled="!repro" @click="handleDownloadRepro">
                 Download JSONL
