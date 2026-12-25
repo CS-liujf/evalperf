@@ -21,6 +21,7 @@ import type {
   PerfRequestReproResponse,
 } from '../../api/generated/contracts'
 import { buildQueryKey, useCachedQuery } from '../../api/useCachedQuery'
+import ReproLevelHelpButton from '../../components/ReproLevelHelpButton.vue'
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
 import {
   fenced,
@@ -716,11 +717,14 @@ watch(
 
     <template v-else>
       <n-flex align="center" justify="space-between" :size="10" :wrap="true" class="repro-level-bar">
-        <n-radio-group v-model:value="reproLevel" size="small">
-          <n-radio-button value="l0">L0 · 2-step warmup</n-radio-button>
-          <n-radio-button value="l1">L1 · Full trace (Turns 1..{{ cell.turn }})</n-radio-button>
-          <n-radio-button v-if="showL2" value="l2">L2 · Full trace + M (Turns 1..{{ cell.turn }})</n-radio-button>
-        </n-radio-group>
+        <n-flex align="center" :size="6" :wrap="true">
+          <n-radio-group v-model:value="reproLevel" size="small">
+            <n-radio-button value="l0">L0 · 2-step warmup</n-radio-button>
+            <n-radio-button value="l1">L1 · Full trace (Turns 1..{{ cell.turn }})</n-radio-button>
+            <n-radio-button v-if="showL2" value="l2">L2 · Full trace + M (Turns 1..{{ cell.turn }})</n-radio-button>
+          </n-radio-group>
+          <ReproLevelHelpButton />
+        </n-flex>
         <span class="muted repro-level-hint">
           Prior turns use <code>max_tokens=1</code>; target Turn #{{ cell.turn }} keeps original parameters.
         </span>

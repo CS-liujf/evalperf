@@ -18,6 +18,7 @@ import {
   storePendingRepro,
 } from '../domain/perf/reproHandoff'
 import { dark } from '../state'
+import ReproLevelHelpButton from './ReproLevelHelpButton.vue'
 
 const props = defineProps<{ root: string; path: string; run: string; rowId: number }>()
 const router = useRouter()
@@ -295,6 +296,7 @@ watch(
                 <n-radio-button value="l1">L1 · Turns 1..k</n-radio-button>
                 <n-radio-button v-if="showL2" value="l2">L2 · Turns 1..k + M</n-radio-button>
               </n-radio-group>
+              <ReproLevelHelpButton />
               <n-button size="small" quaternary type="info" :disabled="!repro" @click="handleDownloadRepro">
                 Download JSONL
               </n-button>
