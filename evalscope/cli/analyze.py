@@ -114,7 +114,13 @@ class AnalyzeCMD(CLICommand):
         )
         p_req.add_argument('--max-chars', type=int, default=2000, help='Max characters per text field (default: 2000)')
         p_req.add_argument('--full', action='store_true', default=False, help='Disable text truncation')
-        p_req.add_argument('--repro', type=str, default=None, help='Write 2-step KV-cache reproduction JSONL to this path')
+        p_req.add_argument('--repro', type=str, default=None, help='Write KV-cache reproduction JSONL to this path')
+        p_req.add_argument(
+            '--repro-level',
+            choices=('l0', 'l1', 'l2'),
+            default='l0',
+            help='KV-cache reproduction level for --repro: l0 (2-step warmup+target), l1 (trace turns 1..k, max_tokens=1 warmup), l2 (trace turns 1..k + recorded model replies M_i seeded via max_tokens=1) (default: l0)',
+        )
         p_req.set_defaults(func=subparser_func)
 
         parser.set_defaults(func=subparser_func, _analyze_parser=parser)
@@ -205,6 +211,7 @@ class AnalyzeCMD(CLICommand):
                     run_name=self.args.run,
                     max_chars=0 if self.args.full else self.args.max_chars,
                     repro_out=self.args.repro,
+                    repro_level=self.args.repro_level,
                     show_content=self.args.show_content,
                 )
                 md_fn = format_request_md

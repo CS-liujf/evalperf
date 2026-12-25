@@ -99,9 +99,20 @@ evalperf perf --model my-model --url http://127.0.0.1:8001/v1/chat/completions \
 | `--enable-progress-tracker` | `False` | Emit `progress.json` for external monitoring |
 | `--debug` | `False` | Verbose request/response logging |
 
-### Reproducing an Outlier Request (2-Step KV Repro)
+### Reproducing an Outlier Request (KV Cache Repro: L0 / L1 / L2)
 
-When `evalperf analyze request <ref> --row-id <id> --repro /tmp/repro.jsonl` exports a 2-step JSONL file, each line is a full chat-completions request payload (`step 1` = prefix warmup, `step 2` = target turn). Send both lines sequentially to the target endpoint (e.g., via Python `requests`/`httpx` or `curl`) to isolate KV-cache behavior without re-running the entire benchmark.
+Both the CLI (`evalperf analyze request <ref> --row-id <id> --repro /tmp/repro.jsonl --repro-level <l0|l1|l2>`) and the Web UI (**Request Conversation → KV Cache Repro → Download JSONL / Reproduce in Tasks**) can export a standalone OpenAI chat-completions JSONL sequence to isolate a slow turn without re-running the entire benchmark:
+
+| Level | Sequence Exported | Best For |
+| --- | --- | --- |
+| **L0** (`l0`, default) | 2 lines: prefix warmup up to previous assistant (`max_tokens=1`) + target turn | Fastest isolated check for single-turn TTFT, prefix-cache hit, or shape cold-start |
+| **L1** (`l1`) | `k` lines: trace turns `1..k`, with turns `1..k-1` capped at `max_tokens=1` and turn `k` full | Reproducing multi-turn progressive prefix growth and paged KV-cache layout without paying full decode time for earlier turns |
+| **L2** (`l2`) | `k` lines: trace turns `1..k`, appending each preceding turn's recorded model reply `M_i` with `max_tokens=1`, and turn `k` full | Seeding both the shared prefix trunk AND each turn's diverged `M_i` KV-cache side branch via fast prefill (without waiting for full decode) to reproduce real KV-cache footprint and eviction |
+
+**How to replay**:
+- **Web UI**: Click **Reproduce in Tasks** to materialize the JSONL into `outputs/_repro/` and pre-fill a `line_by_line` task (`--parallel 1`, `--number <lines>`).
+- **CLI / Script**: Replay lines sequentially against the target `/v1/chat/completions` endpoint (or via `evalperf perf --dataset line_by_line --dataset-path /tmp/repro.jsonl --parallel 1 --number <lines> --stream`).
+- **Cache-isolation caveat**: If the inference server still holds the prefix KV cache from the original benchmark run, replaying the exact same prompt will immediately hit 100% cache. To test cold prefill or shape compilation, either restart the server / clear prefix cache, or prepend a unique salt to the system prompt in the exported JSONL.
 
 ---
 

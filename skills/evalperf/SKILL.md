@@ -10,7 +10,7 @@ description: >-
   Candidate runs (TTFT, TPOT, ITL, KV cache hit rate, tail drain, worker
   balance, throughput, Inline Accuracy Semantic + Path vs. Raw IoU, OSL /
   thinking truncation); (3) drill down into slow traces, low-scoring turns,
-  or export 2-step KV-cache reproduction JSONL; (4) launch the EvalPerf Web
+  or export L0/L1/L2 KV-cache reproduction JSONL; (4) launch the EvalPerf Web
   dashboard. Trigger on: evalperf, evalperf perf, evalperf analyze,
   evalscope perf, evalscope analyze, 压测, 性能测试, 跑 benchmark,
   分析压测报告, 对比两次压测, 性能诊断, TTFT, TPOT, KV cache 命中率,
@@ -150,9 +150,13 @@ Inspect `Automated Findings`, `Configuration Diff`, `Sample confidence`, Prefill
   *(Add `--full` or `--max-chars 8000` only if truncated text hides the root cause.)*
 - **Outlier request or KV-cache miss spike** (`--row-id` from `Slowest Requests` / `Failed Requests`):
   ```bash
-  evalperf analyze request latest --outputs ./outputs --run p2 --row-id 25 --format md --repro /tmp/repro_row25.jsonl
+  evalperf analyze request latest --outputs ./outputs --run p2 --row-id 25 --format md
   ```
-  *(`--repro` exports a minimal 2-step warmup + target JSONL for isolated KV-cache reproduction.)*
+  - Pass `--show-content` (and optionally `--max-chars 8000` / `--full`) to inspect only the current turn's input and model output (hidden by default).
+  - Pass `--repro /tmp/repro_row25.jsonl [--repro-level l0|l1|l2]` to export an OpenAI JSONL reproduction sequence:
+    - `l0` *(default)*: 2-step prefix warmup (`max_tokens=1`) + target turn — fastest check for prefix-cache hit / single-turn TTFT.
+    - `l1`: Trace turns `1..k` with warmup turns capped at `max_tokens=1` — reproduces progressive prefix-cache growth without waiting for prior decodes.
+    - `l2`: Trace turns `1..k` with each preceding turn's recorded model reply `M_i` appended (`max_tokens=1`) — seeds both the shared prefix trunk and diverged `M_i` KV-cache side branches via fast prefill without waiting for full decode.
 
 #### Step 4 — Synthesize root causes & actionable next steps
 

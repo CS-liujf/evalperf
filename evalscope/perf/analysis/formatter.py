@@ -590,12 +590,14 @@ def format_request_md(data: Dict[str, Any]) -> str:
         lines.append(f'- **Request Params**: `{json.dumps(conv["request_body_summary"], ensure_ascii=False)}`')
     if data.get('repro'):
         rp = data['repro']
-        step_desc = (
-            f'warmup={rp["warmup_message_count"]} msgs, target={rp["target_message_count"]} msgs'
-            if rp.get('has_warmup')
-            else f'single-step target={rp["target_message_count"]} msgs'
-        )
-        lines.append(f'- **2-Step KV Repro Exported**: `{rp["output_path"]}` (mode={rp["mode"]}, {step_desc}, {rp["bytes"]} bytes)')
+        lvl = str(rp.get('level') or 'l0').upper()
+        if rp.get('line_count') and str(rp.get('level') or 'l0').lower() != 'l0':
+            step_desc = f'{rp["line_count"]} steps (warmup={rp.get("warmup_count", 0)}, target={rp["target_message_count"]} msgs)'
+        elif rp.get('has_warmup'):
+            step_desc = f'warmup={rp["warmup_message_count"]} msgs, target={rp["target_message_count"]} msgs'
+        else:
+            step_desc = f'single-step target={rp["target_message_count"]} msgs'
+        lines.append(f'- **KV Repro ({lvl}) Exported**: `{rp["output_path"]}` (mode={rp["mode"]}, {step_desc}, {rp["bytes"]} bytes)')
 
     if not data.get('show_content'):
         return '\n'.join(lines)

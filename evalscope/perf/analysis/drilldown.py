@@ -309,9 +309,10 @@ def inspect_request(
     run_name: Optional[str] = None,
     max_chars: int = 2000,
     repro_out: Optional[str] = None,
+    repro_level: str = 'l0',
     show_content: bool = False,
 ) -> Dict[str, Any]:
-    """Inspect timings and conversation context of one request, optionally exporting 2-step KV repro JSONL."""
+    """Inspect timings and current-turn I/O of one request, optionally exporting L0/L1/L2 KV repro JSONL."""
     resolved_root, rel_path = resolve_report_ref(root, ref)
     try:
         run_items = perf_archive.list_run_items(resolved_root, rel_path)
@@ -364,7 +365,7 @@ def inspect_request(
     repro_info: Optional[Dict[str, Any]] = None
     if repro_out:
         try:
-            repro = perf_archive.query_request_repro(resolved_root, rel_path, dname, row_id)
+            repro = perf_archive.query_request_repro(resolved_root, rel_path, dname, row_id, level=repro_level)
         except PerfArchiveError as exc:
             raise PerfAnalysisError(exc.message) from exc
         out_abs = os.path.abspath(repro_out)
@@ -375,7 +376,10 @@ def inspect_request(
                 f.write('\n')
         repro_info = {
             'output_path': out_abs,
+            'level': repro.get('level', repro_level),
             'mode': repro.get('mode'),
+            'line_count': repro.get('line_count'),
+            'warmup_count': repro.get('warmup_count'),
             'has_warmup': bool(repro.get('has_warmup')),
             'warmup_message_count': repro.get('warmup_message_count'),
             'target_message_count': repro.get('target_message_count'),
@@ -437,8 +441,16 @@ def _summarize_request_body(body: Any) -> Optional[Dict[str, Any]]:
     return summary
 
 
-def export_repro(root: str, ref: str, row_id: int, output_path: str, *, run_name: Optional[str] = None) -> Dict[str, Any]:
-    """Convenience wrapper that exports a 2-step KV-cache reproduction JSONL for *row_id*."""
-    res = inspect_request(root, ref, row_id, run_name=run_name, max_chars=200, repro_out=output_path)
+def export_repro(
+    root: str,
+    ref: str,
+    row_id: int,
+    output_path: str,
+    *,
+    run_name: Optional[str] = None,
+    level: str = 'l0',
+) -> Dict[str, Any]:
+    """Convenience wrapper that exports an L0/L1/L2 KV-cache reproduction JSONL for *row_id*."""
+    res = inspect_request(root, ref, row_id, run_name=run_name, max_chars=200, repro_out=output_path, repro_level=level)
     assert res['repro'] is not None
     return res['repro']

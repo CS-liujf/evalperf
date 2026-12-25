@@ -467,11 +467,30 @@ class TestPerfAnalysis(unittest.TestCase):
         repro_path = os.path.join(self.tmp, 'repro.jsonl')
         req = inspect_request(self.tmp, 'latest~1', 1, repro_out=repro_path)
         self.assertTrue(os.path.isfile(repro_path))
+        self.assertEqual(req['repro']['level'], 'l0')
         self.assertTrue(req['repro']['has_warmup'])
         self.assertEqual(req['repro']['warmup_message_count'], 2)
         self.assertEqual(req['repro']['target_message_count'], 4)
         lines = Path(repro_path).read_text(encoding='utf-8').strip().splitlines()
         self.assertEqual(len(lines), 2)
+
+        repro_l1_path = os.path.join(self.tmp, 'repro_l1.jsonl')
+        req_l1 = inspect_request(self.tmp, 'latest~1', 3, repro_out=repro_l1_path, repro_level='l1')
+        self.assertEqual(req_l1['repro']['level'], 'l1')
+        self.assertEqual(req_l1['repro']['line_count'], 3)
+        l1_lines = [json.loads(ln) for ln in Path(repro_l1_path).read_text(encoding='utf-8').strip().splitlines()]
+        self.assertEqual(len(l1_lines), 3)
+        self.assertEqual(l1_lines[0].get('max_tokens'), 1)
+
+        repro_l2_path = os.path.join(self.tmp, 'repro_l2.jsonl')
+        req_l2 = inspect_request(self.tmp, 'latest~1', 3, repro_out=repro_l2_path, repro_level='l2')
+        self.assertEqual(req_l2['repro']['level'], 'l2')
+        self.assertEqual(req_l2['repro']['line_count'], 3)
+        l2_lines = [json.loads(ln) for ln in Path(repro_l2_path).read_text(encoding='utf-8').strip().splitlines()]
+        self.assertEqual(len(l2_lines), 3)
+        self.assertEqual(l2_lines[0].get('max_tokens'), 1)
+        self.assertEqual(len(l2_lines[0]['messages']), len(l1_lines[0]['messages']) + 1)
+        self.assertEqual(l2_lines[0]['messages'][-1].get('role'), 'assistant')
 
     def test_cli_json_and_md_output(self) -> None:
         repo_root = str(Path(__file__).resolve().parents[2])
