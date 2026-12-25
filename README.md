@@ -23,7 +23,7 @@
 
 ## Origin & Design Philosophy
 
-**EvalPerf** builds on the shoulders of two open-source projects—[EvalScope](https://github.com/modelscope/evalscope) (Apache-2.0) and [MLCommons / MLPerf Inference `endpoints`](https://github.com/mlcommons/endpoints) (Apache-2.0)—combining EvalScope's extensible LLM stress-testing engine with MLPerf's fixed-history multi-turn agentic replay and inline accuracy verification methodology.
+**EvalPerf** builds on [EvalScope](https://github.com/modelscope/evalscope) (Apache-2.0), combining its extensible LLM stress-testing engine with fixed-history multi-turn agentic replay and inline accuracy verification (adapting the Raw IoU baseline from [MLCommons / MLPerf Inference `endpoints`](https://github.com/mlcommons/endpoints), Apache-2.0, and extending it with Semantic + Path and AI Judge scoring).
 
 Rather than a shallow wrapper or glue layer, EvalPerf is a deep architectural and functional redesign tailored for diagnosing modern inference engines (such as vLLM / SGLang) under long-context, multi-turn, tool-calling agent workloads:
 

@@ -21,7 +21,7 @@ description: >-
 
 # EvalPerf
 
-**EvalPerf** combines EvalScope's inference benchmarking engine with MLPerf's fixed-history multi-turn agentic replay, Semantic + Path inline accuracy verification, a Vue 3 + ECharts Web console, and a Flask-free Python diagnostic CLI (`evalperf analyze`).
+**EvalPerf** combines EvalScope's inference benchmarking engine with fixed-history multi-turn agentic replay, inline accuracy verification (Raw IoU adapted from MLPerf + Semantic + Path + AI Judge), a Vue 3 + ECharts Web console, and a Flask-free Python diagnostic CLI (`evalperf analyze`).
 
 > **Scope note**: EvalPerf currently focuses on **Performance** & **Agentic Replay**. The legacy `evalperf eval` workflow is disabled in the Web UI pending refactor. *(The legacy `evalscope` CLI alias and internal `evalscope.*` Python import namespace remain available for compatibility.)*
 
