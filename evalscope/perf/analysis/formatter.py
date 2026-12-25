@@ -562,20 +562,28 @@ def format_turn_md(data: Dict[str, Any]) -> str:
 def format_request_md(data: Dict[str, Any]) -> str:
     m = data.get('metrics') or {}
     conv = data.get('conversation') or {}
-    lines = [
-        f'# Request row_id={data["row_id"]} (`{data["report_path"]}` · `{data["run"]}`)',
-    ]
+    lines = [f'# Request row_id={data["row_id"]}']
+    if data.get('report_alias'):
+        lines.append(f'- **Report**: `{data["report_alias"]}`')
+    lines.append(f'- **Path**: `{data["report_path"]}`')
+    lines.append(f'- **Run**: `{data["run"]}`')
     if m:
-        lines.append(
-            f'- **Trace**: `{_fmt(m.get("conversation_id") or m.get("trace_id"))}` | **Turn**: {_fmt(m.get("turn_index"))} | '
-            f'**Success**: {m.get("success")} | **In-flight at start**: {_fmt(m.get("in_flight_at_start"))}'
-        )
+        conv_id = m.get('conversation_id')
+        trace_id = m.get('trace_id')
+        if conv_id and trace_id and str(conv_id) != str(trace_id):
+            trace_val = f'`{conv_id}` (`trace_id={trace_id}`)'
+        else:
+            trace_val = f'`{_fmt(conv_id or trace_id)}`'
+        lines.append(f'- **Trace**: {trace_val}')
+        lines.append(f'- **Turn**: {_fmt(m.get("turn_index"))}')
+        lines.append(f'- **Status**: Success={m.get("success")} | In-flight at start={_fmt(m.get("in_flight_at_start"))}')
         lines.append(
             f'- **Latency**: {_fmt(m.get("latency_s"), "s")} | **TTFT**: {_fmt(m.get("ttft_ms"), " ms")} | '
             f'**TPOT**: {_fmt(m.get("tpot_ms"), " ms")} | **Median ITL**: {_fmt(m.get("median_itl_ms"), " ms")}'
         )
         lines.append(
             f'- **Tokens**: prompt={m.get("prompt_tokens")}, cached={_fmt(m.get("cached_tokens"))} ({_fmt(m.get("cache_hit_pct"), "%")}), '
+            f'uncached={_fmt(m.get("uncached_tokens"))}, '
             f'completion={m.get("completion_tokens")} (sse_chunks={_fmt(m.get("sse_chunks"))}, first_output={_fmt(m.get("first_output_type"))})'
         )
     if conv.get('request_body_summary'):
@@ -589,22 +597,37 @@ def format_request_md(data: Dict[str, Any]) -> str:
         )
         lines.append(f'- **2-Step KV Repro Exported**: `{rp["output_path"]}` (mode={rp["mode"]}, {step_desc}, {rp["bytes"]} bytes)')
 
-    lines.extend(['', f'## Conversation Context (mode={conv.get("mode")}, total_messages={_fmt(conv.get("total_messages"))})'])
-    messages = conv.get('messages')
-    if isinstance(messages, list) and messages:
-        for idx, msg in enumerate(messages, 1):
-            role = msg.get('role', 'unknown') if isinstance(msg, dict) else 'unknown'
-            lines.append(f'### Message {idx} ({role})')
-            if isinstance(msg, dict):
-                if msg.get('reasoning_content'):
-                    lines.extend(['**Reasoning**:', '```text', str(msg['reasoning_content']), '```'])
-                if msg.get('content'):
-                    lines.extend(['```text', str(msg['content']), '```'])
-                if msg.get('tool_calls'):
-                    lines.extend(['**Tool Calls**:', '```json', json.dumps(msg['tool_calls'], ensure_ascii=False, indent=2), '```'])
+    if not data.get('show_content'):
+        return '\n'.join(lines)
+
+    lines.extend(['', f'## Turn Input & Output (mode={conv.get("mode")}, total_messages={_fmt(conv.get("total_messages"))})'])
+    input_msgs = conv.get('input_messages')
+    output_msg = conv.get('output_message')
+    if (isinstance(input_msgs, list) and input_msgs) or isinstance(output_msg, dict):
+        if isinstance(input_msgs, list):
+            for idx, msg in enumerate(input_msgs, 1):
+                role = msg.get('role', 'unknown') if isinstance(msg, dict) else 'unknown'
+                label = f'Input ({role})' if len(input_msgs) == 1 else f'Input {idx} ({role})'
+                lines.append(f'### {label}')
+                if isinstance(msg, dict):
+                    if msg.get('reasoning_content'):
+                        lines.extend(['**Reasoning**:', '```text', str(msg['reasoning_content']), '```'])
+                    if msg.get('content'):
+                        lines.extend(['```text', str(msg['content']), '```'])
+                    if msg.get('tool_calls'):
+                        lines.extend(['**Tool Calls**:', '```json', json.dumps(msg['tool_calls'], ensure_ascii=False, indent=2), '```'])
+        if isinstance(output_msg, dict):
+            role = output_msg.get('role', 'assistant')
+            lines.append(f'### Output ({role})')
+            if output_msg.get('reasoning_content'):
+                lines.extend(['**Reasoning**:', '```text', str(output_msg['reasoning_content']), '```'])
+            if output_msg.get('content'):
+                lines.extend(['```text', str(output_msg['content']), '```'])
+            if output_msg.get('tool_calls'):
+                lines.extend(['**Tool Calls**:', '```json', json.dumps(output_msg['tool_calls'], ensure_ascii=False, indent=2), '```'])
     else:
         if conv.get('prompt'):
-            lines.extend(['### Prompt', '```text', str(conv['prompt']), '```'])
+            lines.extend(['### Input', '```text', str(conv['prompt']), '```'])
         if conv.get('reply'):
-            lines.extend(['### Reply', '```text', str(conv['reply']), '```'])
+            lines.extend(['### Output', '```text', str(conv['reply']), '```'])
     return '\n'.join(lines)

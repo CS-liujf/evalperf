@@ -106,6 +106,12 @@ class AnalyzeCMD(CLICommand):
         p_req.add_argument('path', type=str, help='Report ref (path, alias, or latest)')
         p_req.add_argument('--run', type=str, default=None, help='Run subdirectory (optional when report has 1 run)')
         p_req.add_argument('--row-id', required=True, type=int, help='SQLite row_id of the request')
+        p_req.add_argument(
+            '--show-content',
+            action='store_true',
+            default=False,
+            help='Show current turn input and model output content (hidden by default)',
+        )
         p_req.add_argument('--max-chars', type=int, default=2000, help='Max characters per text field (default: 2000)')
         p_req.add_argument('--full', action='store_true', default=False, help='Disable text truncation')
         p_req.add_argument('--repro', type=str, default=None, help='Write 2-step KV-cache reproduction JSONL to this path')
@@ -199,6 +205,7 @@ class AnalyzeCMD(CLICommand):
                     run_name=self.args.run,
                     max_chars=0 if self.args.full else self.args.max_chars,
                     repro_out=self.args.repro,
+                    show_content=self.args.show_content,
                 )
                 md_fn = format_request_md
                 rich_fn = render_request_rich

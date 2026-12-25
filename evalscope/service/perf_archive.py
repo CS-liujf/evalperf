@@ -784,7 +784,26 @@ def materialize_request_repro(
     ).hexdigest()[:8]
     safe_conv = _safe_slug(conv_or_req, 'trace', max_len=36)
     file_name = f'repro_{safe_conv}_{turn_tag}_{norm_level}_{digest}.jsonl'
-    file_path = _write_repro_file(root, file_name, repro['jsonl'])
+
+    # Embed per-line repro execution metadata so line_by_line runs record the
+    # repro run's own trace_id and 1-based JSONL turn_index in benchmark_data.db
+    # (stripped by AioHttpClient.post before sending HTTP requests).
+    repro_reqs = repro.get('requests') or []
+    repro_trace_id = f'repro-{norm_level}-{digest}'
+    if repro_reqs:
+        mat_lines: List[str] = []
+        for idx, req_obj in enumerate(repro_reqs):
+            enriched = dict(req_obj)
+            enriched['_evalperf_meta'] = {
+                'trace_id': repro_trace_id,
+                'turn_index': idx + 1,
+            }
+            mat_lines.append(json.dumps(enriched, ensure_ascii=False))
+        mat_jsonl = '\n'.join(mat_lines)
+    else:
+        mat_jsonl = repro['jsonl']
+
+    file_path = _write_repro_file(root, file_name, mat_jsonl)
 
     alias_target = _safe_slug(conv_or_req, 'req', max_len=28)
     suggested_alias = f'repro_{alias_target}_{turn_tag}_{norm_level.upper()}'

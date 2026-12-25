@@ -1040,14 +1040,24 @@ def render_request_rich(data: Dict[str, Any], console: Any = None, force_termina
     m = data.get('metrics') or {}
     conv = data.get('conversation') or {}
 
-    pairs: List[tuple] = [('Report / Run', f'{data["report_path"]}  ·  {data["run"]}')]
+    pairs: List[tuple] = []
+    if data.get('report_alias'):
+        pairs.append(('Report', str(data['report_alias'])))
+    pairs.append(('Path', str(data['report_path'])))
+    pairs.append(('Run', str(data['run'])))
     if m:
+        conv_id = m.get('conversation_id')
+        trace_id = m.get('trace_id')
+        if conv_id and trace_id and str(conv_id) != str(trace_id):
+            trace_val = f'{conv_id}  (trace_id={trace_id})'
+        else:
+            trace_val = _fmt(conv_id or trace_id)
+        pairs.append(('Trace', trace_val))
+        pairs.append(('Turn', _fmt(m.get('turn_index'))))
         pairs.append(
             (
-                'Trace',
-                f'{_fmt(m.get("conversation_id") or m.get("trace_id"))}   |   '
-                f'Turn={_fmt(m.get("turn_index"))}   |   Success={m.get("success")}   |   '
-                f'In-flight={_fmt(m.get("in_flight_at_start"))}',
+                'Status',
+                f'Success={m.get("success")}   |   In-flight={_fmt(m.get("in_flight_at_start"))}',
             )
         )
         pairs.append(
@@ -1061,6 +1071,7 @@ def render_request_rich(data: Dict[str, Any], console: Any = None, force_termina
             (
                 'Tokens',
                 f'prompt={m.get("prompt_tokens")}, cached={_fmt(m.get("cached_tokens"))} ({_fmt(m.get("cache_hit_pct"), "%")}), '
+                f'uncached={_fmt(m.get("uncached_tokens"))}, '
                 f'completion={m.get("completion_tokens")} (sse_chunks={_fmt(m.get("sse_chunks"))}, first_output={_fmt(m.get("first_output_type"))})',
             )
         )
@@ -1090,27 +1101,36 @@ def render_request_rich(data: Dict[str, Any], console: Any = None, force_termina
         )
     )
 
+    if not data.get('show_content'):
+        return
+
     con.print(
         r['Rule'](
-            _text(r, f'Conversation Context (mode={conv.get("mode")}, total_messages={_fmt(conv.get("total_messages"))})', 'bold'),
+            _text(r, f'Turn Input & Output (mode={conv.get("mode")}, total_messages={_fmt(conv.get("total_messages"))})', 'bold'),
             align='left',
             style='bright_blue',
         )
     )
 
     role_colors = {'system': 'magenta', 'user': 'blue', 'assistant': 'green', 'tool': 'yellow'}
-    messages = conv.get('messages')
-    if isinstance(messages, list) and messages:
-        for idx, msg in enumerate(messages, 1):
-            role = msg.get('role', 'unknown') if isinstance(msg, dict) else 'unknown'
-            border = role_colors.get(str(role).lower(), 'bright_black')
-            _render_message_panel(con, r, f'Message {idx} ({role})', msg if isinstance(msg, dict) else {'content': str(msg)}, border)
+    input_msgs = conv.get('input_messages')
+    output_msg = conv.get('output_message')
+    if (isinstance(input_msgs, list) and input_msgs) or isinstance(output_msg, dict):
+        if isinstance(input_msgs, list):
+            for idx, msg in enumerate(input_msgs, 1):
+                role = msg.get('role', 'unknown') if isinstance(msg, dict) else 'unknown'
+                border = role_colors.get(str(role).lower(), 'blue')
+                label = f'Input ({role})' if len(input_msgs) == 1 else f'Input {idx} ({role})'
+                _render_message_panel(con, r, label, msg if isinstance(msg, dict) else {'content': str(msg)}, border)
+        if isinstance(output_msg, dict):
+            role = output_msg.get('role', 'assistant')
+            _render_message_panel(con, r, f'Output ({role})', output_msg, role_colors.get(str(role).lower(), 'green'))
     else:
         if conv.get('prompt'):
             con.print(
                 r['Panel'](
                     Text(str(conv['prompt'])),
-                    title=_text(r, 'Prompt', 'bold'),
+                    title=_text(r, 'Input', 'bold'),
                     title_align='left',
                     box=r['box'].ROUNDED,
                     border_style='blue',
@@ -1120,7 +1140,7 @@ def render_request_rich(data: Dict[str, Any], console: Any = None, force_termina
             con.print(
                 r['Panel'](
                     Text(str(conv['reply'])),
-                    title=_text(r, 'Reply', 'bold'),
+                    title=_text(r, 'Output', 'bold'),
                     title_align='left',
                     box=r['box'].ROUNDED,
                     border_style='green',

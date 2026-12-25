@@ -550,7 +550,17 @@ class TestPerfAnalysis(unittest.TestCase):
         req = inspect_request(self.tmp, 'latest~1', 1)
         out_req = _capture(render_request_rich, req)
         self.assertIn('Request row_id=1', out_req)
-        self.assertIn('Conversation Context', out_req)
+        self.assertIn('uncached=2000', out_req)
+        self.assertNotIn('Turn Input & Output', out_req)
+
+        req_content = inspect_request(self.tmp, 'latest~1', 1, show_content=True)
+        out_req_content = _capture(render_request_rich, req_content)
+        self.assertIn('Turn Input & Output', out_req_content)
+        self.assertIn('Input (user)', out_req_content)
+        self.assertIn('Output (assistant)', out_req_content)
+        self.assertIn('u2', out_req_content)
+        self.assertIn('hi', out_req_content)
+        self.assertNotIn('a1', out_req_content)
 
     def test_cli_format_auto_and_explicit_rich(self) -> None:
         from unittest import mock

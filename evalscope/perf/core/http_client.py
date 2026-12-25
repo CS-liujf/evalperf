@@ -105,6 +105,7 @@ class AioHttpClient:
             BenchmarkData: The benchmark data object containing request and response information.
         """
         start_time = time.perf_counter()
+        evalperf_meta = body.pop('_evalperf_meta', None) if isinstance(body, dict) else None
         try:
             headers, request_id = self.api_plugin.extract_body_meta(body, self.headers)
             # Delegate the request processing to the API plugin
@@ -116,6 +117,18 @@ class AioHttpClient:
                     output.completed_time = time.perf_counter()
             if request_id:
                 output.request_id = request_id
+            if isinstance(evalperf_meta, dict):
+                if not output.trace_id and evalperf_meta.get('trace_id'):
+                    output.trace_id = str(evalperf_meta['trace_id'])
+                if not output.conversation_id and evalperf_meta.get('conversation_id'):
+                    output.conversation_id = str(evalperf_meta['conversation_id'])
+                if output.input_num_turns <= 0 and evalperf_meta.get('turn_index') is not None:
+                    try:
+                        t_idx = int(evalperf_meta['turn_index'])
+                        if t_idx > 0:
+                            output.input_num_turns = t_idx
+                    except (TypeError, ValueError):
+                        pass
             return output
         except asyncio.TimeoutError as e:
             logger.error(

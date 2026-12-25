@@ -197,6 +197,7 @@ def inspect_trace(
         )
 
     return {
+        'report_alias': _resolve_report_alias(resolved_root, rel_path),
         'report_path': rel_path,
         'run': dname,
         'trace': {
@@ -239,6 +240,7 @@ def inspect_turn(
     raw_v = _to_float(meta.get('score'))
 
     return {
+        'report_alias': _resolve_report_alias(resolved_root, rel_path),
         'report_path': rel_path,
         'run': dname,
         'index': turn_index,
@@ -268,6 +270,37 @@ def inspect_turn(
     }
 
 
+def _extract_current_turn_io(conv: Dict[str, Any]) -> tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Extract only the current turn's input message(s) and model output message."""
+    mode = conv.get('mode')
+    if mode == 'agentic':
+        prev_step = [m for m in (conv.get('previous_step') or []) if isinstance(m, dict)]
+        last_asst = -1
+        for i, m in enumerate(prev_step):
+            if str(m.get('role') or '').lower() == 'assistant':
+                last_asst = i
+        turn_inputs = prev_step[last_asst + 1:] if last_asst >= 0 else prev_step
+        model_out = conv.get('model_output')
+        output_msg = model_out if isinstance(model_out, dict) else None
+        return turn_inputs, output_msg
+
+    msgs = [m for m in (conv.get('messages') or []) if isinstance(m, dict)]
+    if not msgs:
+        return [], None
+    output_msg: Optional[Dict[str, Any]] = None
+    if str(msgs[-1].get('role') or '').lower() == 'assistant':
+        output_msg = msgs[-1]
+        prefix = msgs[:-1]
+    else:
+        prefix = msgs
+    last_asst = -1
+    for i, m in enumerate(prefix):
+        if str(m.get('role') or '').lower() == 'assistant':
+            last_asst = i
+    turn_inputs = prefix[last_asst + 1:] if last_asst >= 0 else prefix
+    return turn_inputs, output_msg
+
+
 def inspect_request(
     root: str,
     ref: str,
@@ -276,6 +309,7 @@ def inspect_request(
     run_name: Optional[str] = None,
     max_chars: int = 2000,
     repro_out: Optional[str] = None,
+    show_content: bool = False,
 ) -> Dict[str, Any]:
     """Inspect timings and conversation context of one request, optionally exporting 2-step KV repro JSONL."""
     resolved_root, rel_path = resolve_report_ref(root, ref)
@@ -306,6 +340,7 @@ def inspect_request(
                 'tpot_ms': _round_opt(_to_float(r.get('tpot_ms')), 2),
                 'avg_itl_ms': _round_opt(_to_float(r.get('avg_itl_ms')), 2),
                 'median_itl_ms': _round_opt(_to_float(r.get('median_itl_ms')), 2),
+                'uncached_tokens': max(0, pt - int(ct)) if ct is not None else None,
                 'cache_hit_pct': round(int(ct) / pt * 100.0, 1) if (ct is not None and pt > 0) else None,
                 'in_flight_at_start': inflight[idx] if idx < len(inflight) else None,
             }
@@ -316,9 +351,15 @@ def inspect_request(
     except PerfArchiveError as exc:
         raise PerfAnalysisError(exc.message) from exc
 
-    messages = conv.get('messages')
-    if isinstance(messages, list):
-        messages = [_truncate_message(m, max_chars) for m in messages]
+    turn_inputs, output_msg = _extract_current_turn_io(conv)
+    if show_content:
+        trunc_inputs = [_truncate_message(m, max_chars) for m in turn_inputs]
+        trunc_output = _truncate_message(output_msg, max_chars) if output_msg is not None else None
+        trunc_messages = [m for m in trunc_inputs if m is not None] + ([trunc_output] if trunc_output is not None else [])
+    else:
+        trunc_inputs = []
+        trunc_output = None
+        trunc_messages = []
 
     repro_info: Optional[Dict[str, Any]] = None
     if repro_out:
@@ -341,23 +382,45 @@ def inspect_request(
             'bytes': len(repro['jsonl'].encode('utf-8')),
         }
 
+    conv_payload: Dict[str, Any] = {
+        'mode': conv.get('mode'),
+        'index': conv.get('index'),
+        'total_messages': conv.get('total_messages'),
+        'truncated': conv.get('truncated'),
+        'request_body_summary': _summarize_request_body(conv.get('request_body')),
+    }
+    if show_content:
+        conv_payload.update(
+            {
+                'input_messages': trunc_inputs,
+                'output_message': trunc_output,
+                'messages': trunc_messages,
+                'prompt': _truncate_text(conv.get('prompt'), max_chars),
+                'reply': _truncate_text(conv.get('reply'), max_chars),
+            }
+        )
+
     return {
+        'report_alias': _resolve_report_alias(resolved_root, rel_path),
         'report_path': rel_path,
         'run': dname,
         'row_id': row_id,
+        'show_content': bool(show_content),
         'metrics': req_entry,
-        'conversation': {
-            'mode': conv.get('mode'),
-            'index': conv.get('index'),
-            'total_messages': conv.get('total_messages'),
-            'truncated': conv.get('truncated'),
-            'messages': messages,
-            'prompt': _truncate_text(conv.get('prompt'), max_chars),
-            'reply': _truncate_text(conv.get('reply'), max_chars),
-            'request_body_summary': _summarize_request_body(conv.get('request_body')),
-        },
+        'conversation': conv_payload,
         'repro': repro_info,
     }
+
+
+def _resolve_report_alias(root: str, rel_path: str) -> Optional[str]:
+    try:
+        detail = perf_archive.build_run_detail(root, rel_path)
+        alias = detail.get('alias') if isinstance(detail, dict) else None
+        if isinstance(alias, str) and alias.strip():
+            return alias.strip()
+    except Exception:
+        pass
+    return None
 
 
 def _summarize_request_body(body: Any) -> Optional[Dict[str, Any]]:
