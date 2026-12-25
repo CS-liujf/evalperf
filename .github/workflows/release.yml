@@ -1,0 +1,130 @@
+name: Release Wheel
+
+on:
+  push:
+    tags:
+      - 'v*'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to build (e.g. v0.1.0); defaults to evalscope/version.py'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build & Publish EvalPerf Wheel
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version from tag or release
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "release" ]]; then
+            TAG="${{ github.event.release.tag_name }}"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            TAG="${{ inputs.version }}"
+          else
+            TAG=""
+          fi
+
+          if [[ -n "$TAG" ]]; then
+            VERSION="${TAG#v}"
+            echo "Writing version ${VERSION} to evalscope/version.py"
+            printf "# Copyright (c) Alibaba, Inc. and its affiliates.\n\n__version__ = '%s'\n" "$VERSION" > evalscope/version.py
+          else
+            VERSION="$(python3 -c "import re; m=re.search(r\"__version__\s*=\s*['\\\"]([^'\\\"]+)['\\\"]\", open('evalscope/version.py').read()); print(m.group(1))")"
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag='${TAG}', version='${VERSION}'"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: evalscope/web/pnpm-lock.yaml
+
+      - name: Build web frontend
+        working-directory: evalscope/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm lint
+          pnpm typecheck
+          pnpm build
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Build wheel and sdist
+        run: |
+          python -m pip install --upgrade pip build wheel
+          rm -rf dist build
+          python -m build --wheel --sdist
+          ls -lh dist/
+
+      - name: Verify built wheel
+        run: |
+          python -m venv /tmp/verify-venv
+          /tmp/verify-venv/bin/pip install --no-deps dist/evalperf-*.whl
+          /tmp/verify-venv/bin/python - <<'PY'
+          import importlib.metadata, importlib.resources, os
+          ver = importlib.metadata.version("evalperf")
+          print("Installed evalperf version:", ver)
+          import evalscope.web as web_pkg
+          dist_index = os.path.join(os.path.dirname(web_pkg.__file__), "dist", "index.html")
+          assert os.path.isfile(dist_index), f"Missing bundled web dist: {dist_index}"
+          print("Verified bundled web dist:", dist_index)
+          PY
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd dist
+          sha256sum *.whl *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: evalperf-dist-${{ steps.ver.outputs.version }}
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
+
+      - name: Attach wheel to GitHub Release
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          generate_release_notes: true
+          overwrite_files: true
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
