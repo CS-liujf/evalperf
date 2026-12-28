@@ -777,6 +777,7 @@ function ttftScalingSpec(
         themeColors: TREND_LINE_COLORS,
         dashed: true,
         reference: true,
+        hidden: true,
         ...LARGE_MILLISECONDS,
         points: fit.endpoints,
       })
@@ -937,6 +938,7 @@ function tpotScalingSpec(
         themeColors: TREND_LINE_COLORS,
         dashed: true,
         reference: true,
+        hidden: true,
         ...SMALL_MILLISECONDS,
         points: fit.endpoints,
       })
