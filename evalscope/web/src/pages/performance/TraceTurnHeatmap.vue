@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { HelpCircleOutline } from '@vicons/ionicons-v5'
-import { NButton, NEmpty, NFlex, NIcon, NModal, NRadioButton, NRadioGroup, NSwitch } from 'naive-ui'
+import { NAlert, NButton, NEmpty, NFlex, NIcon, NModal, NRadioButton, NRadioGroup, NSwitch } from 'naive-ui'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { format } from '../../api/client'
 import type { PerfAiJudgeResponse, PerfInlineAccuracyResponse, PerfRequestMetrics } from '../../api/generated/contracts'
@@ -643,28 +643,34 @@ onBeforeUnmount(() => {
     </n-modal>
 
     <!-- Top Anomalies Quick Triage Strip -->
-    <div v-if="heatmap.topAnomalies.length" class="anomaly-strip">
-      <span class="anomaly-heading">Top anomalies:</span>
-      <div class="anomaly-pills">
-        <button
+    <n-alert
+      v-if="heatmap.topAnomalies.length"
+      type="default"
+      title="Top anomalies"
+      :show-icon="false"
+      closable
+      class="anomaly-card"
+    >
+      <n-flex :size="[6, 6]" :wrap="true">
+        <n-button
           v-for="item in heatmap.topAnomalies"
           :key="`${item.cellKey}-${item.tag}`"
-          type="button"
-          class="anomaly-btn"
-          :class="{
-            'anomaly-err': item.severity === 'error',
-            'anomaly-warn': item.severity === 'warning',
-            'anomaly-active': selectedCellKey === item.cellKey,
-          }"
+          size="tiny"
+          round
+          :secondary="selectedCellKey !== item.cellKey"
+          :strong="selectedCellKey === item.cellKey"
+          :type="item.severity === 'error' ? 'error' : 'warning'"
           :title="`${item.traceDisplayName} · Turn #${item.turn} · ${item.detail}`"
           @click="selectAnomaly(item)"
         >
-          <span class="anomaly-trace">{{ item.traceDisplayName }}</span>
-          <span class="anomaly-turn">T{{ item.turn }}</span>
-          <span class="anomaly-tag">{{ item.tag }}</span>
-        </button>
-      </div>
-    </div>
+          <span class="anomaly-btn-inner">
+            <span class="anomaly-trace">{{ item.traceDisplayName }}</span>
+            <span class="anomaly-turn">T{{ item.turn }}</span>
+            <span class="anomaly-tag">{{ item.tag }}</span>
+          </span>
+        </n-button>
+      </n-flex>
+    </n-alert>
 
     <p class="muted hm-hint">
       Click any cell to inspect Baseline vs Candidate side-by-side directly below the heatmap.
@@ -739,52 +745,13 @@ onBeforeUnmount(() => {
   border-right: 4px solid transparent;
   border-bottom: 7px solid #d97706;
 }
-.anomaly-strip {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
+.anomaly-card {
   margin-bottom: 10px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: rgba(128, 128, 128, 0.06);
-  border: 1px solid rgba(128, 128, 128, 0.14);
 }
-.anomaly-heading {
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  padding-top: 3px;
-}
-.anomaly-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.anomaly-btn {
+.anomaly-btn-inner {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  line-height: 1.5;
-  cursor: pointer;
-  border: 1px solid transparent;
-  background: transparent;
-  color: inherit;
-  transition: border-color 0.15s ease;
-}
-.anomaly-err {
-  background: rgba(239, 68, 68, 0.12);
-  border-color: rgba(239, 68, 68, 0.32);
-}
-.anomaly-warn {
-  background: rgba(245, 158, 11, 0.12);
-  border-color: rgba(245, 158, 11, 0.34);
-}
-.anomaly-active {
-  border-color: #0284c7;
-  box-shadow: 0 0 0 1px #0284c7;
 }
 .anomaly-trace {
   max-width: 140px;
