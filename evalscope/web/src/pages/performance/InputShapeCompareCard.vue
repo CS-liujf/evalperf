@@ -249,7 +249,7 @@ function exportSectionCsv(section: InputShapeSection): void {
     <n-collapse v-model:expanded-names="expanded">
       <n-collapse-item
         v-for="sec in result.sections"
-        :key="sec.id"
+        :key="`${sec.id}-${sec.totalBaseline}-${sec.totalCandidate}`"
         :id="sec.tocId"
         :name="sec.id"
         :title="sec.chartTitle"

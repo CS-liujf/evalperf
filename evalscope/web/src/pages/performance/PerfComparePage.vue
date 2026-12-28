@@ -392,8 +392,18 @@ const compareHasCachedTokens = computed(
 
 const compareInputOnly = computed(() => (baselineReport.value ? isInputOnlyDetail(baselineReport.value.detail) : false))
 
+const inputShapeMetricsPending = computed(() => {
+  const bPending = Boolean(
+    baselineRun.value?.has_requests && !baselineMetricsQuery.data.value && baselineMetricsQuery.fetching.value,
+  )
+  const cPending = Boolean(
+    candidateRun.value?.has_requests && !candidateMetricsQuery.data.value && candidateMetricsQuery.fetching.value,
+  )
+  return bPending || cPending
+})
+
 const inputShapeTocChildren = computed<TocSubItem[]>(() => {
-  if (alerts.value?.modeConflict) return []
+  if (alerts.value?.modeConflict || inputShapeMetricsPending.value) return []
   const bReqs = baselineMetricsQuery.data.value?.requests ?? []
   const cReqs = candidateMetricsQuery.data.value?.requests ?? []
   const all = [...bReqs, ...cReqs]
