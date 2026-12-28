@@ -6,38 +6,38 @@ import { renderMarkdown } from '../domain/markdown/vditorWarmup'
 import { dark } from '../state'
 
 const REPRO_LEVEL_GUIDE_MD = `
-| Level | Sequence Exported | Best For |
+| 档位 | 导出的请求序列 | 适用场景 |
 | --- | --- | --- |
-| **L0** (\`l0\`) | 2 lines: prefix warmup up to previous assistant (\`max_tokens=1\`) + target turn | Fastest isolated check for single-turn TTFT, prefix-cache hit, or shape cold-start. |
-| **L1** (\`l1\`) | \`k\` lines: trace turns \`1..k\`, with turns \`1..k-1\` capped at \`max_tokens=1\` and turn \`k\` full | Reproducing multi-turn progressive prefix growth and paged KV-cache layout without paying full decode time for earlier turns. |
-| **L2** (\`l2\`) | \`k\` lines: trace turns \`1..k\`, appending each preceding turn's recorded model reply \`M_i\` with \`max_tokens=1\`, and turn \`k\` full | **\`agentic_replay_verified\` (fixed-history replay) only**: seeds both the shared prefix trunk AND each turn's diverged \`M_i\` KV-cache side branch via fast prefill without waiting for full decode. *(Live-append multi-turn datasets like \`trie_*\` or \`*_multi_turn\` already carry \`M_i\` in the next turn's prompt, so use L0 or L1.)* |
+| **L0** (\`l0\`) | 2 行：上一轮 assistant 之前的前缀预热（\`max_tokens=1\`）+ 目标轮 | 最快隔离验证单轮 TTFT、前缀缓存命中，或单步 shape 冷启动开销。 |
+| **L1** (\`l1\`) | \`k\` 行：按轨迹顺序重放第 \`1..k\` 轮，其中第 \`1..k-1\` 轮设 \`max_tokens=1\`，第 \`k\` 轮保持原参数 | 复现多轮渐进式前缀增长与分页 KV Cache 布局，无需等待前序轮次的完整解码耗时。 |
+| **L2** (\`l2\`) | \`k\` 行：按轨迹顺序重放第 \`1..k\` 轮，并在第 \`1..k-1\` 轮末尾拼接该轮实际录制的模型输出 \`M_i\`（\`max_tokens=1\`），第 \`k\` 轮保持原参数 | **仅适用于 \`agentic_replay_verified\`（固定历史回放）**：通过快速 prefill 同时预热共享前缀主干与各轮分叉出的 \`M_i\` KV Cache 旁支，更贴近真实 KV 显存占用与换出状态。*（\`trie_*\`、\`*_multi_turn\` 等实时拼接多轮数据集下一轮已自带 \`M_i\`，不存在分叉旁支，使用 L0 或 L1 即可。）* |
 
-### Concrete 3-turn example
+### 3 轮对话示例
 
-Suppose a fixed-history trace has user/tool inputs \`U_i\`, reference assistant turns \`A_i\`, and actual model replies \`M_i\`, and we want to reproduce **Turn 3**:
+假设固定历史回放轨迹共有 3 轮，轨迹中的输入为 \`U_i\`、参考回复为 \`A_i\`、模型实际输出为 \`M_i\`，现在要复现 **第 3 轮**：
 
 \`\`\`text
-Prefix tree produced during the original 3-turn replay:
+原始 3 轮回放产生的前缀树：
 U1 ── M1
    └── A1 ── U2 ── M2
                  └── A2 ── U3
 
-L0 (2 lines):
-  Line 1 (max_tokens=1):    [U1, A1, U2]
-  Line 2 (original params): [U1, A1, U2, A2, U3]
+L0（2 行）：
+  第 1 行 (max_tokens=1): [U1, A1, U2]
+  第 2 行 (原参数):       [U1, A1, U2, A2, U3]
 
-L1 (3 lines — trunk turns 1..k):
-  Line 1 (max_tokens=1):    [U1]
-  Line 2 (max_tokens=1):    [U1, A1, U2]
-  Line 3 (original params): [U1, A1, U2, A2, U3]
+L1（3 行 — 主干第 1..k 轮）：
+  第 1 行 (max_tokens=1): [U1]
+  第 2 行 (max_tokens=1): [U1, A1, U2]
+  第 3 行 (原参数):       [U1, A1, U2, A2, U3]
 
-L2 (3 lines — trunk turns 1..k + M_i side branches):
-  Line 1 (max_tokens=1):    [U1, M1]
-  Line 2 (max_tokens=1):    [U1, A1, U2, M2]
-  Line 3 (original params): [U1, A1, U2, A2, U3]
+L2（3 行 — 主干第 1..k 轮 + M_i 旁支）：
+  第 1 行 (max_tokens=1): [U1, M1]
+  第 2 行 (max_tokens=1): [U1, A1, U2, M2]
+  第 3 行 (原参数):       [U1, A1, U2, A2, U3]
 \`\`\`
 
-> **Cache-isolation note**: If the inference server still holds the prefix KV cache from the original benchmark run, replaying the exact same prompt will immediately hit 100% cache. To test cold prefill or shape compilation, restart the server / clear prefix cache, or prepend a unique salt to the system prompt in the exported JSONL.
+> **缓存隔离提示**：如果推理服务仍保留着上一次压测的 Prefix KV Cache，直接重放相同 prompt 会立刻 100% 命中缓存。若需验证冷启动 prefill 或算子编译开销，请先重启服务 / 清空前缀缓存，或在导出的 JSONL 的 system prompt 开头加入唯一 salt。
 `.trim()
 
 const open = ref(false)
@@ -71,8 +71,8 @@ watch(dark, () => {
     quaternary
     circle
     size="small"
-    title="KV Cache Repro levels (L0 / L1 / L2)"
-    aria-label="KV Cache Repro levels explanation"
+    title="KV Cache 复现档位说明（L0 / L1 / L2）"
+    aria-label="KV Cache 复现档位说明"
     @click="openGuide"
   >
     <template #icon><n-icon :component="HelpCircleOutline" :size="18" /></template>
@@ -81,7 +81,7 @@ watch(dark, () => {
   <n-modal
     v-model:show="open"
     preset="card"
-    title="KV Cache Repro Levels (L0 / L1 / L2)"
+    title="KV Cache 复现档位说明（L0 / L1 / L2）"
     :style="{ width: '760px', maxWidth: '94vw' }"
     :bordered="false"
   >
