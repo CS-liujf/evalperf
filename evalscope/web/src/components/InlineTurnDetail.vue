@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { NAlert, NButton, NCard, NFlex, NSkeleton, NTag } from 'naive-ui'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, useTemplateRef, watch } from 'vue'
 import { api } from '../api/client'
 import type { PerfAiJudgeTurn, PerfInlineAccuracyTurnDetailResponse } from '../api/generated/contracts'
 import { buildQueryKey, useCachedQuery } from '../api/useCachedQuery'
@@ -51,8 +51,8 @@ const {
       signal,
     ),
 )
-const expectedEl = ref<HTMLElement>()
-const modelEl = ref<HTMLElement>()
+const expectedEl = useTemplateRef('expectedEl')
+const modelEl = useTemplateRef('modelEl')
 
 const expectedMd = computed(() =>
   formatAssistantMessageMarkdown(detail.value?.expected, 'Reference output unavailable.'),

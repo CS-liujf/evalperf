@@ -18,7 +18,7 @@ import {
   useDialog,
   useMessage,
 } from 'naive-ui'
-import { computed, h, onMounted, ref, watch } from 'vue'
+import { computed, h, onMounted, ref, useTemplateRef, watch } from 'vue'
 
 export type AiJudgeApiFormat = 'openai' | 'anthropic'
 
@@ -111,7 +111,7 @@ const rememberKey = ref(true)
 const savedConfigs = ref<SavedAiJudgeConfig[]>([])
 const selectedConfigId = ref<string | null>(null)
 const storageError = ref('')
-const fileInput = ref<HTMLInputElement | null>(null)
+const fileInput = useTemplateRef('fileInput')
 const scope = ref<string>(ALL_SCOPE)
 let hydrated = false
 

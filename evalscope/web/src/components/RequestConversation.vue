@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { NAlert, NButton, NCard, NFlex, NRadioButton, NRadioGroup, NSkeleton, NTag, useMessage } from 'naive-ui'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, format } from '../api/client'
 import type { PerfRequestConversationResponse, PerfRequestReproResponse } from '../api/generated/contracts'
@@ -72,10 +72,10 @@ const reproQuery = useCachedQuery<PerfRequestReproResponse>(
 )
 const { data: repro, error: reproError, loading: reproLoading } = reproQuery
 
-const chatEl = ref<HTMLElement>()
-const prevEl = ref<HTMLElement>()
-const outputEl = ref<HTMLElement>()
-const reproEl = ref<HTMLElement>()
+const chatEl = useTemplateRef('chatEl')
+const prevEl = useTemplateRef('prevEl')
+const outputEl = useTemplateRef('outputEl')
+const reproEl = useTemplateRef('reproEl')
 
 const isAgentic = computed(() => data.value?.mode === 'agentic')
 const hasKvRepro = computed(() => Boolean(data.value?.has_kv_repro))

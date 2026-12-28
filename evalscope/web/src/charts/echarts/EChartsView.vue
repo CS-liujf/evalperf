@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import { dark } from '../../state'
 import type { ChartSpec } from '../spec'
 import { toECharts } from './adapter'
@@ -10,7 +10,7 @@ const props = withDefaults(
   { height: 335, selectedIndex: null },
 )
 const emit = defineEmits<{ pointClick: [payload: { dataIndex: number; xValue: number | string }] }>()
-const el = ref<HTMLElement>()
+const el = useTemplateRef('el')
 let echarts: typeof import('echarts') | undefined
 let chart: ReturnType<typeof import('echarts')['init']> | undefined
 // The theme the chart was initialized with; it is fixed for the life of the chart.

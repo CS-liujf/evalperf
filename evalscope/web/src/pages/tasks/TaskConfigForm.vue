@@ -15,7 +15,7 @@ import {
   NSelect,
   NSwitch,
 } from 'naive-ui'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { PerfDatasetEntry } from '../../api/generated/contracts'
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
 import { dark } from '../../state'
@@ -98,7 +98,7 @@ const sandboxEngines = [
 ]
 
 const datasetGuideOpen = ref(false)
-const datasetGuideEl = ref<HTMLElement>()
+const datasetGuideEl = useTemplateRef('datasetGuideEl')
 const perfCollapseExpanded = ref<string[]>(['trace'])
 watch(
   () => [performance.value?.dataset, performance.value?.datasetPath],

@@ -23,7 +23,7 @@ import {
   NTag,
   useMessage,
 } from 'naive-ui'
-import { computed, h, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { api, format } from '../../api/client'
 import type {
   PerfAiJudgeResponse,
@@ -96,7 +96,7 @@ const searchQuery = ref('')
 const inlineExpanded = ref<string[]>(['inline_chart', 'inline_turns'])
 const selectedTurnKey = ref<string | null>(null)
 const TURN_PAGE_SIZE = 20
-const turnsTableEl = ref<HTMLElement>()
+const turnsTableEl = useTemplateRef('turnsTableEl')
 
 const aiJudgeState = ref<PerfAiJudgeResponse | null>(null)
 const aiModalOpen = ref(false)

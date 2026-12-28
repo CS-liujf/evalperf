@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { HelpCircleOutline } from '@vicons/ionicons-v5'
 import { NButton, NEmpty, NFlex, NIcon, NModal, NRadioButton, NRadioGroup, NSwitch } from 'naive-ui'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { format } from '../../api/client'
 import type { PerfAiJudgeResponse, PerfInlineAccuracyResponse, PerfRequestMetrics } from '../../api/generated/contracts'
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
@@ -57,9 +57,9 @@ const metric = ref<HeatmapMetricKey>('ttft')
 const anomaliesOnly = ref(false)
 const selectedCellKey = ref<string | null>(null)
 const helpOpen = ref(false)
-const helpEl = ref<HTMLElement>()
-const chartEl = ref<HTMLElement>()
-const detailHostEl = ref<HTMLElement>()
+const helpEl = useTemplateRef('helpEl')
+const chartEl = useTemplateRef('chartEl')
+const detailHostEl = useTemplateRef('detailHostEl')
 
 const HEATMAP_HELP_MD = `### 指标视图（Candidate 相对 Baseline）
 

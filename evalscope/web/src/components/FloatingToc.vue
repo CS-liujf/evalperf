@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { ArrowUpOutline, CloseOutline, ListOutline } from '@vicons/ionicons-v5'
 import { NButton, NCard, NIcon, NScrollbar, NTag, useThemeVars } from 'naive-ui'
-import { type CSSProperties, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { type CSSProperties, computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { dark } from '../state'
 
 export interface TocSubItem {
@@ -34,7 +34,7 @@ const TOP_SAFE = 76 // 64px fixed header + 12px breathing room
 const DRAG_THRESHOLD = 5
 
 const open = ref(false)
-const panelRef = ref<HTMLElement | null>(null)
+const panelRef = useTemplateRef('panelRef')
 const activeId = ref<string>('')
 const themeVars = useThemeVars()
 const pos = ref<{ x: number; y: number }>({ x: 0, y: 0 })

@@ -12,7 +12,7 @@ import {
   NTag,
   useMessage,
 } from 'naive-ui'
-import { computed, h, onMounted, ref, watch } from 'vue'
+import { computed, h, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, format } from '../../api/client'
 import type {
@@ -165,12 +165,12 @@ const cConv = cConvQuery.data
 const bRepro = bReproQuery.data
 const cRepro = cReproQuery.data
 
-const bOutEl = ref<HTMLElement>()
-const cOutEl = ref<HTMLElement>()
-const bCtxEl = ref<HTMLElement>()
-const cCtxEl = ref<HTMLElement>()
-const bReproEl = ref<HTMLElement>()
-const cReproEl = ref<HTMLElement>()
+const bOutEl = useTemplateRef('bOutEl')
+const cOutEl = useTemplateRef('cOutEl')
+const bCtxEl = useTemplateRef('bCtxEl')
+const cCtxEl = useTemplateRef('cCtxEl')
+const bReproEl = useTemplateRef('bReproEl')
+const cReproEl = useTemplateRef('cReproEl')
 
 const hasAnyRepro = computed(() => Boolean(bConv.value?.has_kv_repro || cConv.value?.has_kv_repro))
 const showL2 = computed(() => Boolean(bRepro.value?.has_trace_l2 || cRepro.value?.has_trace_l2))

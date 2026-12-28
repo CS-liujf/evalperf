@@ -23,7 +23,7 @@ import {
   useMessage,
   useNotification,
 } from 'naive-ui'
-import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api/client'
 import type {
@@ -147,15 +147,15 @@ const taskLogQuery = useCachedQuery<string>(
 )
 const { data: expandedLogText, error: expandedLogError } = taskLogQuery
 const submitting = ref<Record<TaskKind, boolean>>({ eval: false, perf: false })
-const fileInput = ref<HTMLInputElement>()
-const reproFileInput = ref<HTMLInputElement>()
-const evalFileInput = ref<HTMLInputElement>()
-const connectionFileInput = ref<HTMLInputElement>()
+const fileInput = useTemplateRef('fileInput')
+const reproFileInput = useTemplateRef('reproFileInput')
+const evalFileInput = useTemplateRef('evalFileInput')
+const connectionFileInput = useTemplateRef('connectionFileInput')
 const uploadingRepro = ref(false)
 const reproBanner = ref<PendingReproHandoff | null>(null)
 const preview = ref(false)
 const payloadText = ref('')
-const payloadEl = ref<HTMLElement>()
+const payloadEl = useTemplateRef('payloadEl')
 
 // Connection library state (stored inside the Model connection card).
 const savedConnections = ref<SavedConnection[]>([])

@@ -16,7 +16,7 @@ import {
   NTabPane,
   NTabs,
 } from 'naive-ui'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api/client'
 import type {
@@ -53,7 +53,7 @@ const detailError = ref('')
 const subsetColumns = ref<string[]>([])
 const subsetRows = ref<Record<string, unknown>[]>([])
 const analysis = ref('')
-const analysisEl = ref<HTMLDivElement>()
+const analysisEl = useTemplateRef('analysisEl')
 const predictions = ref<PredictionRow[]>([])
 const predTotal = ref(0)
 const predPage = ref(1)
@@ -100,7 +100,7 @@ const metricRows = computed(() =>
     'Macro score': formatScore(metric.macro_score, metric.semantics),
   })),
 )
-const descriptionEl = ref<HTMLDivElement>()
+const descriptionEl = useTemplateRef('descriptionEl')
 const configEntries = computed(() =>
   Object.entries(taskConfig.value).filter(([, v]) => v !== null && v !== undefined && v !== ''),
 )

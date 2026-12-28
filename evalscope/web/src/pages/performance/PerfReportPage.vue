@@ -16,7 +16,7 @@ import {
   NTabPane,
   NTabs,
 } from 'naive-ui'
-import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, h, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, format } from '../../api/client'
 import type {
@@ -72,8 +72,8 @@ const tpotColorBy = ref<TpotColorBy>('default')
 const summaryExpanded = ref<string[]>(['summary_table'])
 const runMetricsExpanded = ref<string[]>(['run_timeline', 'turn_profile', 'percentile_charts', 'percentile_table'])
 const requestsExpanded = ref<string[]>(['request_charts', 'requests_table'])
-const tracesCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
-const inlineAccuracyCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
+const tracesCardRef = useTemplateRef('tracesCardRef')
+const inlineAccuracyCardRef = useTemplateRef('inlineAccuracyCardRef')
 
 function ensureExpanded(list: typeof runMetricsExpanded, name: string): void {
   if (!list.value.includes(name)) {
@@ -252,7 +252,7 @@ const requestColumns = computed(() =>
     .map((c) => (c === '#' ? 'Index' : c))
     .filter((c) => !inputOnly.value || !/TTFT|TPOT|ITL/i.test(c)),
 )
-const summaryTable = ref<{ exportCsv: () => void } | null>(null)
+const summaryTable = useTemplateRef('summaryTable')
 function exportSummary() {
   summaryTable.value?.exportCsv()
 }

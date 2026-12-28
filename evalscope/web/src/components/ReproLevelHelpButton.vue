@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { HelpCircleOutline } from '@vicons/ionicons-v5'
 import { NButton, NIcon, NModal } from 'naive-ui'
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, ref, useTemplateRef, watch } from 'vue'
 import { renderMarkdown } from '../domain/markdown/vditorWarmup'
 import { dark } from '../state'
 
@@ -41,7 +41,7 @@ L2（3 行 — 主干第 1..k 轮 + M_i 旁支）：
 `.trim()
 
 const open = ref(false)
-const guideEl = ref<HTMLElement>()
+const guideEl = useTemplateRef('guideEl')
 
 function renderGuide(): void {
   void nextTick()

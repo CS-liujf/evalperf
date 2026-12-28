@@ -1,8 +1,8 @@
 <script lang="ts" setup>
-import type { DataTableColumns, DataTableInst } from 'naive-ui'
+import type { DataTableColumns } from 'naive-ui'
 import { NButton, NDataTable } from 'naive-ui'
 import type { VNodeChild } from 'vue'
-import { computed, ref } from 'vue'
+import { computed, useTemplateRef } from 'vue'
 import { format } from '../api/client'
 
 type Row = Record<string, unknown>
@@ -19,7 +19,7 @@ const props = withDefaults(
   }>(),
   { name: 'table', exportable: true, paged: true },
 )
-const table = ref<DataTableInst | null>(null)
+const table = useTemplateRef('table')
 const COLUMN_WIDTH = 110
 // Columns whose values are wider than a bare number, e.g. "16320 (99.6%)".
 const WIDE_COLUMNS: Record<string, number> = { 'Cache hit': 140 }

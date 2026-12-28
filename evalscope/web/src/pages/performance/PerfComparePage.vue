@@ -22,7 +22,7 @@ import {
   NTag,
   NTooltip,
 } from 'naive-ui'
-import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, h, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api/client'
 import type {
@@ -90,8 +90,8 @@ const showDiffOnly = ref(true)
 const deltaExpanded = ref<string[]>(['delta_core', 'delta_inline'])
 const scalingExpanded = ref<string[]>(['charts_sweep_latency', 'charts_sweep_throughput'])
 const percentileExpanded = ref<string[]>(['pct_time', 'pct_throughput', 'pct_tokens'])
-const inputShapeCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
-const matchedTracesCardRef = ref<{ expandSection: (name: string) => void } | null>(null)
+const inputShapeCardRef = useTemplateRef('inputShapeCardRef')
+const matchedTracesCardRef = useTemplateRef('matchedTracesCardRef')
 
 let loadController: AbortController | undefined
 

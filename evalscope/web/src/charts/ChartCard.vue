@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { HelpCircleOutline } from '@vicons/ionicons-v5'
 import { NAlert, NButton, NCard, NFlex, NIcon, NModal, NSkeleton, NSwitch } from 'naive-ui'
-import { type CSSProperties, computed, nextTick, ref, watch } from 'vue'
+import { type CSSProperties, computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import DataGrid from '../components/DataGrid.vue'
 import { renderMarkdown } from '../domain/markdown/vditorWarmup'
 import { dark } from '../state'
@@ -31,7 +31,7 @@ const props = withDefaults(
 const emit = defineEmits<{ retry: []; pointClick: [payload: { dataIndex: number; xValue: number | string }] }>()
 const table = ref(false)
 const helpOpen = ref(false)
-const helpEl = ref<HTMLElement>()
+const helpEl = useTemplateRef('helpEl')
 // A chart of stacked panels needs more room than a single one.
 const height = computed(() => props.height ?? ((props.spec?.panels.length ?? 1) > 1 ? 560 : 335))
 // The switch stays colored in both states so the unchecked (chart) rail never reads as disabled.

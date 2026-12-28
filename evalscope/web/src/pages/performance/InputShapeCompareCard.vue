@@ -15,7 +15,7 @@ import {
   NTag,
   NTooltip,
 } from 'naive-ui'
-import { computed, h, nextTick, ref, watch } from 'vue'
+import { computed, h, nextTick, ref, useTemplateRef, watch } from 'vue'
 import type { PerfRequestMetrics } from '../../api/generated/contracts'
 import { ChartView } from '../../charts/view'
 import { renderMarkdown } from '../../domain/markdown/vditorWarmup'
@@ -41,7 +41,7 @@ const expanded = ref<string[]>(['context_tpot', 'uncached_ttft', 'prompt_latency
 const helpOpen = ref(false)
 const helpTitle = ref('')
 const helpMarkdown = ref('')
-const helpEl = ref<HTMLElement>()
+const helpEl = useTemplateRef('helpEl')
 
 function openHelp(sec: InputShapeSection): void {
   helpTitle.value = sec.title
