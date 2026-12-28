@@ -709,7 +709,7 @@ export function buildSummaryDeltas(
 }
 
 /**
- * Build Inline Accuracy delta rows (Semantic Score, Raw IoU, Tool-Call Validity, Mean OSL, Output/GT Ratio)
+ * Build Inline Accuracy delta rows (Semantic Score, Raw IoU, Tool-Call Validity, Mean OSL, Output/Trace Ratio)
  * when at least one side has an inline accuracy report.
  */
 export function buildInlineAccuracyDeltas(
@@ -775,7 +775,7 @@ export function buildInlineAccuracyDeltas(
     },
     {
       key: 'osl_ratio',
-      label: 'Output / GT Ratio',
+      label: 'Output / Trace Ratio',
       pick: (r) => toFiniteNumber(r?.osl?.token_length_ratio ?? r?.osl?.char_length_ratio),
       scale: 1,
       precision: 2,

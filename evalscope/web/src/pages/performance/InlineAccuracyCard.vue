@@ -517,7 +517,8 @@ const summaryStats = computed(() => {
       excluded: props.report.turns.excluded,
       meanCompletionTokens: props.report.osl?.mean_completion_tokens ?? null,
       meanExpectedCompletionTokens: props.report.osl?.mean_expected_completion_tokens ?? null,
-      oslRatioLabel: props.report.osl?.token_length_ratio != null ? 'Output / GT (Tokens)' : 'Output / GT (Chars)',
+      oslRatioLabel:
+        props.report.osl?.token_length_ratio != null ? 'Output / Trace (Tokens)' : 'Output / Trace (Chars)',
       oslRatioValue: props.report.osl?.token_length_ratio ?? props.report.osl?.char_length_ratio ?? null,
       domains: Object.entries(props.report.domains ?? {}) as Array<[string, PerfInlineAccuracyDomain]>,
     }
@@ -564,7 +565,7 @@ const summaryStats = computed(() => {
     excluded: scopedExcluded.value.length,
     meanCompletionTokens: meanComp,
     meanExpectedCompletionTokens: meanExp,
-    oslRatioLabel: tokRatio != null ? 'Output / GT (Tokens)' : 'Output / GT (Chars)',
+    oslRatioLabel: tokRatio != null ? 'Output / Trace (Tokens)' : 'Output / Trace (Chars)',
     oslRatioValue: tokRatio ?? charRatio,
     domains,
   }
@@ -648,8 +649,8 @@ const perTraceHasOsl = computed(() => perTraceAccuracyRows.value.some((r) => r.m
 const perTraceHasRatio = computed(() => perTraceAccuracyRows.value.some((r) => r.oslRatio != null))
 const perTraceRatioTitle = computed(() =>
   perTraceAccuracyRows.value.some((r) => r.oslRatio != null && r.oslRatioKind === 'tokens')
-    ? 'Output / GT (Tokens)'
-    : 'Output / GT (Chars)',
+    ? 'Output / Trace (Tokens)'
+    : 'Output / Trace (Chars)',
 )
 
 const perTraceColumns = computed<DataTableColumns<TraceAccuracyRow>>(() => {
@@ -1110,7 +1111,7 @@ const tableColumns = computed<DataTableColumns<TurnRow>>(() => {
   if (hasOslColumn.value) {
     cols.push({
       key: 'osl',
-      title: 'OSL (Actual / GT)',
+      title: 'OSL (Model / Trace)',
       width: 148,
       sorter: (a, b) => (a.completion_tokens ?? a.model_chars ?? -1) - (b.completion_tokens ?? b.model_chars ?? -1),
       render: renderOslCell,
@@ -1283,7 +1284,7 @@ function exportCsv() {
     'OSL (tokens)',
     'Expected OSL (tokens)',
     'Model Chars',
-    'GT Chars',
+    'Trace Chars',
     'Raw IoU Score (%)',
     'Semantic Score (%)',
     ...(hasAiJudgeResults.value ? ['AI Grade (0-3)', 'AI Score (%)', 'AI Reason'] : []),
@@ -1419,7 +1420,7 @@ function exportCsv() {
           </n-statistic>
           <n-statistic
             v-if="summaryStats.meanCompletionTokens != null"
-            :label="summaryStats.meanExpectedCompletionTokens != null ? 'Mean OSL (Actual / GT)' : 'Mean OSL'"
+            :label="summaryStats.meanExpectedCompletionTokens != null ? 'Mean OSL (Model / Trace)' : 'Mean OSL'"
             class="tabular"
           >
             <template v-if="summaryStats.meanExpectedCompletionTokens != null">
