@@ -1,9 +1,6 @@
 name: Release Wheel
 
 on:
-  push:
-    tags:
-      - 'v*'
   release:
     types: [published]
   workflow_dispatch:
@@ -90,14 +87,18 @@ jobs:
 
       - name: Verify built wheel
         run: |
+          WHEEL_PATH="$(realpath dist/evalperf-*.whl)"
           python -m venv /tmp/verify-venv
-          /tmp/verify-venv/bin/pip install --no-deps dist/evalperf-*.whl
+          /tmp/verify-venv/bin/pip install --no-deps "$WHEEL_PATH"
+          cd /tmp
           /tmp/verify-venv/bin/python - <<'PY'
-          import importlib.metadata, importlib.resources, os
+          import importlib.metadata, os, sysconfig
           ver = importlib.metadata.version("evalperf")
           print("Installed evalperf version:", ver)
-          import evalscope.web as web_pkg
-          dist_index = os.path.join(os.path.dirname(web_pkg.__file__), "dist", "index.html")
+          eps = {ep.name for ep in importlib.metadata.entry_points(group="console_scripts")}
+          assert "evalperf" in eps, f"Missing evalperf console script: {sorted(eps)}"
+          purelib = sysconfig.get_paths()["purelib"]
+          dist_index = os.path.join(purelib, "evalscope", "web", "dist", "index.html")
           assert os.path.isfile(dist_index), f"Missing bundled web dist: {dist_index}"
           print("Verified bundled web dist:", dist_index)
           PY
@@ -118,7 +119,7 @@ jobs:
             dist/SHA256SUMS.txt
 
       - name: Attach wheel to GitHub Release
-        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
