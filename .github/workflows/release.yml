@@ -42,8 +42,9 @@ jobs:
 
           if [[ -n "$TAG" ]]; then
             VERSION="${TAG#v}"
-            echo "Writing version ${VERSION} to evalscope/version.py"
-            printf "# Copyright (c) Alibaba, Inc. and its affiliates.\n\n__version__ = '%s'\n" "$VERSION" > evalscope/version.py
+            RELEASE_DT="$(date -u '+%Y-%m-%d %H:%M:%S')"
+            echo "Writing version ${VERSION} (${RELEASE_DT} UTC) to evalscope/version.py"
+            printf "# Copyright (c) Alibaba, Inc. and its affiliates.\n\n__version__ = '%s'\n__release_datetime__ = '%s'\n" "$VERSION" "$RELEASE_DT" > evalscope/version.py
           else
             VERSION="$(python3 -c "import re; m=re.search(r\"__version__\s*=\s*['\\\"]([^'\\\"]+)['\\\"]\", open('evalscope/version.py').read()); print(m.group(1))")"
           fi
@@ -98,9 +99,15 @@ jobs:
           eps = {ep.name for ep in importlib.metadata.entry_points(group="console_scripts")}
           assert "evalperf" in eps, f"Missing evalperf console script: {sorted(eps)}"
           purelib = sysconfig.get_paths()["purelib"]
+          version_py = os.path.join(purelib, "evalscope", "version.py")
+          ns = {}
+          with open(version_py, encoding="utf-8") as fh:
+              exec(fh.read(), ns)
+          assert ns.get("__version__") == ver, f"version.py mismatch: {ns}"
+          assert isinstance(ns.get("__release_datetime__"), str) and ns["__release_datetime__"], "Missing __release_datetime__"
           dist_index = os.path.join(purelib, "evalscope", "web", "dist", "index.html")
           assert os.path.isfile(dist_index), f"Missing bundled web dist: {dist_index}"
-          print("Verified bundled web dist:", dist_index)
+          print("Verified version.py and bundled web dist:", dist_index)
           PY
 
       - name: Generate SHA256 checksums
