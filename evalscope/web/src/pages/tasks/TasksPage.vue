@@ -1052,6 +1052,8 @@ onBeforeUnmount(() => {
                 <div class="col-narrow"><n-form-item label="Credential storage"><n-checkbox
                       v-model:checked="rememberKey">Remember API key on this browser</n-checkbox></n-form-item></div>
               </n-flex>
+              <n-alert v-if="rememberKey" type="warning" class="form-row">API keys saved here are stored unencrypted in
+                this browser. JSON exports always omit keys.</n-alert>
             </n-form>
             <n-flex justify="space-between" align="center" :size="12" :wrap="true" class="form-actions">
               <n-flex :size="12"><n-button @click="saveConnection">Save</n-button><n-button quaternary type="info"
@@ -1060,8 +1062,6 @@ onBeforeUnmount(() => {
                     :component="ArrowUndo" /></template>Reset</n-button>
             </n-flex>
           </n-card>
-          <n-alert v-if="rememberKey" type="warning">API keys saved here are stored unencrypted in this browser. JSON
-            exports always omit keys.</n-alert>
         </n-flex>
       </n-card>
       <n-card title="Configuration" :bordered="false" class="main-col">
