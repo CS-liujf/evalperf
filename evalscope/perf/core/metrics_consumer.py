@@ -1,7 +1,7 @@
 import asyncio
 import json
 import sqlite3
-from typing import TYPE_CHECKING, Tuple
+from typing import TYPE_CHECKING, Optional, Tuple
 
 from tqdm import tqdm as tqdm_std
 
@@ -28,6 +28,7 @@ async def statistic_benchmark_metric(
     args: Arguments,
     api_plugin: 'ApiPluginBase',
     completed_event: asyncio.Event,
+    abort_event: Optional[asyncio.Event] = None,
 ) -> Tuple['MetricsAccumulator', 'TraceLevelSummary', str]:
     """Consume benchmark results from the queue, update metrics, and persist to DB.
 
@@ -53,6 +54,9 @@ async def statistic_benchmark_metric(
     # Stream inserts to DB to avoid accumulating all results in memory.
     commit_every = args.db_commit_interval
     processed_since_commit = 0
+    max_consecutive_timeouts = max(0, int(getattr(args, 'max_consecutive_timeouts', 0) or 0))
+    consecutive_timeouts = 0
+    aborted_by_timeout = False
 
     with sqlite3.connect(result_db_path, check_same_thread=False) as con:
         cursor = con.cursor()
@@ -87,6 +91,24 @@ async def statistic_benchmark_metric(
                     benchmark_data = await asyncio.wait_for(benchmark_data_queue.get(), timeout=0.1)
                 except asyncio.TimeoutError:
                     continue
+
+                if getattr(benchmark_data, 'is_timeout', False):
+                    consecutive_timeouts += 1
+                else:
+                    consecutive_timeouts = 0
+                if (
+                    not aborted_by_timeout
+                    and max_consecutive_timeouts > 0
+                    and consecutive_timeouts >= max_consecutive_timeouts
+                ):
+                    aborted_by_timeout = True
+                    logger.error(
+                        f'Aborting benchmark run after {consecutive_timeouts} consecutive request timeouts '
+                        f'(read_timeout={args.read_timeout}s, total_timeout={args.total_timeout}s). '
+                        f'Preserving recorded requests and stopping remaining work.'
+                    )
+                    if abort_event is not None:
+                        abort_event.set()
 
                 if benchmark_data.is_warmup:
                     benchmark_data_queue.task_done()

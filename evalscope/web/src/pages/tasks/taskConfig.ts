@@ -40,6 +40,8 @@ export interface PerfDraft {
   datasetArgs: string
   maxPromptLen: string
   minPromptLen: string
+  readTimeout: string
+  maxConsecutiveTimeouts: string
   tokenizerPath: string
   stream: boolean
   multiTurn: boolean
@@ -93,6 +95,8 @@ export function createPerfDraft(): PerfDraft {
     datasetArgs: '',
     maxPromptLen: '',
     minPromptLen: '',
+    readTimeout: '300',
+    maxConsecutiveTimeouts: '3',
     tokenizerPath: '',
     stream: true,
     multiTurn: false,
@@ -399,6 +403,8 @@ function perfPayload(draft: PerfDraft, datasets: PerfDatasetEntry[]): JsonObject
     ['minTokens', 'min_output_tokens', 'Min output tokens', 0, true],
     ['maxPromptLen', 'max_prompt_length', 'Max prompt length', 0, true],
     ['minPromptLen', 'min_prompt_length', 'Min prompt length', 0, true],
+    ['readTimeout', 'read_timeout', 'Read timeout', 0, true],
+    ['maxConsecutiveTimeouts', 'max_consecutive_timeouts', 'Max consecutive timeouts', 0, true],
   ] as const) {
     const value = numeric(draft[field], label, min, Infinity, integer)
     if (field === 'rate' && value !== undefined && value !== -1 && value <= 0) {

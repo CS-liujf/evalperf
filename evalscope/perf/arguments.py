@@ -95,11 +95,14 @@ class Arguments(BaseArgument):
     connect_timeout: Optional[int] = None
     """Connection timeout in seconds."""
 
-    read_timeout: Optional[int] = None
-    """Read timeout in seconds."""
+    read_timeout: Optional[int] = 300
+    """Read timeout in seconds between response chunks (0 or None disables)."""
 
     total_timeout: Optional[int] = 6 * 60 * 60
     """Total timeout in seconds for each request."""
+
+    max_consecutive_timeouts: int = 3
+    """Abort the run after this many consecutive request timeouts (0 disables)."""
 
     api_key: Optional[SecretStr] = None
     """The API key for authentication."""
@@ -931,8 +934,20 @@ def _add_connection_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument('--headers', nargs='+', dest='headers', action=ParseKVAction, help='Extra HTTP headers')
     parser.add_argument('--api-key', type=str, required=False, default=None, help='The API key for authentication')
     parser.add_argument('--connect-timeout', type=int, required=False, default=None, help='The network connection timeout')  # noqa: E501
-    parser.add_argument('--read-timeout', type=int, required=False, default=None, help='The network read timeout')
+    parser.add_argument(
+        '--read-timeout',
+        type=int,
+        required=False,
+        default=300,
+        help='Max seconds to wait between consecutive response chunks (default: 300; 0 disables)',
+    )
     parser.add_argument('--total-timeout', type=int, default=6 * 60 * 60, help='The total timeout for each request')  # noqa: E501
+    parser.add_argument(
+        '--max-consecutive-timeouts',
+        type=int,
+        default=3,
+        help='Abort the run after this many consecutive request timeouts (default: 3; 0 disables)',
+    )
     parser.add_argument('--no-test-connection', action='store_true', default=False, help='Do not test the connection before starting the benchmark')  # noqa: E501
 
 

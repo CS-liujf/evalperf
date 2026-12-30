@@ -140,6 +140,10 @@ def _validate_performance_config(args: PerfArguments) -> None:
             raise ValueError('Min Output Tokens cannot exceed Max Output Tokens')
     if args.min_prompt_length < 0 or args.max_prompt_length < args.min_prompt_length:
         raise ValueError('Invalid prompt length range')
+    if args.read_timeout is not None and args.read_timeout < 0:
+        raise ValueError('Read timeout cannot be negative')
+    if args.max_consecutive_timeouts < 0:
+        raise ValueError('Max consecutive timeouts cannot be negative')
     if args.dataset == 'random' and not args.tokenizer_path:
         raise ValueError('The random dataset requires tokenizer_path')
 

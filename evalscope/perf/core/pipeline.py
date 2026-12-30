@@ -19,14 +19,29 @@ async def run_benchmark_pipeline(
 ) -> Tuple['MetricsAccumulator', 'TraceLevelSummary', str]:
     """Run one producer and its metrics consumer with coordinated cleanup."""
     completed_event = asyncio.Event()
+    abort_event = asyncio.Event()
     producer_task = asyncio.create_task(producer)
     consumer_task = asyncio.create_task(
-        statistic_benchmark_metric(benchmark_data_queue, args, api_plugin, completed_event)
+        statistic_benchmark_metric(
+            benchmark_data_queue,
+            args,
+            api_plugin,
+            completed_event,
+            abort_event=abort_event,
+        )
     )
+    abort_task: asyncio.Task[bool] = asyncio.create_task(abort_event.wait())
     drain_task: Optional[asyncio.Task[None]] = None
 
     try:
-        done, _ = await asyncio.wait((producer_task, consumer_task), return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait(
+            (producer_task, consumer_task, abort_task),
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if abort_task in done:
+            await cancel_and_wait(producer_task)
+            completed_event.set()
+            return await consumer_task
         if consumer_task in done:
             await consumer_task
             raise RuntimeError('Metrics consumer exited before request production completed.')
@@ -43,7 +58,7 @@ async def run_benchmark_pipeline(
         return await consumer_task
     finally:
         completed_event.set()
-        tasks = [producer_task, consumer_task]
+        tasks: list[asyncio.Task[Any]] = [producer_task, consumer_task, abort_task]
         if drain_task is not None:
             tasks.append(drain_task)
         await asyncio.gather(*(cancel_and_wait(task) for task in tasks), return_exceptions=True)

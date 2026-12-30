@@ -92,6 +92,11 @@ const perfLimits = [
   { key: 'minTokens', label: 'Min output tokens', placeholder: 'Backend default' },
 ] as const
 
+const perfTimeouts = [
+  { key: 'readTimeout', label: 'Read timeout (s)', placeholder: '300 (0 disables)' },
+  { key: 'maxConsecutiveTimeouts', label: 'Max consecutive timeouts', placeholder: '3 (0 disables)' },
+] as const
+
 const sandboxEngines = [
   { label: 'Docker', value: 'docker' },
   { label: 'Volcengine', value: 'volcengine' },
@@ -385,6 +390,18 @@ watch(dark, () => {
           <NCollapseItem title="Prompt and output limits" name="perf-limits">
             <NGrid cols="2" :x-gap="12">
               <NGi v-for="field in perfLimits" :key="field.key">
+                <NFormItem :label="field.label">
+                  <NInputNumber
+                    :value="readNumber(performance[field.key])" :placeholder="field.placeholder"
+                    @update:value="updatePerf({ [field.key]: asText($event) })"
+                  />
+                </NFormItem>
+              </NGi>
+            </NGrid>
+          </NCollapseItem>
+          <NCollapseItem title="Timeout limits" name="perf-timeouts">
+            <NGrid cols="2" :x-gap="12">
+              <NGi v-for="field in perfTimeouts" :key="field.key">
                 <NFormItem :label="field.label">
                   <NInputNumber
                     :value="readNumber(performance[field.key])" :placeholder="field.placeholder"

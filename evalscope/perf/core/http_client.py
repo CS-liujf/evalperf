@@ -49,9 +49,9 @@ class AioHttpClient:
     ):
         self.url = args.url
         self.headers = {'user-agent': 'modelscope_bench', **self._get_runtime_headers(args.headers or {})}
-        self.total_timeout = args.total_timeout
-        self.read_timeout = args.read_timeout
-        self.connect_timeout = args.connect_timeout
+        self.total_timeout = args.total_timeout if (args.total_timeout is None or args.total_timeout > 0) else None
+        self.read_timeout = args.read_timeout if (args.read_timeout is None or args.read_timeout > 0) else None
+        self.connect_timeout = args.connect_timeout if (args.connect_timeout is None or args.connect_timeout > 0) else None
         self.api_plugin = api_plugin
 
         # Configure connector similar to vLLM bench for better TTFT under load.
@@ -131,10 +131,14 @@ class AioHttpClient:
                         pass
             return output
         except asyncio.TimeoutError as e:
-            logger.error(
-                f'TimeoutError: total_timeout: {self.total_timeout}, connect_timeout: {self.connect_timeout}, read_timeout: {self.read_timeout}. Please set longer timeout.'  # noqa: E501
+            err_msg = (
+                f'TimeoutError: total_timeout={self.total_timeout}s, '
+                f'connect_timeout={self.connect_timeout}s, read_timeout={self.read_timeout}s.'
             )
-            return self._failure_record(body, str(e), start_time)
+            if str(e):
+                err_msg = f'{err_msg} ({e})'
+            logger.error(f'{err_msg} Please set a longer timeout if expected.')
+            return self._failure_record(body, err_msg, start_time, is_timeout=True)
         except aiohttp.ClientConnectionError as e:
             logger.error(e)
             return self._failure_record(body, str(e), start_time)
@@ -145,7 +149,7 @@ class AioHttpClient:
             return self._failure_record(body, str(e), start_time)
 
     @staticmethod
-    def _failure_record(body, error: str, start_time: float) -> BenchmarkData:
+    def _failure_record(body, error: str, start_time: float, *, is_timeout: bool = False) -> BenchmarkData:
         """Build a BenchmarkData for a request that never produced a response.
 
         The start time is captured before request preparation so failures cover
@@ -155,6 +159,7 @@ class AioHttpClient:
         return BenchmarkData(
             success=False,
             error=error,
+            is_timeout=is_timeout,
             is_stream=is_stream_body(body),
             start_time=start_time,
             completed_time=time.perf_counter(),

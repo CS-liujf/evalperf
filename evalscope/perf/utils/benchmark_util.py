@@ -53,6 +53,7 @@ class BenchmarkData:
     # --- Response content ---
     generated_text: str = ''
     error: Optional[str] = None
+    is_timeout: bool = False
     status_code: Optional[int] = None  # HTTP status code; set for non-200 responses
     decode_errors: int = 0
     """Count of invalid UTF-8 byte decode errors observed while streaming."""
